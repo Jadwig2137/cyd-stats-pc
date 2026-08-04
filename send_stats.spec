@@ -4,14 +4,21 @@ from PyInstaller.utils.hooks import collect_submodules
 
 
 hiddenimports = [
+    "psutil",
     "GPUtil",
     "pynvml",
     "pykakasi",
     "deep_translator",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageOps",
     "winrt",
     "winrt.windows",
+    "winrt.windows.system",
+    "winrt.windows.foundation.collections",
     "winrt.windows.media",
     "winrt.windows.media.control",
+    "winrt.windows.storage.streams",
 ]
 hiddenimports += collect_submodules("winrt")
 

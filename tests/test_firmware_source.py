@@ -1,0 +1,51 @@
+import unittest
+from pathlib import Path
+
+
+class FirmwareSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (
+            Path(__file__).resolve().parents[1] / "src" / "main.ino"
+        ).read_text(encoding="utf-8")
+
+    def test_http_server_state_cannot_skip_late_wifi_startup(self):
+        self.assertIn("bool serverStarted = false;", self.source)
+        self.assertNotIn(
+            "static bool serverStarted = WiFi.status() == WL_CONNECTED;",
+            self.source,
+        )
+        self.assertIn("if (serverStarted) return;", self.source)
+        self.assertIn("server.begin(); serverStarted = true;", self.source)
+
+    def test_mdns_is_registered_when_server_starts(self):
+        self.assertIn("if (MDNS.begin(DEVICE_HOSTNAME))", self.source)
+        self.assertIn('MDNS.addService("http", "tcp", 80)', self.source)
+
+    def test_smooth_fonts_do_not_fill_rectangular_backgrounds(self):
+        self.assertIn("tft.setTextColor(color, localBackground, false);", self.source)
+        self.assertNotIn("tft.setTextColor(color, theme().background, true);", self.source)
+
+    def test_page_changes_are_immediate_and_force_destination_redraw(self):
+        self.assertNotIn("animateTransition", self.source)
+        self.assertNotIn("tft.readRect(", self.source)
+        self.assertIn("redraw(); lastDisplayUpdate = millis();", self.source)
+        self.assertNotIn("displayNeedsUpdate = currentPage == 0", self.source)
+
+    def test_transparent_dynamic_text_regions_are_cleared(self):
+        self.assertIn("tft.fillRect(0, 161, 320, 54, colors.background);", self.source)
+        self.assertIn("tft.fillRect(105, 32, 210, 105, colors.background);", self.source)
+
+    def test_jpeg_rendering_has_byte_swap_diagnostics_and_fallback(self):
+        self.assertIn("TJpgDec.setSwapBytes(true);", self.source)
+        self.assertIn('doc["cached_artwork_id"]', self.source)
+        self.assertIn("lastJpegResult == JDR_OK && lastJpegBlocks > 0", self.source)
+
+    def test_artwork_upload_is_binary_safe(self):
+        self.assertIn("HTTPRaw &raw = server.raw();", self.source)
+        self.assertIn("handleArtwork, handleArtworkRaw", self.source)
+        self.assertIn("memcpy(incomingArtworkData + incomingArtworkLength, raw.buf", self.source)
+
+
+if __name__ == "__main__":
+    unittest.main()

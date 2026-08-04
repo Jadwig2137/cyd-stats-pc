@@ -1,218 +1,139 @@
-# CYD PC Stats Monitor
+# CYD PC Stats v2.4
 
-Real-time Windows CPU, GPU, memory, network, disk, media, and optional weather telemetry for an
-ESP32-2432S028 Cheap Yellow Display (CYD). The display is a four-page,
-touch-driven console rather than a single static dashboard.
+Windows telemetry, media, weather, and controls for the ESP32-2432S028 Cheap Yellow Display. The 320×240 touch UI uses embedded Roboto Condensed smooth fonts, three themes, three home layouts, album artwork, animated telemetry, eight trend series, and runtime configuration persisted on the device.
 
 ## Hardware
 
-- ESP32-2432S028 with ILI9341 320x240 TFT
-- XPT2046 resistive touch controller
-- 2.4 GHz Wi-Fi network (the ESP32 does not support 5 GHz)
+- ESP32-2432S028 with ILI9341 display and XPT2046 touch controller
+- 2.4 GHz Wi-Fi
+- Pin assignments: [PINS.md](PINS.md)
 
-The authoritative touch wiring is in [`PINS.md`](PINS.md): CLK/IO25,
-MOSI/IO32, CS/IO33, IRQ/IO36, and MISO/IO39. Do not substitute the common
-SPI defaults; CYD variants frequently differ.
+The UI is fixed to 320×240 landscape orientation. Touch uses CLK/IO25, MOSI/IO32, CS/IO33, IRQ/IO36, and MISO/IO39 rather than the common SPI defaults.
 
-## Display
+## Interface
 
-The four pages are navigated with large corner touch buttons:
+The bottom navigation opens four screens:
 
-1. **Dashboard** — large CPU, GPU, GPU temperature, and memory values, alert
-   colors, PC/Wi-Fi status, and update age.
-2. **Graphs** — five minutes of rolling one-second CPU, GPU, temperature,
-   memory, network, and disk trends where those sensors are available.
-3. **Media** — title, artist, album, source application, playback state, real
-   position/duration progress, and previous/play-pause/next controls.
-4. **System** — IP address, Wi-Fi RSSI, sender status, uptime, firmware and
-   protocol versions, brightness, and sensor availability.
+1. **Home** — CPU, GPU, GPU temperature, memory, network, disk, weather, and media. Balanced, Performance, and Media layouts are available.
+2. **Trends** — switchable CPU/GPU/temperature/memory and network/disk groups with 60- or 300-second windows and alert threshold markers.
+3. **Media** — 112×112 artwork, live progress, and previous/play-pause/next controls.
+4. **Settings** — on-device theme, layout, animation, brightness, trend-window, and sleep controls.
 
-The dashboard can also show current weather from Open-Meteo. Configure the
-feature and city or postal code in the PC control panel; it does not require an API
-key. Weather failure is treated as an unavailable optional value.
+Cyberpunk is the default theme. Dark Neon and Monochrome can be selected on the device or in the Windows control panel. Roboto Condensed includes Basic Latin, Latin-1, Latin Extended-A, Polish glyphs, and common punctuation. The default TFT font remains available for boot and recovery messages.
 
-In the weather section, enable the feature, enter a city or postal code,
-choose Celsius or Fahrenheit, and set a refresh interval of at least five
-minutes. Open-Meteo resolves the location automatically; the default is
-Warsaw, Poland.
+## Configuration
 
-Optional telemetry is rendered as unavailable; it must never make the whole
-screen invalid. If no telemetry arrives for 5 seconds, the dashboard marks the
-PC offline and greys out stale values. If no telemetry arrives for 30 seconds,
-the backlight turns off and wakes when valid telemetry returns. Hardware-only checks still require
-touching the actual panel and observing the display after flashing firmware.
-
-## Configuration and credentials
-
-Never put Wi-Fi credentials or request tokens in tracked source files. The
-supported workflow is:
-
-1. Run the interactive configuration helper:
-
-   ```powershell
-   python config_manager.py
-   ```
-
-   It writes `config/settings.json` and the ignored `src/config.local.h`.
-   Use `python config_manager.py --show` to inspect redacted settings or
-   `python config_manager.py --validate` to validate them.
-2. Alternatively, copy `config/settings.example.json` to
-   `config/settings.json` manually and fill in `wifi.ssid`, `wifi.password`, and two different random tokens of at
-   least 16 characters: `security.telemetry_token` and
-   `security.media_control_token`.
-3. Set the CYD address in `esp32.ip` if it is not the documented default.
-4. Run the PC control panel's **Save config** action, or call
-   `config_manager.save_settings(...)`. This writes ignored
-   `src/config.local.h` and `config/settings.json`.
-
-To build the silent sender executable, build the project spec so the WinRT
-media modules and lazy-loaded hardware dependencies are included:
+Secrets are never tracked. Configure the project with:
 
 ```powershell
-python -m PyInstaller --clean send_stats.spec
+.\.venv\Scripts\python.exe config_manager.py
 ```
 
-Run `dist\send_stats.exe`. Its log is written beside the executable as
-`esp32_stats.log`.
-5. Build and flash the firmware.
+This writes ignored `config/settings.json` and `src/config.local.h`. Two different tokens of at least 16 characters are required. The local settings also contain:
 
-The example file intentionally contains empty secrets, and the configuration
-manager rejects empty secrets before generating firmware configuration. A
-legacy firmware build may contain a compiled fallback; that fallback is unsafe
-and is not a supported configuration path. Flash a build using
-`src/config.local.h` and rotate any credential that was previously committed or
-used in a fallback.
-
-`config/settings.json`, `src/config.local.h`, logs, and build output are ignored
-by Git. Do not paste their contents into bug reports.
-
-## Install and run
-
-Install the Windows sender dependencies:
-
-```powershell
-python -m pip install -r requirements.txt
-```
-
-Build and upload the firmware:
-
-```powershell
-platformio run -e cyd-2432s028
-platformio run -e cyd-2432s028 -t upload
-```
-
-Run the sender:
-
-```powershell
-python send_stats.py
-```
-
-The sender collects CPU and memory with `psutil`, GPU data with NVML/GPUtil
-when available, and media sessions through Windows SMTC. Missing GPU, network,
-disk, temperature, or media fields are represented as unavailable rather than
-as misleading zeroes.
-
-## Versioned protocol
-
-The sender and firmware exchange JSON using protocol version `2` at
-`/api/v2/telemetry`. The receiver must validate the version, reject malformed
-payloads, and update its stale-data timer only after a valid payload.
-
-The telemetry envelope contains:
+The Warsaw preset uses the POSIX `CET-1CEST,M3.5.0,M10.5.0/3` rule so daylight-saving changes occur automatically; Manual mode continues to use explicit GMT/daylight offsets.
 
 ```json
 {
-  "version": 2,
-  "sent_at": "2026-07-18T20:00:00Z",
-  "uptime_ms": 123456,
-  "system": {
-    "cpu_percent": 42.0,
-    "cpu_temperature_c": null,
-    "memory_percent": 61.0,
-    "memory_used_bytes": 1048576,
-    "memory_total_bytes": 16777216,
-    "network_rx_bytes_per_sec": null,
-    "network_tx_bytes_per_sec": null,
-    "disk_read_bytes_per_sec": null,
-    "disk_write_bytes_per_sec": null
-  },
-  "gpu": {
-    "utilization_percent": 76.0,
-    "temperature_c": 64.0,
-    "memory_used_bytes": null,
-    "memory_total_bytes": null,
-    "fan_percent": null,
-    "power_watts": null
-  },
-  "media": {
-    "title": "Song title",
-    "artist": "Artist",
-    "album": "Album",
-    "source": "Spotify",
-    "state": "playing",
-    "position_ms": 134000,
-    "duration_ms": 240000
+  "display": {
+    "theme": "cyberpunk",
+    "layout": "balanced",
+    "animations": true,
+    "reduced_motion": false,
+    "brightness_mode": "auto",
+    "alert_thresholds": {
+      "cpu_percent": 90,
+      "gpu_percent": 90,
+      "gpu_temperature_c": 75,
+      "memory_percent": 90
+    },
+    "sleep": {"enabled": false, "start": "23:00", "end": "07:00"}
   }
 }
 ```
 
-Numeric values may be `null` when unsupported. Media `state` is one of
-`playing`, `paused`, `stopped`, or `none`; position and duration may be `null`.
-The receiver clamps display percentages and rejects negative counters,
-impossible media ranges, unknown protocol versions, and non-object sections.
+The PC sender pushes display settings only when the device advertises the `display_config` capability. Accepted settings are persisted in ESP32 NVS. Direct changes made on the device remain active until **Save config** explicitly pushes PC settings again.
 
-## Media controls
+## Install, test, and build
 
-Media actions are sent through the authenticated local command endpoint using
-the separate `security.media_control_token`:
-
-```json
-{"version": 2, "action": "play_pause", "token": "..."}
-```
-
-Supported actions are `previous`, `play_pause`, and `next`. The command handler
-must use constant-time token comparison, reject missing/incorrect tokens with
-HTTP 401, reject unknown actions with HTTP 400, and never expose the token in
-logs or display output. Control requests are best-effort: Windows media
-sessions may not expose every action.
-
-## API and diagnostics
-
-The versioned API is the integration contract. Legacy `/stats`, `/music`, and
-`/status` endpoints may remain temporarily for migration but must not be used by
-new senders. The device web page and status response should expose the device,
-firmware, and protocol versions without exposing secrets.
-
-Useful checks:
+Create an isolated environment and install everything:
 
 ```powershell
-python -m unittest discover -s tests -p "test_*.py" -v
-python -m py_compile config_manager.py
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install platformio
 ```
 
-For a hardware check, flash the firmware, confirm all five touch pins respond,
-visit each page, disconnect the sender for more than 5 seconds, restore it, and
-exercise media controls with a real Windows media session. The PlatformIO
-build cannot verify touch calibration, TFT rendering, Wi-Fi RSSI, or Windows
-SMTC behavior by itself.
+Run all host checks and build firmware:
 
-## Project structure
-
-```text
-config/settings.example.json  Safe configuration template
-config_manager.py             Local settings and config.local.h generation
-pc_app.py                     Windows setup/control panel
-send_stats.py                 Windows telemetry sender
-src/main.ino                  ESP32 firmware
-PINS.md                       CYD pin reference
-tests/                        Host-side contract and unit tests
+```powershell
+.\scripts\verify.ps1
 ```
 
-## Security notes
+Equivalent individual commands:
 
-- Use a dedicated Wi-Fi network or VLAN where practical.
-- Keep the ESP32 and sender on a trusted LAN; plain HTTP is not TLS.
-- Use separate high-entropy telemetry and media-control tokens.
-- Rotate credentials after sharing logs, firmware binaries, or old source.
-- Treat any firmware compiled without `config.local.h` as compromised until
-  rebuilt with fresh credentials.
+```powershell
+.\.venv\Scripts\python.exe -m py_compile config_manager.py pc_app.py send_stats.py tools\generate_fonts.py
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
+$env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
+.\.venv\Scripts\platformio.exe run -e cyd-2432s028
+```
+
+Build and run the Windows sender:
+
+```powershell
+.\.venv\Scripts\python.exe pc_app.py
+.\.venv\Scripts\python.exe send_stats.py
+.\.venv\Scripts\python.exe -m PyInstaller --clean send_stats.spec
+```
+
+The packaged sender is `dist\send_stats.exe`; its log is `dist\esp32_stats.log`. Source changes do not affect that executable until it is rebuilt.
+
+Upload firmware over USB or OTA:
+
+```powershell
+$env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
+.\.venv\Scripts\platformio.exe run -e cyd-2432s028 -t upload
+.\.venv\Scripts\platformio.exe run -e cyd-2432s028-ota -t upload --upload-port 192.168.1.22
+```
+
+## Protocol and optional capabilities
+
+Telemetry remains protocol version 2 at authenticated `POST /api/v2/telemetry`. Unsupported numeric values are JSON `null`. The firmware rejects unknown versions, invalid sections, percentages outside 0–100, negative counters/rates, invalid media states, and impossible media ranges before updating the freshness timer.
+
+Optional v2 additions are backward compatible:
+
+- `PUT /api/v2/display/config` — authenticated display configuration, persisted in NVS.
+- `POST /api/v2/media/artwork` — authenticated JPEG body, maximum 24 KB, identified by `X-Artwork-ID`.
+- `media.artwork_id` — associates telemetry with the cached artwork.
+- `GET /status` — firmware, protocol, capabilities, IP, RSSI, heap, brightness, and LDR diagnostics without secrets.
+
+The sender checks `/status` before using optional endpoints. Artwork is extracted from Windows SMTC, cropped to 112×112, JPEG encoded, hashed, and transmitted only when it changes. Media commands return to the sender-advertised host, port, and path rather than a hardcoded address.
+
+## Font assets
+
+`assets/fonts/RobotoCondensed-wght.ttf` and its `OFL.txt` license come from Google Fonts. Regenerate the four TFT_eSPI VLW flash arrays with:
+
+```powershell
+.\.venv\Scripts\python.exe tools\generate_fonts.py
+```
+
+The generated `src/ui_fonts.h` is committed so firmware builds do not require Processing, a filesystem image, or a separate font upload.
+
+## Physical acceptance checklist
+
+A successful build does not prove hardware behavior. After flashing, verify:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\device_acceptance.py
+```
+
+- every page, layout, and theme with long English, Polish, and Western European text;
+- all touch targets and both trend groups/windows;
+- artwork changes, absent artwork, and malformed/oversized artwork rejection;
+- media controls against a real Windows SMTC session;
+- smooth transitions, 250 ms value interpolation, reduced motion, and absence of visible flicker;
+- auto/manual brightness, scheduled sleep, 5-second stale state, 30-second backlight shutdown, and wake on valid telemetry;
+- Wi-Fi reconnect, OTA, diagnostics, and sender restart behavior.
+
+Keep the device and sender on a trusted LAN. The authenticated API uses plain HTTP, not TLS.
