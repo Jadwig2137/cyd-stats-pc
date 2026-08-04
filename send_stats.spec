@@ -1,26 +1,34 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 hiddenimports = [
+    "psutil",
     "GPUtil",
     "pynvml",
     "pykakasi",
     "deep_translator",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageOps",
     "winrt",
     "winrt.windows",
+    "winrt.windows.system",
+    "winrt.windows.foundation.collections",
     "winrt.windows.media",
     "winrt.windows.media.control",
+    "winrt.windows.storage.streams",
 ]
 hiddenimports += collect_submodules("winrt")
+datas = collect_data_files("pykakasi")
 
 
 a = Analysis(
     ['send_stats.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

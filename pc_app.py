@@ -3,6 +3,8 @@ import subprocess
 import sys
 import threading
 import os
+import json
+import urllib.request
 from pathlib import Path
 
 import customtkinter as ctk
@@ -15,6 +17,7 @@ PLATFORMIO_ENV = "cyd-2432s028"
 PLATFORMIO_OTA_ENV = "cyd-2432s028-ota"
 PYTHON_EXECUTABLE = sys.executable
 WARSAW_OFFSETS = (3600, 3600)
+WARSAW_TIMEZONE = config_manager.WARSAW_TIMEZONE
 
 
 def firmware_build_command():
@@ -60,7 +63,8 @@ class PcControlPanel(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("CYD PC Stats Control Panel")
-        self.geometry("760x680")
+        self.geometry("860x900")
+        self.minsize(760, 780)
         self.resizable(True, True)
         self.command_queue = queue.Queue()
         self.sender_process = None
@@ -91,6 +95,18 @@ class PcControlPanel(ctk.CTk):
         self.weather_location_var = ctk.StringVar()
         self.weather_units_var = ctk.StringVar(value="celsius")
         self.weather_refresh_var = ctk.StringVar()
+        self.theme_var = ctk.StringVar(value="cyberpunk")
+        self.layout_var = ctk.StringVar(value="balanced")
+        self.animations_var = ctk.BooleanVar(value=True)
+        self.reduced_motion_var = ctk.BooleanVar(value=False)
+        self.brightness_mode_var = ctk.StringVar(value="auto")
+        self.cpu_alert_var = ctk.StringVar(value="90")
+        self.gpu_alert_var = ctk.StringVar(value="90")
+        self.temp_alert_var = ctk.StringVar(value="75")
+        self.memory_alert_var = ctk.StringVar(value="90")
+        self.sleep_enabled_var = ctk.BooleanVar(value=False)
+        self.sleep_start_var = ctk.StringVar(value="23:00")
+        self.sleep_end_var = ctk.StringVar(value="07:00")
 
         fields = [
             ("Wi-Fi SSID", self.ssid_var, False),
@@ -150,8 +166,32 @@ class PcControlPanel(ctk.CTk):
             row=4, column=1, padx=8, pady=4, sticky="w"
         )
 
+        display_frame = ctk.CTkFrame(self)
+        display_frame.grid(row=2, column=0, padx=12, pady=8, sticky="ew")
+        for column in range(4):
+            display_frame.grid_columnconfigure(column, weight=1)
+        ctk.CTkLabel(display_frame, text="Theme").grid(row=0, column=0, padx=8, pady=4, sticky="w")
+        ctk.CTkOptionMenu(display_frame, variable=self.theme_var, values=sorted(config_manager.THEMES)).grid(row=0, column=1, padx=8, pady=4, sticky="ew")
+        ctk.CTkLabel(display_frame, text="Home layout").grid(row=0, column=2, padx=8, pady=4, sticky="w")
+        ctk.CTkOptionMenu(display_frame, variable=self.layout_var, values=sorted(config_manager.LAYOUTS)).grid(row=0, column=3, padx=8, pady=4, sticky="ew")
+        ctk.CTkCheckBox(display_frame, text="Animations", variable=self.animations_var).grid(row=1, column=0, padx=8, pady=4, sticky="w")
+        ctk.CTkCheckBox(display_frame, text="Reduced motion", variable=self.reduced_motion_var).grid(row=1, column=1, padx=8, pady=4, sticky="w")
+        ctk.CTkLabel(display_frame, text="Brightness").grid(row=1, column=2, padx=8, pady=4, sticky="w")
+        ctk.CTkOptionMenu(display_frame, variable=self.brightness_mode_var, values=sorted(config_manager.BRIGHTNESS_MODES)).grid(row=1, column=3, padx=8, pady=4, sticky="ew")
+        alert_fields = [
+            ("CPU alert %", self.cpu_alert_var), ("GPU alert %", self.gpu_alert_var),
+            ("GPU temp C", self.temp_alert_var), ("Memory alert %", self.memory_alert_var),
+        ]
+        for column, (label, variable) in enumerate(alert_fields):
+            ctk.CTkLabel(display_frame, text=label).grid(row=2, column=column, padx=8, pady=(5, 0), sticky="w")
+            ctk.CTkEntry(display_frame, textvariable=variable, width=80).grid(row=3, column=column, padx=8, pady=(0, 5), sticky="ew")
+        ctk.CTkCheckBox(display_frame, text="Scheduled sleep", variable=self.sleep_enabled_var).grid(row=4, column=0, padx=8, pady=4, sticky="w")
+        ctk.CTkEntry(display_frame, textvariable=self.sleep_start_var, width=90).grid(row=4, column=1, padx=8, pady=4, sticky="w")
+        ctk.CTkLabel(display_frame, text="to").grid(row=4, column=2, padx=8, pady=4)
+        ctk.CTkEntry(display_frame, textvariable=self.sleep_end_var, width=90).grid(row=4, column=3, padx=8, pady=4, sticky="w")
+
         button_frame = ctk.CTkFrame(self)
-        button_frame.grid(row=2, column=0, padx=12, pady=8, sticky="ew")
+        button_frame.grid(row=3, column=0, padx=12, pady=8, sticky="ew")
         for column in range(4):
             button_frame.grid_columnconfigure(column, weight=1)
 
@@ -164,6 +204,7 @@ class PcControlPanel(ctk.CTk):
             ("Run sender", self.run_sender),
             ("Stop sender", self.stop_sender),
             ("Build sender EXE", self.build_sender_exe),
+            ("Check device", self.check_device),
         ]
         for index, (label, command) in enumerate(buttons):
             button = ctk.CTkButton(button_frame, text=label, command=command)
@@ -179,7 +220,7 @@ class PcControlPanel(ctk.CTk):
 
         self.status_var = ctk.StringVar(value="Ready")
         ctk.CTkLabel(self, textvariable=self.status_var, anchor="w").grid(
-            row=3, column=0, padx=12, pady=(4, 0), sticky="ew"
+            row=4, column=0, padx=12, pady=(4, 0), sticky="ew"
         )
 
         self.output_box = ctk.CTkTextbox(self, wrap="word")
@@ -190,6 +231,7 @@ class PcControlPanel(ctk.CTk):
         time_settings = self.settings.get("time", {})
         esp32 = self.settings.get("esp32", {})
         weather = self.settings.get("weather", {})
+        display = self.settings.get("display", {})
         self.ssid_var.set(wifi.get("ssid", ""))
         self.password_var.set(wifi.get("password", ""))
         self.ntp_var.set(time_settings.get("ntp_server", "pool.ntp.org"))
@@ -200,7 +242,21 @@ class PcControlPanel(ctk.CTk):
         self.weather_location_var.set(str(weather.get("location", "Warsaw, Poland")))
         self.weather_units_var.set(weather.get("units", "celsius"))
         self.weather_refresh_var.set(str(weather.get("refresh_minutes", 10)))
-        if (
+        self.theme_var.set(display.get("theme", "cyberpunk"))
+        self.layout_var.set(display.get("layout", "balanced"))
+        self.animations_var.set(bool(display.get("animations", True)))
+        self.reduced_motion_var.set(bool(display.get("reduced_motion", False)))
+        self.brightness_mode_var.set(display.get("brightness_mode", "auto"))
+        alerts = display.get("alert_thresholds", {})
+        self.cpu_alert_var.set(str(alerts.get("cpu_percent", 90)))
+        self.gpu_alert_var.set(str(alerts.get("gpu_percent", 90)))
+        self.temp_alert_var.set(str(alerts.get("gpu_temperature_c", 75)))
+        self.memory_alert_var.set(str(alerts.get("memory_percent", 90)))
+        sleep = display.get("sleep", {})
+        self.sleep_enabled_var.set(bool(sleep.get("enabled", False)))
+        self.sleep_start_var.set(str(sleep.get("start", "23:00")))
+        self.sleep_end_var.set(str(sleep.get("end", "07:00")))
+        if time_settings.get("timezone") == WARSAW_TIMEZONE or (
             int(time_settings.get("gmt_offset_sec", 3600)),
             int(time_settings.get("daylight_offset_sec", 0)),
         ) == WARSAW_OFFSETS:
@@ -221,6 +277,7 @@ class PcControlPanel(ctk.CTk):
         }
         settings["time"] = {
             "ntp_server": self.ntp_var.get().strip() or "pool.ntp.org",
+            "timezone": WARSAW_TIMEZONE if self.timezone_var.get() == "Warsaw" else "",
             "gmt_offset_sec": int(self.gmt_offset_var.get().strip()),
             "daylight_offset_sec": int(self.daylight_offset_var.get().strip()),
         }
@@ -233,6 +290,24 @@ class PcControlPanel(ctk.CTk):
             "units": self.weather_units_var.get(),
             "refresh_minutes": int(self.weather_refresh_var.get().strip()),
         }
+        settings["display"] = {
+            "theme": self.theme_var.get(),
+            "layout": self.layout_var.get(),
+            "animations": bool(self.animations_var.get()),
+            "reduced_motion": bool(self.reduced_motion_var.get()),
+            "brightness_mode": self.brightness_mode_var.get(),
+            "alert_thresholds": {
+                "cpu_percent": int(self.cpu_alert_var.get()),
+                "gpu_percent": int(self.gpu_alert_var.get()),
+                "gpu_temperature_c": int(self.temp_alert_var.get()),
+                "memory_percent": int(self.memory_alert_var.get()),
+            },
+            "sleep": {
+                "enabled": bool(self.sleep_enabled_var.get()),
+                "start": self.sleep_start_var.get().strip(),
+                "end": self.sleep_end_var.get().strip(),
+            },
+        }
         # Preserve security/protocol settings configured by config_manager.py.
         return settings
 
@@ -243,8 +318,9 @@ class PcControlPanel(ctk.CTk):
             self._append_output("Saved config/settings.json and src/config.local.h")
             self.status_var.set("Config saved")
             return True
-        except ValueError:
-            self.status_var.set("Check numeric, weather, and timezone settings")
+        except (ValueError, OSError) as error:
+            self.status_var.set("Configuration is invalid")
+            self._append_output(f"Config error: {error}")
             return False
 
     def build_firmware(self):
@@ -260,7 +336,8 @@ class PcControlPanel(ctk.CTk):
         )
 
     def run_sender(self):
-        self.save_config()
+        if not self.save_config():
+            return
         if self.sender_process and self.sender_process.poll() is None:
             self.status_var.set("Sender is already running")
             return
@@ -296,6 +373,36 @@ class PcControlPanel(ctk.CTk):
         output_dir.mkdir(exist_ok=True)
         os.startfile(output_dir)
         self._append_output(f"Opened {output_dir}")
+
+    def check_device(self):
+        if self.running_command:
+            self.status_var.set("A command is already running")
+            return
+        self.running_command = True
+        self._set_command_buttons("disabled")
+        self.status_var.set("Checking device")
+        threading.Thread(target=self._diagnostics_worker, daemon=True).start()
+
+    def _diagnostics_worker(self):
+        try:
+            addresses = [self.ip_var.get().strip(), "cyd-pc-stats.local"]
+            payload = None
+            last_error = None
+            for address in dict.fromkeys(value for value in addresses if value):
+                try:
+                    with urllib.request.urlopen(f"http://{address}/status", timeout=3) as response:
+                        payload = json.loads(response.read().decode("utf-8"))
+                    if address != self.ip_var.get().strip() and payload.get("ip"):
+                        self.command_queue.put(("output", f"Discovered device at {payload['ip']}"))
+                    break
+                except Exception as exc:
+                    last_error = exc
+            if payload is None:
+                raise last_error or RuntimeError("device not found")
+            self.command_queue.put(("output", json.dumps(payload, indent=2)))
+            self.command_queue.put(("done", 0))
+        except Exception as exc:
+            self.command_queue.put(("error", f"Device check failed: {exc}"))
 
     def _run_command(self, command, status, on_success=None):
         if self.running_command:

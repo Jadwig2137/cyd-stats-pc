@@ -7,6 +7,8 @@ the sender remains importable and syntax-valid on machines without them.
 
 import asyncio
 from datetime import datetime, timezone
+import hashlib
+import io
 import json
 import logging
 import os
@@ -33,7 +35,7 @@ PROCESS_STATS_INTERVAL = 5.0
 TEMPERATURE_UPDATE_INTERVAL = 10.0
 SENDER_ADDRESS_REFRESH_INTERVAL = 60.0
 TELEMETRY_VERSION = 2
-TELEMETRY_TIMEOUT = (0.35, 1.2)
+TELEMETRY_TIMEOUT = (1.0, 2.5)
 DEFAULT_COMMAND_PORT = 8765
 DEFAULT_WEATHER_REFRESH_MINUTES = 10
 
@@ -56,6 +58,7 @@ ESP32_IP = (SETTINGS.get("esp32", {}).get("ip") or config_manager.DEFAULT_ESP32_
 _security = SETTINGS.get("security", {}) or {}
 _media_settings = SETTINGS.get("media", {}) or {}
 _weather_settings = SETTINGS.get("weather", {}) or {}
+_display_settings = SETTINGS.get("display", {}) or {}
 COMMAND_TOKEN = str(_security.get("media_control_token") or "")
 TELEMETRY_TOKEN = str(_security.get("telemetry_token") or "")
 COMMAND_BIND = str(_media_settings.get("command_bind") or "0.0.0.0")
@@ -86,8 +89,15 @@ _last_temperature_check = 0.0
 _cached_temperature = None
 _sender_address_checked_at = 0.0
 _cached_sender_address = None
+_device_capabilities = set()
+_device_artwork_id = None
+_capabilities_checked_at = 0.0
+_display_config_hash = None
+_last_artwork_id = None
 
-JAPANESE_TEXT_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]+")
+JAPANESE_TEXT_RE = re.compile(
+    r"[\u3005\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+"
+)
 ASCII_REPLACEMENTS = {"â€“": "-", "â€”": "-", "â€™": "'", "â€¦": "..."}
 
 
@@ -134,7 +144,7 @@ def romanize_japanese_text(text):
 
 
 def normalize_display_text(value):
-    """Return a conservative ASCII representation for the TFT font."""
+    """Return text supported by the bundled Latin/Polish display fonts."""
     if not value:
         return ""
     text = str(value).strip()
@@ -144,12 +154,20 @@ def normalize_display_text(value):
         text = text.replace(old, new)
     text = text.replace("\u2013", "-").replace("\u2014", "-")
     text = romanize_japanese_text(text)
-    text = unicodedata.normalize("NFKD", text)
+    text = unicodedata.normalize("NFC", text)
     result = []
     for char in text:
-        if unicodedata.combining(char):
-            continue
-        result.append(char if 32 <= ord(char) <= 126 else "?")
+        code = ord(char)
+        if 32 <= code <= 0x017F:
+            result.append(char)
+        elif char in {"\u2018", "\u2019"}:
+            result.append("'")
+        elif char in {"\u201c", "\u201d"}:
+            result.append('"')
+        elif char == "\u2026":
+            result.append("...")
+        else:
+            result.append("?")
     return re.sub(r"\s+", " ", "".join(result)).strip()
 
 
@@ -306,13 +324,50 @@ async def _get_system_media_info():
         duration_s = duration.total_seconds() if duration else None
         source_id = str(getattr(current, "source_app_user_model_id", "") or "")
         source = source_id.split("!")[-1].split(".")[-1] if source_id else "Media"
+        artwork_bytes, artwork_id = await _read_media_thumbnail(getattr(info, "thumbnail", None))
         return {"title": normalize_display_text(info.title), "artist": normalize_display_text(info.artist),
                 "album": normalize_display_text(info.album_title), "source": normalize_display_text(source), "state": state,
                 "position_s": round(position_s, 1) if position_s is not None else None,
-                "duration_s": round(duration_s, 1) if duration_s is not None and duration_s > 0 else None}
+                "duration_s": round(duration_s, 1) if duration_s is not None and duration_s > 0 else None,
+                "artwork_id": artwork_id, "_artwork_bytes": artwork_bytes}
     except Exception as exc:
         logger.debug("Media info unavailable: %s", exc)
         return {"title": "", "artist": "", "album": "", "source": "", "state": "stopped", "position_s": None, "duration_s": None}
+
+
+async def _read_media_thumbnail(thumbnail):
+    """Return a bounded JPEG and stable ID from a Windows SMTC thumbnail."""
+    if thumbnail is None:
+        return None, None
+    try:
+        stream = await thumbnail.open_read_async()
+        size = min(int(stream.size), 2 * 1024 * 1024)
+        if size <= 0:
+            return None, None
+        from winrt.windows.storage.streams import DataReader
+        reader = DataReader(stream)
+        await reader.load_async(size)
+        data = bytearray(size)
+        reader.read_bytes(data)
+        reader.close()
+        stream.close()
+        return prepare_artwork(bytes(data))
+    except Exception as exc:
+        logger.debug("Media artwork unavailable: %s", exc)
+        return None, None
+
+
+def prepare_artwork(data):
+    """Normalize arbitrary image bytes into the firmware artwork contract."""
+    from PIL import Image, ImageOps
+    with Image.open(io.BytesIO(data)) as image:
+        image = ImageOps.fit(image.convert("RGB"), (112, 112), method=Image.Resampling.LANCZOS)
+        output = io.BytesIO()
+        image.save(output, format="JPEG", quality=72, optimize=True)
+    encoded = output.getvalue()
+    if len(encoded) > 24 * 1024:
+        return None, None
+    return encoded, hashlib.sha256(encoded).hexdigest()[:20]
 
 
 def _run_media_query():
@@ -508,6 +563,85 @@ def _local_sender_address():
         return None
 
 
+def refresh_device_capabilities(force=False):
+    """Discover optional firmware features without making protocol v2 mandatory."""
+    global _device_capabilities, _device_artwork_id, _capabilities_checked_at
+    now = time.monotonic()
+    if not force and now - _capabilities_checked_at < 60:
+        return _device_capabilities
+    _capabilities_checked_at = now
+    if requests is None:
+        return _device_capabilities
+    try:
+        response = session.get(f"http://{ESP32_IP}/status", timeout=TELEMETRY_TIMEOUT)
+        response.raise_for_status()
+        status = response.json()
+        _device_capabilities = set(status.get("capabilities") or [])
+        _device_artwork_id = status.get("cached_artwork_id") or None
+    except Exception as exc:
+        logger.debug("Capability discovery unavailable: %s", exc)
+    return _device_capabilities
+
+
+def push_display_config(force=False):
+    """Push explicit PC display choices once per configuration revision."""
+    global _display_config_hash
+    if "display_config" not in refresh_device_capabilities(force=force):
+        return False
+    payload = {"version": TELEMETRY_VERSION, **_display_settings}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    if not force and digest == _display_config_hash:
+        return True
+    headers = {"Content-Type": "application/json"}
+    if TELEMETRY_TOKEN:
+        headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
+    try:
+        response = session.put(
+            f"http://{ESP32_IP}/api/v2/display/config",
+            data=encoded,
+            headers=headers,
+            timeout=TELEMETRY_TIMEOUT,
+        )
+        response.raise_for_status()
+        _display_config_hash = digest
+        return True
+    except Exception as exc:
+        logger.debug("Display configuration push failed: %s", exc)
+        return False
+
+
+def send_artwork(media):
+    """Send changed artwork separately from the JSON telemetry envelope."""
+    global _last_artwork_id, _device_artwork_id
+    artwork_id = media.get("artwork_id")
+    artwork = media.get("_artwork_bytes")
+    if not artwork_id or not artwork:
+        return False
+    if "media_artwork" not in refresh_device_capabilities():
+        return False
+    if artwork_id == _last_artwork_id and artwork_id == _device_artwork_id:
+        return True
+    headers = {"Content-Type": "image/jpeg", "X-Artwork-ID": artwork_id}
+    if TELEMETRY_TOKEN:
+        headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
+    try:
+        response = session.post(
+            f"http://{ESP32_IP}/api/v2/media/artwork",
+            data=artwork,
+            headers=headers,
+            timeout=(1.5, 6.0),
+        )
+        response.raise_for_status()
+        _last_artwork_id = artwork_id
+        _device_artwork_id = artwork_id
+        logger.info("Artwork cached by device: %s (%d bytes)", artwork_id[:8], len(artwork))
+        return True
+    except Exception as exc:
+        logger.debug("Artwork send failed: %s", exc)
+        return False
+
+
 def build_telemetry(system, gpu, media, weather=None):
     """Build the v2 wire object; optional values remain JSON null."""
     sender = {"hostname": os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "Windows PC",
@@ -548,6 +682,7 @@ def build_telemetry(system, gpu, media, weather=None):
         "album": media.get("album", ""), "source": media.get("source", ""),
         "state": media.get("state", "none"),
         "position_s": media.get("position_s"), "duration_s": media.get("duration_s"),
+        "artwork_id": media.get("artwork_id"),
     }
     uptime_s = system.get("uptime_s")
     return {
@@ -582,6 +717,8 @@ def main():
     if _optional_import("psutil") is None:
         logger.warning("psutil is unavailable; system metrics will be null")
     start_command_listener()
+    refresh_device_capabilities(force=True)
+    push_display_config(force=True)
     global _last_media_check, _last_media_data, _last_weather_check, _last_weather_data
     try:
         while True:
@@ -593,6 +730,7 @@ def main():
                 media = get_media_info()
                 if media is not None:
                     _last_media_data = media
+                    send_artwork(_last_media_data)
             weather_interval = max(300, int(_weather_settings.get("refresh_minutes", DEFAULT_WEATHER_REFRESH_MINUTES)) * 60)
             if now - _last_weather_check >= weather_interval:
                 _last_weather_check = now
@@ -604,6 +742,7 @@ def main():
                 "position_s": None, "duration_s": None,
             }, _last_weather_data)
             send_telemetry(payload)
+            push_display_config()
             time.sleep(UPDATE_INTERVAL)
     except KeyboardInterrupt:
         logger.info("Sender stopped")
@@ -616,5 +755,19 @@ def main():
             _media_executor.shutdown(wait=False)
 
 
+def self_test():
+    """Exercise imports that must survive PyInstaller lazy-loading."""
+    import psutil  # noqa: F401
+    import GPUtil  # noqa: F401
+    import pynvml  # noqa: F401
+    from PIL import Image  # noqa: F401
+    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager  # noqa: F401
+    from winrt.windows.storage.streams import DataReader  # noqa: F401
+    logger.info("Packaged dependency self-test passed")
+    return 0
+
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        raise SystemExit(self_test())
     main()

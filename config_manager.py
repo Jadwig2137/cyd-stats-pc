@@ -23,6 +23,10 @@ FIRMWARE_HEADER_PATH = PROJECT_ROOT / "src" / "config.local.h"
 DEFAULT_ESP32_IP = "192.168.1.22"
 PROTOCOL_VERSION = 2
 MIN_TOKEN_LENGTH = 16
+WARSAW_TIMEZONE = "CET-1CEST,M3.5.0,M10.5.0/3"
+THEMES = {"cyberpunk", "dark_neon", "monochrome"}
+LAYOUTS = {"balanced", "performance", "media"}
+BRIGHTNESS_MODES = {"auto", "manual"}
 
 
 def default_settings():
@@ -33,6 +37,7 @@ def default_settings():
         },
         "time": {
             "ntp_server": "pool.ntp.org",
+            "timezone": WARSAW_TIMEZONE,
             "gmt_offset_sec": 3600,
             "daylight_offset_sec": 0,
         },
@@ -44,6 +49,24 @@ def default_settings():
             "location": "Warsaw, Poland",
             "units": "celsius",
             "refresh_minutes": 10,
+        },
+        "display": {
+            "theme": "cyberpunk",
+            "layout": "balanced",
+            "animations": True,
+            "reduced_motion": False,
+            "brightness_mode": "auto",
+            "alert_thresholds": {
+                "cpu_percent": 90,
+                "gpu_percent": 90,
+                "gpu_temperature_c": 75,
+                "memory_percent": 90,
+            },
+            "sleep": {
+                "enabled": False,
+                "start": "23:00",
+                "end": "07:00",
+            },
         },
         "security": {
             "telemetry_token": "",
@@ -112,6 +135,7 @@ def generate_firmware_header(settings):
     ssid = _cpp_string(wifi.get("ssid", ""))
     password = _cpp_string(wifi.get("password", ""))
     ntp_server = _cpp_string(time_settings.get("ntp_server", "pool.ntp.org"))
+    timezone_rule = _cpp_string(time_settings.get("timezone", WARSAW_TIMEZONE))
     gmt_offset = int(time_settings.get("gmt_offset_sec", 3600))
     daylight_offset = int(time_settings.get("daylight_offset_sec", 0))
     security = settings.get("security", {})
@@ -131,6 +155,7 @@ def generate_firmware_header(settings):
             f"const char *ssid = {ssid};",
             f"const char *password = {password};",
             f"const char *ntpServer = {ntp_server};",
+            f"#define CYD_TIMEZONE_RULE {timezone_rule}",
             f"const long gmtOffset_sec = {gmt_offset};",
             f"const int daylightOffset_sec = {daylight_offset};",
             f"const int telemetryProtocolVersion = {protocol_version};",
@@ -152,6 +177,7 @@ def validate_settings(settings):
     security = settings.get("security", {})
     protocol = settings.get("protocol", {})
     weather = settings.get("weather", {}) or {}
+    display = settings.get("display", {}) or {}
 
     if not str(wifi.get("ssid", "")).strip():
         raise ValueError("wifi.ssid must be configured")
@@ -179,6 +205,36 @@ def validate_settings(settings):
         raise ValueError("weather.units must be celsius or fahrenheit")
     if int(weather.get("refresh_minutes", 10)) < 5:
         raise ValueError("weather.refresh_minutes must be at least 5")
+
+    if display.get("theme", "cyberpunk") not in THEMES:
+        raise ValueError("display.theme must be cyberpunk, dark_neon, or monochrome")
+    if display.get("layout", "balanced") not in LAYOUTS:
+        raise ValueError("display.layout must be balanced, performance, or media")
+    if display.get("brightness_mode", "auto") not in BRIGHTNESS_MODES:
+        raise ValueError("display.brightness_mode must be auto or manual")
+    for key, minimum, maximum in (
+        ("cpu_percent", 1, 100),
+        ("gpu_percent", 1, 100),
+        ("gpu_temperature_c", 1, 120),
+        ("memory_percent", 1, 100),
+    ):
+        value = int((display.get("alert_thresholds", {}) or {}).get(key, default_settings()["display"]["alert_thresholds"][key]))
+        if value < minimum or value > maximum:
+            raise ValueError(f"display.alert_thresholds.{key} must be between {minimum} and {maximum}")
+    sleep = display.get("sleep", {}) or {}
+    for key in ("start", "end"):
+        value = str(sleep.get(key, ""))
+        if not re_time(value):
+            raise ValueError(f"display.sleep.{key} must use HH:MM")
+
+
+def re_time(value):
+    """Return True when value is a valid 24-hour HH:MM time."""
+    try:
+        hour, minute = str(value).split(":", 1)
+        return len(hour) == 2 and len(minute) == 2 and 0 <= int(hour) <= 23 and 0 <= int(minute) <= 59
+    except (TypeError, ValueError):
+        return False
 
 
 def _cpp_string(value):

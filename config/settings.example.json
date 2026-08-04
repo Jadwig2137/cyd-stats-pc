@@ -5,6 +5,7 @@
   },
   "time": {
     "ntp_server": "pool.ntp.org",
+    "timezone": "CET-1CEST,M3.5.0,M10.5.0/3",
     "gmt_offset_sec": 3600,
     "daylight_offset_sec": 0
   },
@@ -16,6 +17,24 @@
     "location": "Warsaw, Poland",
     "units": "celsius",
     "refresh_minutes": 10
+  },
+  "display": {
+    "theme": "cyberpunk",
+    "layout": "balanced",
+    "animations": true,
+    "reduced_motion": false,
+    "brightness_mode": "auto",
+    "alert_thresholds": {
+      "cpu_percent": 90,
+      "gpu_percent": 90,
+      "gpu_temperature_c": 75,
+      "memory_percent": 90
+    },
+    "sleep": {
+      "enabled": false,
+      "start": "23:00",
+      "end": "07:00"
+    }
   },
   "security": {
     "telemetry_token": "",
