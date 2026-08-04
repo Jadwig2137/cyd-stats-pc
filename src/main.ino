@@ -61,7 +61,7 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "2.4.0";
+static const char *FIRMWARE_VERSION = "2.4.1";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
@@ -385,16 +385,16 @@ void drawHomePerformance() {
 }
 
 void drawHomeMedia() {
-  Theme colors = theme(); drawArtwork(6, 35, 96);
-  tft.fillRect(105, 32, 210, 105, colors.background);
-  drawText(media.playing ? "NOW PLAYING" : "MEDIA", 110, 36, 202, FONT_SMALL, colors.secondary);
-  drawText(media.title.length() ? media.title : "No active media", 110, 52, 202, FONT_VALUE, colors.text);
-  drawText(media.artist, 110, 79, 202, FONT_BODY, colors.muted);
-  drawText(media.album, 110, 100, 202, FONT_BODY, colors.muted);
-  drawMetricCard(5, 140, 75, 68, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, stats.cpu >= displayConfig.cpuAlert);
-  drawMetricCard(84, 140, 75, 68, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(163, 140, 75, 68, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, stats.gpuTemp >= displayConfig.gpuTempAlert);
-  drawMetricCard(242, 140, 73, 68, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, stats.memoryPct >= displayConfig.memoryAlert);
+  Theme colors = theme(); drawArtwork(6, 34, 112);
+  tft.fillRect(121, 32, 194, 114, colors.background);
+  drawText(media.playing ? "NOW PLAYING" : "MEDIA", 126, 36, 186, FONT_SMALL, colors.secondary);
+  drawText(media.title.length() ? media.title : "No active media", 126, 52, 186, FONT_VALUE, colors.text);
+  drawText(media.artist, 126, 79, 186, FONT_BODY, colors.muted);
+  drawText(media.album, 126, 100, 186, FONT_BODY, colors.muted);
+  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, stats.cpu >= displayConfig.cpuAlert);
+  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, stats.gpu >= displayConfig.gpuAlert);
+  drawMetricCard(163, 150, 75, 58, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, stats.gpuTemp >= displayConfig.gpuTempAlert);
+  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, stats.memoryPct >= displayConfig.memoryAlert);
 }
 
 void drawHome() {
@@ -690,7 +690,7 @@ void handleStatus() {
 }
 void sendNECCode(uint32_t code) { irsend.sendNEC(code, 32); }
 void irHandler(uint32_t code) { sendNECCode(code); server.send(200, "text/plain", "OK"); }
-void handleRoot() { server.send(200, "text/html", "<h1>CYD PC Monitor v2.4</h1><p>Use /status for capabilities and diagnostics.</p>"); }
+void handleRoot() { server.send(200, "text/html", "<h1>CYD PC Monitor v2.4.1</h1><p>Use /status for capabilities and diagnostics.</p>"); }
 void handleNotFound() { server.send(404, "application/json", "{\"error\":\"not found\"}"); }
 
 void drawInitScreen() {

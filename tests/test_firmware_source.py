@@ -34,7 +34,7 @@ class FirmwareSourceTests(unittest.TestCase):
 
     def test_transparent_dynamic_text_regions_are_cleared(self):
         self.assertIn("tft.fillRect(0, 161, 320, 54, colors.background);", self.source)
-        self.assertIn("tft.fillRect(105, 32, 210, 105, colors.background);", self.source)
+        self.assertIn("tft.fillRect(121, 32, 194, 114, colors.background);", self.source)
 
     def test_jpeg_rendering_has_byte_swap_diagnostics_and_fallback(self):
         self.assertIn("TJpgDec.setSwapBytes(true);", self.source)
@@ -55,6 +55,10 @@ class FirmwareSourceTests(unittest.TestCase):
             self.assertIn(label, self.source)
         self.assertIn("settingsSection = constrain(x / 106, 0, 2)", self.source)
         self.assertIn("displayConfig.sleepStart = addMinutes", self.source)
+
+    def test_media_home_uses_native_artwork_size(self):
+        self.assertIn("drawArtwork(6, 34, 112)", self.source)
+        self.assertIn('drawMetricCard(5, 150, 75, 58, "CPU"', self.source)
 
 
 if __name__ == "__main__":

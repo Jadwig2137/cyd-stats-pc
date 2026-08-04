@@ -4,7 +4,7 @@ Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 
 
 ## Host
 
-- `scripts/verify.ps1`: 27 tests passed, including byte-for-byte regeneration of every committed font array and guards for the required Espressif32 platform version, late Wi-Fi HTTP startup, transparent smooth-font rendering, immediate page changes, clearing dynamic text regions, binary-safe artwork streaming, artwork resend after cache loss, complete Settings-section coverage, and Japanese romanization with the real dictionary.
+- `scripts/verify.ps1`: 28 tests passed, including byte-for-byte regeneration of every committed font array and guards for the required Espressif32 platform version, native-size Media-layout artwork, late Wi-Fi HTTP startup, transparent smooth-font rendering, immediate page changes, clearing dynamic text regions, binary-safe artwork streaming, artwork resend after cache loss, complete Settings-section coverage, and Japanese romanization with the real dictionary.
 - Python compilation passed for the configuration manager, control panel, sender, and font generator.
 - The real CustomTkinter control panel remained alive through GUI initialization and was then closed by the smoke test.
 - The packaged sender includes the complete `pykakasi` data set; archive inspection found the 9,751,048-byte kanji dictionary, and the rebuilt sender restarted successfully.
@@ -16,16 +16,17 @@ Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 
 - `platformio.ini` pins Espressif32 7.0.1 / Arduino-ESP32 2.0.17 because the binary-safe artwork endpoint uses `WebServer::raw()` and `HTTPRaw`, which are unavailable in Espressif32 6.5.0 / Arduino-ESP32 2.0.14.
 - RAM: 66,016 / 327,680 bytes (20.1%).
 - Application flash: 1,362,533 / 1,966,080 bytes (69.3%).
-- `.pio/build/cyd-2432s028/firmware.bin`: 1,369,104 bytes; SHA-256 `A95D7D04376DFE3D6EA2A5724FC4F37F5B482B171E7021F76537220A0A865364`.
+- `.pio/build/cyd-2432s028/firmware.bin`: 1,369,120 bytes; SHA-256 `C2904A224E8A9685E41B46E800668B3FCBE6890639374A44601B9D7DE890F0FC`.
 
 ## Physical CYD
 
-- Flashed firmware 2.4.0 over CH340 `COM7`; esptool verified the SHA digest of every written region and hard-reset the ESP32.
+- Flashed firmware 2.4.1 over CH340 `COM7`; esptool verified the SHA digest of every written region and hard-reset the ESP32.
 - Boot diagnostics confirmed Wi-Fi at `192.168.1.22` and successful HTTP-server startup.
-- Live `/status` reported firmware 2.4.0, fresh telemetry, approximately 201 KB free heap, and all four optional capabilities.
+- Live `/status` reported firmware 2.4.1, fresh telemetry, approximately 201 KB free heap, and all four optional capabilities.
 - Authenticated endpoint acceptance passed for authorization, malformed telemetry, invalid display settings, oversized/wrong-type artwork, valid 112x112 JPEG caching, valid display persistence, and Polish UTF-8 telemetry with a matching artwork ID.
 - After photo-based hardware feedback, the display was reflashed with local-surface smooth-font antialiasing and synchronous page changes. Page-slide animation was removed by user preference, telemetry interpolation can no longer cancel a destination redraw, and Performance/Media dynamic text regions are cleared before transparent text is repainted.
 - Live artwork diagnostics proved the complete current-track path: sender uploaded a 2,667-byte JPEG, firmware retained all 2,667 bytes through the raw binary endpoint, decoded it as 112x112 with `JDR_OK`, and rendered 49 blocks. The sender now compares its artwork hash with the device cache and resends after a firmware reboot.
 - The on-device Settings page now has Display, Alerts, and Device sections exposing theme/layout/value smoothing/reduced motion/brightness/trend window, four editable thresholds, scheduled sleep with editable times, network diagnostics, firmware version, free heap, and OTA readiness.
+- The Media-focused Home layout now renders artwork at its native 112x112 size instead of triggering TJpg_Decoder's half-scale 56x56 output; the four stat cards were tightened below it to preserve the navigation clearance.
 
 These checks prove the host code, packaged dependency set, flashed firmware, network reachability, and live API behavior. Human visual inspection of every theme/layout, touch calibration, live Windows media artwork, backlight response, sleep/wake, animation quality, and OTA remains in the physical checklist in the README.
