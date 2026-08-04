@@ -1,0 +1,36 @@
+# Build artifacts
+build/
+dist/
+.pio/
+__pycache__/
+*.pyc
+
+# Logs
+esp32_stats.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Auto-generated files (kept in repo but listed here for reference)
+get_media.ps1
+/gui_layouts
+src/main — kopia.bak
+src/main.bak
+AGENTS.md
+tests/test_text_normalization.py
+config/settings.json
+src/config.local.h
+tmp-write-check/
+tmp*/
+src/main.ino
+tests/test_config_manager.py
+tests/test_pc_app_commands.py
+/tests
+tests/test_text_normalization.py

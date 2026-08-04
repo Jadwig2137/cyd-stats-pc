@@ -1,0 +1,373 @@
+import queue
+import subprocess
+import sys
+import threading
+import os
+from pathlib import Path
+
+import customtkinter as ctk
+
+import config_manager
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+PLATFORMIO_ENV = "cyd-2432s028"
+PLATFORMIO_OTA_ENV = "cyd-2432s028-ota"
+PYTHON_EXECUTABLE = sys.executable
+WARSAW_OFFSETS = (3600, 3600)
+
+
+def firmware_build_command():
+    return ["platformio", "run", "-e", PLATFORMIO_ENV]
+
+
+def firmware_usb_upload_command():
+    return ["platformio", "run", "-e", PLATFORMIO_ENV, "-t", "upload"]
+
+
+def firmware_ota_upload_command(ip_address):
+    return [
+        "platformio",
+        "run",
+        "-e",
+        PLATFORMIO_OTA_ENV,
+        "-t",
+        "upload",
+        "--upload-port",
+        ip_address,
+    ]
+
+
+def sender_run_command():
+    return [PYTHON_EXECUTABLE, "send_stats.py"]
+
+
+def sender_exe_build_command():
+    return [
+        PYTHON_EXECUTABLE,
+        "-m",
+        "PyInstaller",
+        "--clean",
+        "send_stats.spec",
+    ]
+
+
+def sender_exe_output_dir():
+    return PROJECT_ROOT / "dist"
+
+
+class PcControlPanel(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title("CYD PC Stats Control Panel")
+        self.geometry("760x680")
+        self.resizable(True, True)
+        self.command_queue = queue.Queue()
+        self.sender_process = None
+        self.running_command = False
+        self.command_success_callback = None
+
+        self.settings = config_manager.load_settings()
+        self._build_ui()
+        self._load_fields()
+        self.after(100, self._poll_command_queue)
+
+    def _build_ui(self):
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(6, weight=1)
+
+        config_frame = ctk.CTkFrame(self)
+        config_frame.grid(row=0, column=0, padx=12, pady=(12, 8), sticky="ew")
+        config_frame.grid_columnconfigure(1, weight=1)
+
+        self.ssid_var = ctk.StringVar()
+        self.password_var = ctk.StringVar()
+        self.ntp_var = ctk.StringVar()
+        self.timezone_var = ctk.StringVar(value="Manual")
+        self.gmt_offset_var = ctk.StringVar()
+        self.daylight_offset_var = ctk.StringVar()
+        self.ip_var = ctk.StringVar()
+        self.weather_enabled_var = ctk.BooleanVar(value=False)
+        self.weather_location_var = ctk.StringVar()
+        self.weather_units_var = ctk.StringVar(value="celsius")
+        self.weather_refresh_var = ctk.StringVar()
+
+        fields = [
+            ("Wi-Fi SSID", self.ssid_var, False),
+            ("Wi-Fi password", self.password_var, True),
+            ("NTP server", self.ntp_var, False),
+            ("CYD IP", self.ip_var, False),
+        ]
+        for row, (label, variable, hidden) in enumerate(fields):
+            ctk.CTkLabel(config_frame, text=label).grid(
+                row=row, column=0, padx=8, pady=6, sticky="w"
+            )
+            entry = ctk.CTkEntry(
+                config_frame,
+                textvariable=variable,
+                show="*" if hidden else "",
+            )
+            entry.grid(row=row, column=1, padx=8, pady=6, sticky="ew")
+
+        ctk.CTkLabel(config_frame, text="Timezone").grid(
+            row=4, column=0, padx=8, pady=6, sticky="w"
+        )
+        timezone_menu = ctk.CTkOptionMenu(
+            config_frame,
+            variable=self.timezone_var,
+            values=["Warsaw", "Manual"],
+            command=self._timezone_changed,
+        )
+        timezone_menu.grid(row=4, column=1, padx=8, pady=6, sticky="w")
+
+        ctk.CTkLabel(config_frame, text="GMT offset seconds").grid(
+            row=5, column=0, padx=8, pady=6, sticky="w"
+        )
+        ctk.CTkEntry(config_frame, textvariable=self.gmt_offset_var).grid(
+            row=5, column=1, padx=8, pady=6, sticky="ew"
+        )
+        ctk.CTkLabel(config_frame, text="Daylight offset seconds").grid(
+            row=6, column=0, padx=8, pady=6, sticky="w"
+        )
+        ctk.CTkEntry(config_frame, textvariable=self.daylight_offset_var).grid(
+            row=6, column=1, padx=8, pady=6, sticky="ew"
+        )
+        weather_frame = ctk.CTkFrame(self)
+        weather_frame.grid(row=1, column=0, padx=12, pady=8, sticky="ew")
+        weather_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkCheckBox(weather_frame, text="Enable weather (Open-Meteo)", variable=self.weather_enabled_var).grid(
+            row=0, column=0, columnspan=2, padx=8, pady=6, sticky="w"
+        )
+        weather_fields = [
+            ("Weather city or postal code", self.weather_location_var),
+            ("Refresh minutes", self.weather_refresh_var),
+        ]
+        for row, (label, variable) in enumerate(weather_fields, start=1):
+            ctk.CTkLabel(weather_frame, text=label).grid(row=row, column=0, padx=8, pady=4, sticky="w")
+            ctk.CTkEntry(weather_frame, textvariable=variable).grid(row=row, column=1, padx=8, pady=4, sticky="ew")
+        ctk.CTkLabel(weather_frame, text="Temperature units").grid(row=4, column=0, padx=8, pady=4, sticky="w")
+        ctk.CTkOptionMenu(weather_frame, variable=self.weather_units_var, values=["celsius", "fahrenheit"]).grid(
+            row=4, column=1, padx=8, pady=4, sticky="w"
+        )
+
+        button_frame = ctk.CTkFrame(self)
+        button_frame.grid(row=2, column=0, padx=12, pady=8, sticky="ew")
+        for column in range(4):
+            button_frame.grid_columnconfigure(column, weight=1)
+
+        self.command_buttons = []
+        buttons = [
+            ("Save config", self.save_config),
+            ("Build firmware", self.build_firmware),
+            ("Upload USB", self.upload_usb),
+            ("Upload OTA", self.upload_ota),
+            ("Run sender", self.run_sender),
+            ("Stop sender", self.stop_sender),
+            ("Build sender EXE", self.build_sender_exe),
+        ]
+        for index, (label, command) in enumerate(buttons):
+            button = ctk.CTkButton(button_frame, text=label, command=command)
+            button.grid(
+                row=index // 4,
+                column=index % 4,
+                padx=6,
+                pady=6,
+                sticky="ew",
+            )
+            if label != "Stop sender":
+                self.command_buttons.append(button)
+
+        self.status_var = ctk.StringVar(value="Ready")
+        ctk.CTkLabel(self, textvariable=self.status_var, anchor="w").grid(
+            row=3, column=0, padx=12, pady=(4, 0), sticky="ew"
+        )
+
+        self.output_box = ctk.CTkTextbox(self, wrap="word")
+        self.output_box.grid(row=6, column=0, padx=12, pady=(8, 12), sticky="nsew")
+
+    def _load_fields(self):
+        wifi = self.settings.get("wifi", {})
+        time_settings = self.settings.get("time", {})
+        esp32 = self.settings.get("esp32", {})
+        weather = self.settings.get("weather", {})
+        self.ssid_var.set(wifi.get("ssid", ""))
+        self.password_var.set(wifi.get("password", ""))
+        self.ntp_var.set(time_settings.get("ntp_server", "pool.ntp.org"))
+        self.gmt_offset_var.set(str(time_settings.get("gmt_offset_sec", 3600)))
+        self.daylight_offset_var.set(str(time_settings.get("daylight_offset_sec", 0)))
+        self.ip_var.set(esp32.get("ip", config_manager.DEFAULT_ESP32_IP))
+        self.weather_enabled_var.set(bool(weather.get("enabled", False)))
+        self.weather_location_var.set(str(weather.get("location", "Warsaw, Poland")))
+        self.weather_units_var.set(weather.get("units", "celsius"))
+        self.weather_refresh_var.set(str(weather.get("refresh_minutes", 10)))
+        if (
+            int(time_settings.get("gmt_offset_sec", 3600)),
+            int(time_settings.get("daylight_offset_sec", 0)),
+        ) == WARSAW_OFFSETS:
+            self.timezone_var.set("Warsaw")
+        else:
+            self.timezone_var.set("Manual")
+
+    def _timezone_changed(self, value):
+        if value == "Warsaw":
+            self.gmt_offset_var.set(str(WARSAW_OFFSETS[0]))
+            self.daylight_offset_var.set(str(WARSAW_OFFSETS[1]))
+
+    def _settings_from_fields(self):
+        settings = dict(self.settings)
+        settings["wifi"] = {
+            "ssid": self.ssid_var.get().strip(),
+            "password": self.password_var.get(),
+        }
+        settings["time"] = {
+            "ntp_server": self.ntp_var.get().strip() or "pool.ntp.org",
+            "gmt_offset_sec": int(self.gmt_offset_var.get().strip()),
+            "daylight_offset_sec": int(self.daylight_offset_var.get().strip()),
+        }
+        settings["esp32"] = {
+            "ip": self.ip_var.get().strip() or config_manager.DEFAULT_ESP32_IP,
+        }
+        settings["weather"] = {
+            "enabled": bool(self.weather_enabled_var.get()),
+            "location": self.weather_location_var.get().strip(),
+            "units": self.weather_units_var.get(),
+            "refresh_minutes": int(self.weather_refresh_var.get().strip()),
+        }
+        # Preserve security/protocol settings configured by config_manager.py.
+        return settings
+
+    def save_config(self):
+        try:
+            self.settings = self._settings_from_fields()
+            config_manager.save_settings(self.settings)
+            self._append_output("Saved config/settings.json and src/config.local.h")
+            self.status_var.set("Config saved")
+            return True
+        except ValueError:
+            self.status_var.set("Check numeric, weather, and timezone settings")
+            return False
+
+    def build_firmware(self):
+        self._run_command(firmware_build_command(), "Building firmware")
+
+    def upload_usb(self):
+        self._run_command(firmware_usb_upload_command(), "Uploading firmware over USB")
+
+    def upload_ota(self):
+        self._run_command(
+            firmware_ota_upload_command(self.ip_var.get().strip()),
+            "Uploading firmware over OTA",
+        )
+
+    def run_sender(self):
+        self.save_config()
+        if self.sender_process and self.sender_process.poll() is None:
+            self.status_var.set("Sender is already running")
+            return
+        self.sender_process = subprocess.Popen(
+            sender_run_command(),
+            cwd=PROJECT_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.status_var.set("Sender running")
+        self._append_output("Started send_stats.py")
+
+    def stop_sender(self):
+        if not self.sender_process or self.sender_process.poll() is not None:
+            self.status_var.set("Sender is not running")
+            return
+        self.sender_process.terminate()
+        self.sender_process = None
+        self.status_var.set("Sender stopped")
+        self._append_output("Stopped send_stats.py")
+
+    def build_sender_exe(self):
+        self._run_command(
+            sender_exe_build_command(),
+            "Building sender EXE",
+            on_success=self.open_sender_exe_folder,
+        )
+
+    def open_sender_exe_folder(self):
+        output_dir = sender_exe_output_dir()
+        output_dir.mkdir(exist_ok=True)
+        os.startfile(output_dir)
+        self._append_output(f"Opened {output_dir}")
+
+    def _run_command(self, command, status, on_success=None):
+        if self.running_command:
+            self.status_var.set("A command is already running")
+            return
+        if not self.save_config():
+            return
+        self.running_command = True
+        self.command_success_callback = on_success
+        self._set_command_buttons("disabled")
+        self.status_var.set(status)
+        self._append_output(f"> {' '.join(command)}")
+        thread = threading.Thread(
+            target=self._command_worker,
+            args=(command,),
+            daemon=True,
+        )
+        thread.start()
+
+    def _command_worker(self, command):
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=PROJECT_ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            for line in process.stdout or []:
+                self.command_queue.put(("output", line.rstrip()))
+            return_code = process.wait()
+            self.command_queue.put(("done", return_code))
+        except Exception as exc:
+            self.command_queue.put(("error", str(exc)))
+
+    def _poll_command_queue(self):
+        try:
+            while True:
+                message_type, payload = self.command_queue.get_nowait()
+                if message_type == "output":
+                    self._append_output(payload)
+                elif message_type == "done":
+                    self.running_command = False
+                    self._set_command_buttons("normal")
+                    self.status_var.set(f"Command finished with exit code {payload}")
+                    if payload == 0 and self.command_success_callback:
+                        self.command_success_callback()
+                    self.command_success_callback = None
+                elif message_type == "error":
+                    self.running_command = False
+                    self._set_command_buttons("normal")
+                    self.command_success_callback = None
+                    self.status_var.set("Command failed")
+                    self._append_output(payload)
+        except queue.Empty:
+            pass
+        self.after(100, self._poll_command_queue)
+
+    def _append_output(self, text):
+        self.output_box.insert("end", f"{text}\n")
+        self.output_box.see("end")
+
+    def _set_command_buttons(self, state):
+        for button in self.command_buttons:
+            button.configure(state=state)
+
+
+def main():
+    ctk.set_appearance_mode("system")
+    app = PcControlPanel()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

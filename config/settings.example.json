@@ -1,0 +1,28 @@
+{
+  "wifi": {
+    "ssid": "",
+    "password": ""
+  },
+  "time": {
+    "ntp_server": "pool.ntp.org",
+    "gmt_offset_sec": 3600,
+    "daylight_offset_sec": 0
+  },
+  "esp32": {
+    "ip": "192.168.1.22"
+  },
+  "weather": {
+    "enabled": false,
+    "location": "Warsaw, Poland",
+    "units": "celsius",
+    "refresh_minutes": 10
+  },
+  "security": {
+    "telemetry_token": "",
+    "media_control_token": ""
+  },
+  "protocol": {
+    "version": 2,
+    "stale_after_ms": 5000
+  }
+}
