@@ -1,4 +1,4 @@
-# CYD PC Stats v2.4
+# CYD PC Stats v2.5
 
 CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, network and disk activity, weather, current media, album artwork, and historical trends.
 
@@ -17,6 +17,7 @@ The firmware and Windows sender use protocol v2. Newer features are capability-g
 - Optional Open-Meteo weather data
 - Automatic or manual brightness, scheduled sleep, and telemetry timeout
 - USB and OTA firmware updates
+- Selectable Wi-Fi, USB, or USB-preferred telemetry transport
 - Windows control panel plus a standalone packaged sender
 
 Page navigation is immediate; there is no slide transition. The animation option controls short telemetry-value smoothing and alert pulses. Reduced Motion disables those effects.
@@ -27,6 +28,7 @@ Page navigation is immediate; there is no slide transition. The animation option
 - ILI9341 320×240 display
 - XPT2046 touch controller
 - 2.4 GHz Wi-Fi
+- CH340/CP210x USB-to-serial connection
 
 The interface is designed for landscape orientation. This board's touch wiring is not the common default SPI mapping; see [PINS.md](PINS.md) before changing the firmware configuration.
 
@@ -83,7 +85,15 @@ This generates two ignored files:
 - `config/settings.json` for the Windows programs
 - `src/config.local.h` for the firmware
 
-Enter the CYD's Wi-Fi details, its IP address, and two different security tokens of at least 16 characters. Do not commit either generated file.
+Choose a connection mode in the control panel and enter two different security tokens of at least 16 characters. Wi-Fi details and the CYD IP are required for **Wi-Fi only** and **USB preferred, Wi-Fi backup**, but optional for **USB only**. Do not commit either generated file.
+
+The connection choices are:
+
+- **Wi-Fi only** preserves the original HTTP behavior.
+- **USB only** sends all live data over the COM port and turns the CYD Wi-Fi radio off. USB firmware upload remains available, but OTA and `/status` are unavailable.
+- **USB preferred, Wi-Fi backup** uses USB whenever the framed serial handshake succeeds, falls back to Wi-Fi after an unplug or transfer failure, and switches back automatically after reconnection.
+
+The app detects common CH340, CH9102, and CP210x bridges. Leave the port at **auto**, or select a specific `COM` port if more than one CYD-like adapter is connected. Existing configurations without a connection section continue in Wi-Fi-only mode.
 
 The default Warsaw/Poland time rule is `CET-1CEST,M3.5.0,M10.5.0/3`, which handles daylight-saving changes automatically. Weather is optional and uses a human-readable location such as `Warsaw, Poland`.
 
@@ -109,6 +119,15 @@ An example display section is:
       "end": "07:00"
     }
   }
+}
+```
+
+The corresponding connection section is:
+
+```json
+"connection": {
+  "mode": "usb_preferred",
+  "serial_port": "auto"
 }
 ```
 
@@ -182,6 +201,8 @@ The sender checks `/status` before using optional endpoints. Artwork is obtained
 
 Telemetry rejects unknown protocol versions, malformed sections, invalid percentages, negative rates, invalid playback states, and impossible media ranges. Missing sensor values are sent as JSON `null`.
 
+USB uses the same protocol-v2 payloads through a binary-safe 921600-baud frame format with a magic header, message type, sequence number, payload length, and CRC32. The USB session supports authenticated capability/status discovery, telemetry, display configuration, JPEG artwork, time synchronization, persisted transport selection, acknowledgements, and touchscreen media commands. Arbitrary serial text is not mixed into this stream.
+
 ## Fonts
 
 Roboto Condensed Regular/Bold arrays are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. Japanese text is romanized by the sender because the firmware font intentionally remains a compact Latin font.
@@ -202,8 +223,16 @@ A successful source build does not prove physical display behavior. With the sen
 
 Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls, both trend windows, brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
 
+For USB hardware acceptance, first select a USB-capable mode and save it in `pc_app.py`, then run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\usb_acceptance.py
+```
+
+After that passes, run the normal sender and verify touchscreen Previous, Play/Pause, and Next. For **USB preferred**, unplug USB while the CYD remains powered to verify Wi-Fi fallback, then reconnect it and confirm the log returns to USB. For **USB only**, `/status` should be unreachable and the Device page should report USB with Wi-Fi disabled.
+
 Current build and device evidence is recorded in [docs/verification.md](docs/verification.md).
 
 ## Security
 
-Keep the display and sender on a trusted LAN. API requests use bearer tokens but plain HTTP, not TLS. Configuration files containing Wi-Fi credentials and tokens are ignored by Git and must remain private.
+Keep the display and sender on a trusted LAN. API requests use bearer tokens but plain HTTP, not TLS; the USB session also authenticates its initial handshake with the telemetry token. Configuration files containing Wi-Fi credentials and tokens are ignored by Git and must remain private.

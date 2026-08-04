@@ -12,6 +12,8 @@ hiddenimports = [
     "PIL",
     "PIL.Image",
     "PIL.ImageOps",
+    "serial",
+    "serial.tools.list_ports",
     "winrt",
     "winrt.windows",
     "winrt.windows.system",

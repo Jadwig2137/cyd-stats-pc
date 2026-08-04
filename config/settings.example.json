@@ -12,6 +12,10 @@
   "esp32": {
     "ip": "192.168.1.22"
   },
+  "connection": {
+    "mode": "wifi_only",
+    "serial_port": "auto"
+  },
   "weather": {
     "enabled": false,
     "location": "Warsaw, Poland",

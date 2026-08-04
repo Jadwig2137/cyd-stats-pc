@@ -27,6 +27,7 @@ except ImportError:  # Keep text normalization and static tooling usable without
     requests = None
 
 import config_manager
+import device_transport
 
 
 UPDATE_INTERVAL = 1.0
@@ -59,6 +60,9 @@ _security = SETTINGS.get("security", {}) or {}
 _media_settings = SETTINGS.get("media", {}) or {}
 _weather_settings = SETTINGS.get("weather", {}) or {}
 _display_settings = SETTINGS.get("display", {}) or {}
+_connection_settings = SETTINGS.get("connection", {}) or {}
+CONNECTION_MODE = str(_connection_settings.get("mode") or "wifi_only")
+SERIAL_PORT = str(_connection_settings.get("serial_port") or "auto")
 COMMAND_TOKEN = str(_security.get("media_control_token") or "")
 TELEMETRY_TOKEN = str(_security.get("telemetry_token") or "")
 COMMAND_BIND = str(_media_settings.get("command_bind") or "0.0.0.0")
@@ -87,6 +91,9 @@ _last_process_stats_check = 0.0
 _cached_process_stats = []
 _last_temperature_check = 0.0
 _cached_temperature = None
+_serial_transport = None
+_active_transport = "wifi" if CONNECTION_MODE == "wifi_only" else None
+_usb_retry_after = 0.0
 _sender_address_checked_at = 0.0
 _cached_sender_address = None
 _device_capabilities = set()
@@ -563,6 +570,75 @@ def _local_sender_address():
         return None
 
 
+def _close_serial():
+    global _serial_transport
+    if _serial_transport is not None:
+        _serial_transport.close()
+    _serial_transport = None
+
+
+def _connect_usb(force=False):
+    """Connect/probe USB, with a short retry interval for preferred mode."""
+    global _serial_transport, _active_transport, _usb_retry_after
+    if CONNECTION_MODE == "wifi_only":
+        return None
+    if _serial_transport is not None and _serial_transport.connected:
+        return _serial_transport
+    now = time.monotonic()
+    if not force and now < _usb_retry_after:
+        return None
+    _usb_retry_after = now + 5.0
+    _close_serial()
+    try:
+        transport = device_transport.SerialTransport(TELEMETRY_TOKEN, SERIAL_PORT).connect()
+        transport.configure(CONNECTION_MODE)
+        _serial_transport = transport
+        if _active_transport != "usb":
+            logger.info("Using USB telemetry on %s", transport.port)
+            _reset_transport_cache()
+        _active_transport = "usb"
+        return transport
+    except Exception as exc:
+        logger.debug("USB connection unavailable: %s", exc)
+        if CONNECTION_MODE == "usb_only":
+            logger.warning("USB connection unavailable: %s", exc)
+        return None
+
+
+def _enable_wifi_over_attached_usb():
+    """Recover a CYD persisted in USB-only mode before using Wi-Fi."""
+    if CONNECTION_MODE != "wifi_only":
+        return
+    try:
+        transport = device_transport.SerialTransport(TELEMETRY_TOKEN, SERIAL_PORT, timeout=1.0).connect()
+        transport.configure("wifi_only")
+        logger.info("Applied Wi-Fi-only mode over attached USB on %s", transport.port)
+        transport.close()
+    except Exception as exc:
+        logger.debug("No attached USB mode-control channel: %s", exc)
+
+
+def _reset_transport_cache():
+    global _device_capabilities, _device_artwork_id, _capabilities_checked_at
+    global _display_config_hash, _last_artwork_id
+    _device_capabilities = set()
+    _device_artwork_id = None
+    _capabilities_checked_at = 0
+    _display_config_hash = None
+    _last_artwork_id = None
+
+
+def _select_wifi_after_usb_failure(exc):
+    global _active_transport
+    logger.warning("USB transfer failed: %s", exc)
+    _close_serial()
+    if CONNECTION_MODE == "usb_preferred":
+        if _active_transport != "wifi":
+            logger.info("Falling back to Wi-Fi telemetry for %s", ESP32_IP)
+            _reset_transport_cache()
+        _active_transport = "wifi"
+
+
 def refresh_device_capabilities(force=False):
     """Discover optional firmware features without making protocol v2 mandatory."""
     global _device_capabilities, _device_artwork_id, _capabilities_checked_at
@@ -570,6 +646,17 @@ def refresh_device_capabilities(force=False):
     if not force and now - _capabilities_checked_at < 60:
         return _device_capabilities
     _capabilities_checked_at = now
+    usb = _connect_usb(force=force)
+    if usb is not None:
+        try:
+            status = usb.status()
+            _device_capabilities = set(status.get("capabilities") or [])
+            _device_artwork_id = status.get("cached_artwork_id") or None
+            return _device_capabilities
+        except Exception as exc:
+            _select_wifi_after_usb_failure(exc)
+            if CONNECTION_MODE == "usb_only":
+                return _device_capabilities
     if requests is None:
         return _device_capabilities
     try:
@@ -593,6 +680,15 @@ def push_display_config(force=False):
     digest = hashlib.sha256(encoded).hexdigest()
     if not force and digest == _display_config_hash:
         return True
+    if _active_transport == "usb" and _serial_transport is not None:
+        try:
+            _serial_transport.send_display_config(payload)
+            _display_config_hash = digest
+            return True
+        except Exception as exc:
+            _select_wifi_after_usb_failure(exc)
+            if CONNECTION_MODE == "usb_only":
+                return False
     headers = {"Content-Type": "application/json"}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
@@ -622,6 +718,17 @@ def send_artwork(media):
         return False
     if artwork_id == _last_artwork_id and artwork_id == _device_artwork_id:
         return True
+    if _active_transport == "usb" and _serial_transport is not None:
+        try:
+            _serial_transport.send_artwork(artwork_id, artwork)
+            _last_artwork_id = artwork_id
+            _device_artwork_id = artwork_id
+            logger.info("Artwork cached over USB: %s (%d bytes)", artwork_id[:8], len(artwork))
+            return True
+        except Exception as exc:
+            _select_wifi_after_usb_failure(exc)
+            if CONNECTION_MODE == "usb_only":
+                return False
     headers = {"Content-Type": "image/jpeg", "X-Artwork-ID": artwork_id}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
@@ -644,10 +751,11 @@ def send_artwork(media):
 
 def build_telemetry(system, gpu, media, weather=None):
     """Build the v2 wire object; optional values remain JSON null."""
+    http_commands = COMMAND_TOKEN and _active_transport != "usb"
     sender = {"hostname": os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "Windows PC",
-              "uptime_s": round(time.monotonic() - _started_at, 1), "media_command_port": COMMAND_PORT if COMMAND_TOKEN else None,
-              "media_command_host": _local_sender_address() if COMMAND_TOKEN else None,
-              "media_command_path": "/media/command" if COMMAND_TOKEN else None}
+              "uptime_s": round(time.monotonic() - _started_at, 1), "media_command_port": COMMAND_PORT if http_commands else None,
+              "media_command_host": _local_sender_address() if http_commands else None,
+              "media_command_path": "/media/command" if http_commands else None}
     if sender["media_command_host"] and sender["media_command_port"]:
         sender["media_command_url"] = "http://{}:{}/media/command".format(
             sender["media_command_host"], sender["media_command_port"])
@@ -698,6 +806,18 @@ def build_telemetry(system, gpu, media, weather=None):
 
 
 def send_telemetry(payload):
+    usb = _connect_usb()
+    if usb is not None:
+        try:
+            result = usb.send_telemetry(payload)
+            for command in usb.drain_commands():
+                if command in {"previous", "play-pause", "next"}:
+                    threading.Thread(target=_media_command, args=(command,), daemon=True).start()
+            return result
+        except Exception as exc:
+            _select_wifi_after_usb_failure(exc)
+    if CONNECTION_MODE == "usb_only":
+        return False
     headers = {"Content-Type": "application/json"}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
@@ -711,12 +831,17 @@ def send_telemetry(payload):
 
 
 def main():
-    logger.info("CYD v%d telemetry sender started for %s", TELEMETRY_VERSION, ESP32_IP)
+    logger.info("CYD v%d telemetry sender started (%s, IP %s, port %s)", TELEMETRY_VERSION, CONNECTION_MODE, ESP32_IP, SERIAL_PORT)
     if _weather_settings.get("enabled", False):
         logger.info("Weather enabled for %s", _weather_settings.get("location", ""))
     if _optional_import("psutil") is None:
         logger.warning("psutil is unavailable; system metrics will be null")
-    start_command_listener()
+    if CONNECTION_MODE != "usb_only":
+        start_command_listener()
+    if CONNECTION_MODE == "wifi_only":
+        _enable_wifi_over_attached_usb()
+    else:
+        _connect_usb(force=True)
     refresh_device_capabilities(force=True)
     push_display_config(force=True)
     global _last_media_check, _last_media_data, _last_weather_check, _last_weather_data
@@ -747,6 +872,7 @@ def main():
     except KeyboardInterrupt:
         logger.info("Sender stopped")
     finally:
+        _close_serial()
         if _command_server is not None:
             _command_server.shutdown()
         try:

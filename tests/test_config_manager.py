@@ -21,6 +21,25 @@ class ConfigManagerTests(unittest.TestCase):
     def test_display_defaults_are_valid(self):
         config_manager.validate_settings(valid_settings())
 
+    def test_usb_only_does_not_require_wifi_credentials(self):
+        settings = valid_settings()
+        settings["connection"] = {"mode": "usb_only", "serial_port": "auto"}
+        settings["wifi"] = {"ssid": "", "password": ""}
+        config_manager.validate_settings(settings)
+
+    def test_wifi_backup_requires_wifi_credentials(self):
+        settings = valid_settings()
+        settings["connection"]["mode"] = "usb_preferred"
+        settings["wifi"] = {"ssid": "", "password": ""}
+        with self.assertRaisesRegex(ValueError, "wifi.ssid"):
+            config_manager.validate_settings(settings)
+
+    def test_rejects_unknown_connection_mode(self):
+        settings = valid_settings()
+        settings["connection"]["mode"] = "bluetooth"
+        with self.assertRaisesRegex(ValueError, "connection.mode"):
+            config_manager.validate_settings(settings)
+
     def test_rejects_unknown_theme_and_layout(self):
         settings = valid_settings()
         settings["display"]["theme"] = "unknown"
@@ -54,6 +73,7 @@ class ConfigManagerTests(unittest.TestCase):
             header = header_path.read_text(encoding="utf-8")
             self.assertIn("telemetryToken", header)
             self.assertIn("#define CYD_TIMEZONE_RULE", header)
+            self.assertIn('#define CYD_DEFAULT_TRANSPORT_MODE "wifi_only"', header)
 
 
 if __name__ == "__main__":

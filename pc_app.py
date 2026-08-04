@@ -10,6 +10,7 @@ from pathlib import Path
 import customtkinter as ctk
 
 import config_manager
+import device_transport
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -24,8 +25,11 @@ def firmware_build_command():
     return ["platformio", "run", "-e", PLATFORMIO_ENV]
 
 
-def firmware_usb_upload_command():
-    return ["platformio", "run", "-e", PLATFORMIO_ENV, "-t", "upload"]
+def firmware_usb_upload_command(port="auto"):
+    command = ["platformio", "run", "-e", PLATFORMIO_ENV, "-t", "upload"]
+    if port and port.lower() != "auto":
+        command.extend(["--upload-port", port])
+    return command
 
 
 def firmware_ota_upload_command(ip_address):
@@ -70,6 +74,7 @@ class PcControlPanel(ctk.CTk):
         self.sender_process = None
         self.running_command = False
         self.command_success_callback = None
+        self.restart_sender_after_command = False
 
         self.settings = config_manager.load_settings()
         self._build_ui()
@@ -91,6 +96,8 @@ class PcControlPanel(ctk.CTk):
         self.gmt_offset_var = ctk.StringVar()
         self.daylight_offset_var = ctk.StringVar()
         self.ip_var = ctk.StringVar()
+        self.connection_mode_var = ctk.StringVar(value="Wi-Fi only")
+        self.serial_port_var = ctk.StringVar(value="auto")
         self.weather_enabled_var = ctk.BooleanVar(value=False)
         self.weather_location_var = ctk.StringVar()
         self.weather_units_var = ctk.StringVar(value="celsius")
@@ -108,13 +115,30 @@ class PcControlPanel(ctk.CTk):
         self.sleep_start_var = ctk.StringVar(value="23:00")
         self.sleep_end_var = ctk.StringVar(value="07:00")
 
+        ctk.CTkLabel(config_frame, text="Connection").grid(row=0, column=0, padx=8, pady=6, sticky="w")
+        self.connection_menu = ctk.CTkOptionMenu(
+            config_frame,
+            variable=self.connection_mode_var,
+            values=["Wi-Fi only", "USB only", "USB preferred, Wi-Fi backup"],
+            command=self._connection_changed,
+        )
+        self.connection_menu.grid(row=0, column=1, padx=8, pady=6, sticky="ew")
+        ctk.CTkLabel(config_frame, text="CYD USB port").grid(row=1, column=0, padx=8, pady=6, sticky="w")
+        port_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
+        port_frame.grid(row=1, column=1, padx=8, pady=6, sticky="ew")
+        port_frame.grid_columnconfigure(0, weight=1)
+        self.serial_port_menu = ctk.CTkOptionMenu(port_frame, variable=self.serial_port_var, values=["auto"])
+        self.serial_port_menu.grid(row=0, column=0, sticky="ew")
+        ctk.CTkButton(port_frame, text="Refresh", width=72, command=self._refresh_serial_ports).grid(row=0, column=1, padx=(6, 0))
+
         fields = [
             ("Wi-Fi SSID", self.ssid_var, False),
             ("Wi-Fi password", self.password_var, True),
             ("NTP server", self.ntp_var, False),
             ("CYD IP", self.ip_var, False),
         ]
-        for row, (label, variable, hidden) in enumerate(fields):
+        self.wifi_widgets = []
+        for row, (label, variable, hidden) in enumerate(fields, start=2):
             ctk.CTkLabel(config_frame, text=label).grid(
                 row=row, column=0, padx=8, pady=6, sticky="w"
             )
@@ -124,9 +148,11 @@ class PcControlPanel(ctk.CTk):
                 show="*" if hidden else "",
             )
             entry.grid(row=row, column=1, padx=8, pady=6, sticky="ew")
+            if label in {"Wi-Fi SSID", "Wi-Fi password", "NTP server", "CYD IP"}:
+                self.wifi_widgets.extend((entry,))
 
         ctk.CTkLabel(config_frame, text="Timezone").grid(
-            row=4, column=0, padx=8, pady=6, sticky="w"
+            row=6, column=0, padx=8, pady=6, sticky="w"
         )
         timezone_menu = ctk.CTkOptionMenu(
             config_frame,
@@ -134,20 +160,18 @@ class PcControlPanel(ctk.CTk):
             values=["Warsaw", "Manual"],
             command=self._timezone_changed,
         )
-        timezone_menu.grid(row=4, column=1, padx=8, pady=6, sticky="w")
+        timezone_menu.grid(row=6, column=1, padx=8, pady=6, sticky="w")
 
         ctk.CTkLabel(config_frame, text="GMT offset seconds").grid(
-            row=5, column=0, padx=8, pady=6, sticky="w"
+            row=7, column=0, padx=8, pady=6, sticky="w"
         )
-        ctk.CTkEntry(config_frame, textvariable=self.gmt_offset_var).grid(
-            row=5, column=1, padx=8, pady=6, sticky="ew"
-        )
+        gmt_entry = ctk.CTkEntry(config_frame, textvariable=self.gmt_offset_var)
+        gmt_entry.grid(row=7, column=1, padx=8, pady=6, sticky="ew")
         ctk.CTkLabel(config_frame, text="Daylight offset seconds").grid(
-            row=6, column=0, padx=8, pady=6, sticky="w"
+            row=8, column=0, padx=8, pady=6, sticky="w"
         )
-        ctk.CTkEntry(config_frame, textvariable=self.daylight_offset_var).grid(
-            row=6, column=1, padx=8, pady=6, sticky="ew"
-        )
+        daylight_entry = ctk.CTkEntry(config_frame, textvariable=self.daylight_offset_var)
+        daylight_entry.grid(row=8, column=1, padx=8, pady=6, sticky="ew")
         weather_frame = ctk.CTkFrame(self)
         weather_frame.grid(row=1, column=0, padx=12, pady=8, sticky="ew")
         weather_frame.grid_columnconfigure(1, weight=1)
@@ -232,6 +256,15 @@ class PcControlPanel(ctk.CTk):
         esp32 = self.settings.get("esp32", {})
         weather = self.settings.get("weather", {})
         display = self.settings.get("display", {})
+        connection = self.settings.get("connection", {})
+        labels = {
+            "wifi_only": "Wi-Fi only",
+            "usb_only": "USB only",
+            "usb_preferred": "USB preferred, Wi-Fi backup",
+        }
+        self.connection_mode_var.set(labels.get(connection.get("mode"), "Wi-Fi only"))
+        self.serial_port_var.set(connection.get("serial_port") or "auto")
+        self._refresh_serial_ports()
         self.ssid_var.set(wifi.get("ssid", ""))
         self.password_var.set(wifi.get("password", ""))
         self.ntp_var.set(time_settings.get("ntp_server", "pool.ntp.org"))
@@ -263,6 +296,22 @@ class PcControlPanel(ctk.CTk):
             self.timezone_var.set("Warsaw")
         else:
             self.timezone_var.set("Manual")
+        self._connection_changed(self.connection_mode_var.get())
+
+    def _refresh_serial_ports(self):
+        selected = self.serial_port_var.get() or "auto"
+        values = ["auto", *device_transport.serial_ports()]
+        if selected not in values:
+            values.append(selected)
+        self.serial_port_menu.configure(values=values)
+        self.serial_port_var.set(selected)
+
+    def _connection_changed(self, value):
+        usb_enabled = value != "Wi-Fi only"
+        self.serial_port_menu.configure(state="normal" if usb_enabled else "disabled")
+        wifi_enabled = value != "USB only"
+        for widget in self.wifi_widgets:
+            widget.configure(state="normal" if wifi_enabled else "disabled")
 
     def _timezone_changed(self, value):
         if value == "Warsaw":
@@ -283,6 +332,15 @@ class PcControlPanel(ctk.CTk):
         }
         settings["esp32"] = {
             "ip": self.ip_var.get().strip() or config_manager.DEFAULT_ESP32_IP,
+        }
+        modes = {
+            "Wi-Fi only": "wifi_only",
+            "USB only": "usb_only",
+            "USB preferred, Wi-Fi backup": "usb_preferred",
+        }
+        settings["connection"] = {
+            "mode": modes[self.connection_mode_var.get()],
+            "serial_port": self.serial_port_var.get() or "auto",
         }
         settings["weather"] = {
             "enabled": bool(self.weather_enabled_var.get()),
@@ -327,7 +385,21 @@ class PcControlPanel(ctk.CTk):
         self._run_command(firmware_build_command(), "Building firmware")
 
     def upload_usb(self):
-        self._run_command(firmware_usb_upload_command(), "Uploading firmware over USB")
+        if not self.save_config():
+            return
+        self.restart_sender_after_command = bool(self.sender_process and self.sender_process.poll() is None)
+        if self.restart_sender_after_command:
+            self.stop_sender()
+        self._run_command(
+            firmware_usb_upload_command(self.serial_port_var.get()),
+            "Uploading firmware over USB",
+            save_config=False,
+        )
+
+    def _restart_sender_if_needed(self):
+        if self.restart_sender_after_command:
+            self.restart_sender_after_command = False
+            self.run_sender()
 
     def upload_ota(self):
         self._run_command(
@@ -357,6 +429,11 @@ class PcControlPanel(ctk.CTk):
             self.status_var.set("Sender is not running")
             return
         self.sender_process.terminate()
+        try:
+            self.sender_process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.sender_process.kill()
+            self.sender_process.wait(timeout=2)
         self.sender_process = None
         self.status_var.set("Sender stopped")
         self._append_output("Stopped send_stats.py")
@@ -378,6 +455,8 @@ class PcControlPanel(ctk.CTk):
         if self.running_command:
             self.status_var.set("A command is already running")
             return
+        if not self.save_config():
+            return
         self.running_command = True
         self._set_command_buttons("disabled")
         self.status_var.set("Checking device")
@@ -385,6 +464,24 @@ class PcControlPanel(ctk.CTk):
 
     def _diagnostics_worker(self):
         try:
+            mode = (self.settings.get("connection", {}) or {}).get("mode", "wifi_only")
+            if mode != "wifi_only":
+                try:
+                    usb = device_transport.SerialTransport(
+                        (self.settings.get("security", {}) or {}).get("telemetry_token", ""),
+                        (self.settings.get("connection", {}) or {}).get("serial_port", "auto"),
+                    ).connect()
+                    usb.configure(mode)
+                    payload = usb.status()
+                    payload["active_transport"] = "usb"
+                    usb.close()
+                    self.command_queue.put(("output", json.dumps(payload, indent=2)))
+                    self.command_queue.put(("done", 0))
+                    return
+                except Exception as exc:
+                    if mode == "usb_only":
+                        raise
+                    self.command_queue.put(("output", f"USB unavailable, checking Wi-Fi: {exc}"))
             addresses = [self.ip_var.get().strip(), "cyd-pc-stats.local"]
             payload = None
             last_error = None
@@ -404,11 +501,11 @@ class PcControlPanel(ctk.CTk):
         except Exception as exc:
             self.command_queue.put(("error", f"Device check failed: {exc}"))
 
-    def _run_command(self, command, status, on_success=None):
+    def _run_command(self, command, status, on_success=None, save_config=True):
         if self.running_command:
             self.status_var.set("A command is already running")
             return
-        if not self.save_config():
+        if save_config and not self.save_config():
             return
         self.running_command = True
         self.command_success_callback = on_success
@@ -451,12 +548,16 @@ class PcControlPanel(ctk.CTk):
                     if payload == 0 and self.command_success_callback:
                         self.command_success_callback()
                     self.command_success_callback = None
+                    if self.restart_sender_after_command:
+                        self._restart_sender_if_needed()
                 elif message_type == "error":
                     self.running_command = False
                     self._set_command_buttons("normal")
                     self.command_success_callback = None
                     self.status_var.set("Command failed")
                     self._append_output(payload)
+                    if self.restart_sender_after_command:
+                        self._restart_sender_if_needed()
         except queue.Empty:
             pass
         self.after(100, self._poll_command_queue)
