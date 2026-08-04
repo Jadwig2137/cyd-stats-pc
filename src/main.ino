@@ -31,6 +31,9 @@ const char *mediaControlToken = "";
 #ifndef CYD_TIMEZONE_RULE
 #define CYD_TIMEZONE_RULE ""
 #endif
+#ifndef CYD_DEFAULT_TRANSPORT_MODE
+#define CYD_DEFAULT_TRANSPORT_MODE "wifi_only"
+#endif
 
 #ifndef LDR_PIN
 #define LDR_PIN 34
@@ -61,11 +64,15 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "2.4.1";
+static const char *FIRMWARE_VERSION = "2.5.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
 static const uint16_t HISTORY_SIZE = 300;
+static const uint32_t SERIAL_BAUD = 921600;
+static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
+static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
+enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11 };
 
 WebServer server(80);
 TFT_eSPI tft;
@@ -73,6 +80,18 @@ SPIClass touchSPI(VSPI);
 IRsend irsend(27);
 Preferences preferences;
 bool serverStarted = false;
+bool serialAuthenticated = false, mediaOverUsb = false;
+String transportMode = "wifi_only";
+
+struct SerialReceiver {
+  uint8_t header[16];
+  size_t headerLength = 0, payloadLength = 0, payloadRead = 0;
+  uint8_t type = 0;
+  uint16_t sequence = 0;
+  uint32_t expectedCrc = 0;
+  unsigned long lastByteAt = 0;
+  uint8_t *payload = nullptr;
+} serialReceiver;
 
 enum ThemeId : uint8_t { THEME_CYBERPUNK, THEME_DARK_NEON, THEME_MONOCHROME };
 enum LayoutId : uint8_t { LAYOUT_BALANCED, LAYOUT_PERFORMANCE, LAYOUT_MEDIA };
@@ -151,6 +170,7 @@ int configuredProtocolVersion() { return telemetryProtocolVersion > 0 ? telemetr
 uint32_t configuredStaleAfterMs() { return telemetryStaleAfterMs > 0 ? telemetryStaleAfterMs : 5000; }
 const char *configuredTelemetryToken() { return telemetryToken ? telemetryToken : ""; }
 const char *configuredMediaControlToken() { return mediaControlToken ? mediaControlToken : ""; }
+const char *configuredDefaultTransportMode() { return CYD_DEFAULT_TRANSPORT_MODE; }
 
 Theme theme() {
   if (displayConfig.theme == THEME_DARK_NEON) return {TFT_BLACK, 0x1082, 0x2104, TFT_CYAN, TFT_ORANGE, TFT_MAGENTA, TFT_WHITE, 0xBDF7, TFT_GREEN, TFT_YELLOW, TFT_RED, 0x3186};
@@ -270,6 +290,14 @@ void loadDisplayConfig() {
   displayConfig.memoryAlert = preferences.getInt("memAlert", 90);
   displayConfig.trendSeconds = preferences.getUShort("trend", 300);
   preferences.end();
+  preferences.begin("cyd-link", true);
+  transportMode = preferences.getString("mode", configuredDefaultTransportMode());
+  preferences.end();
+  if (transportMode != "wifi_only" && transportMode != "usb_only" && transportMode != "usb_preferred") transportMode = "wifi_only";
+}
+
+void saveTransportMode() {
+  preferences.begin("cyd-link", false); preferences.putString("mode", transportMode); preferences.end();
 }
 
 void saveDisplayConfig() {
@@ -487,7 +515,8 @@ void drawSettings() {
     rows[4] = {"ALERT PULSE", displayConfig.animations && !displayConfig.reducedMotion ? "ON" : "REDUCED", false}; rows[5] = {"RESET THRESHOLDS", "TAP TO RESET", true};
   } else {
     rows[0] = {"SCHEDULED SLEEP", displayConfig.sleepEnabled ? "ON" : "OFF", true}; rows[1] = {"SLEEP START", displayConfig.sleepStart, true}; rows[2] = {"SLEEP END", displayConfig.sleepEnd, true};
-    rows[3] = {"NETWORK", WiFi.localIP().toString() + "  " + String(WiFi.RSSI()) + "dBm", false}; rows[4] = {"FIRMWARE", String(FIRMWARE_VERSION), false}; rows[5] = {"MEMORY / UPDATE", heapText(), false};
+    String connectionText = mediaOverUsb ? "USB  " + transportMode : (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() + "  " + String(WiFi.RSSI()) + "dBm" : "RECONNECTING  " + transportMode);
+    rows[3] = {"CONNECTION", connectionText, false}; rows[4] = {"FIRMWARE", String(FIRMWARE_VERSION), false}; rows[5] = {"MEMORY / UPDATE", heapText(), false};
   }
   for (int i = 0; i < 6; i++) {
     int y = 58 + i * 25; tft.fillRoundRect(6, y, 308, 22, 4, i % 2 ? colors.panelAlt : colors.panel);
@@ -607,10 +636,8 @@ bool validTelemetry(JsonDocument &doc) {
   return true;
 }
 
-void handleTelemetry() {
-  if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
-  DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
-  if (error || !validTelemetry(doc)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
+bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) {
+  if (!validTelemetry(doc)) return false;
   JsonObject system = doc["system"], gpu = doc["gpu"], incomingMedia = doc["media"];
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);
@@ -622,29 +649,41 @@ void handleTelemetry() {
   stats.topProcesses = ""; if (!system["top_processes"].isNull()) serializeJson(system["top_processes"], stats.topProcesses);
   media.title = incomingMedia["title"] | ""; media.artist = incomingMedia["artist"] | ""; media.album = incomingMedia["album"] | ""; media.source = incomingMedia["source"] | "";
   media.state = incomingMedia["state"] | "none"; media.playing = media.state == "playing"; media.position = jsonFloat(incomingMedia["position_s"]); media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = incomingMedia["artwork_id"] | ""; media.receivedAt = millis();
-  JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | server.client().remoteIP().toString(); mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command";
+  JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
-  lastStatMillis = millis(); lastSender = server.client().remoteIP().toString(); displayNeedsUpdate = true; dynamicHomeUpdate = currentPage == 0;
+  lastStatMillis = millis(); lastSender = senderLabel; displayNeedsUpdate = true; dynamicHomeUpdate = currentPage == 0;
   telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
   if (backlightOff && !scheduledSleepActive()) setBacklight(true);
+  return true;
+}
+
+void handleTelemetry() {
+  if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
+  DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
+  if (error || !applyTelemetry(doc, server.client().remoteIP().toString(), false)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
   server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() + "}");
 }
 
 bool parseTheme(String value, ThemeId &result) { if (value == "cyberpunk") result = THEME_CYBERPUNK; else if (value == "dark_neon") result = THEME_DARK_NEON; else if (value == "monochrome") result = THEME_MONOCHROME; else return false; return true; }
 bool parseLayout(String value, LayoutId &result) { if (value == "balanced") result = LAYOUT_BALANCED; else if (value == "performance") result = LAYOUT_PERFORMANCE; else if (value == "media") result = LAYOUT_MEDIA; else return false; return true; }
-void handleDisplayConfig() {
-  if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
-  DynamicJsonDocument doc(2048); if (deserializeJson(doc, server.arg("plain")) || doc["version"].as<int>() != PROTOCOL_VERSION) { server.send(400, "application/json", "{\"error\":\"invalid config\"}"); return; }
-  ThemeId newTheme; LayoutId newLayout; if (!parseTheme(doc["theme"] | "", newTheme) || !parseLayout(doc["layout"] | "", newLayout)) { server.send(400, "application/json", "{\"error\":\"unknown theme or layout\"}"); return; }
+bool applyDisplayConfig(JsonDocument &doc) {
+  if (doc["version"].as<int>() != PROTOCOL_VERSION) return false;
+  ThemeId newTheme; LayoutId newLayout; if (!parseTheme(doc["theme"] | "", newTheme) || !parseLayout(doc["layout"] | "", newLayout)) return false;
   JsonObject alerts = doc["alert_thresholds"].as<JsonObject>(); JsonObject sleep = doc["sleep"].as<JsonObject>(); String brightness = doc["brightness_mode"] | "auto";
   int cpuAlert = alerts["cpu_percent"] | 90, gpuAlert = alerts["gpu_percent"] | 90, tempAlert = alerts["gpu_temperature_c"] | 75, memoryAlert = alerts["memory_percent"] | 90;
   String sleepStart = sleep["start"] | "23:00", sleepEnd = sleep["end"] | "07:00";
-  if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) { server.send(400, "application/json", "{\"error\":\"invalid display value\"}"); return; }
+  if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) return false;
   displayConfig.theme = newTheme; displayConfig.layout = newLayout; displayConfig.animations = doc["animations"] | true; displayConfig.reducedMotion = doc["reduced_motion"] | false; displayConfig.autoBrightness = brightness == "auto";
   displayConfig.cpuAlert = cpuAlert; displayConfig.gpuAlert = gpuAlert; displayConfig.gpuTempAlert = tempAlert; displayConfig.memoryAlert = memoryAlert; displayConfig.sleepEnabled = sleep["enabled"] | false; displayConfig.sleepStart = sleepStart; displayConfig.sleepEnd = sleepEnd;
-  saveDisplayConfig(); displayNeedsUpdate = true; server.send(200, "application/json", "{\"status\":\"saved\"}");
+  saveDisplayConfig(); displayNeedsUpdate = true; return true;
+}
+
+void handleDisplayConfig() {
+  if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
+  DynamicJsonDocument doc(2048); if (deserializeJson(doc, server.arg("plain")) || !applyDisplayConfig(doc)) { server.send(400, "application/json", "{\"error\":\"invalid config\"}"); return; }
+  server.send(200, "application/json", "{\"status\":\"saved\"}");
 }
 
 void handleArtworkRaw() {
@@ -675,17 +714,126 @@ void handleArtwork() {
   server.send(200, "application/json", "{\"status\":\"cached\"}");
 }
 
+uint16_t readU16(const uint8_t *data) { return (uint16_t)data[0] | ((uint16_t)data[1] << 8); }
+uint32_t readU32(const uint8_t *data) { return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24); }
+void writeU16(uint8_t *data, uint16_t value) { data[0] = value & 0xFF; data[1] = value >> 8; }
+void writeU32(uint8_t *data, uint32_t value) { data[0] = value & 0xFF; data[1] = value >> 8; data[2] = value >> 16; data[3] = value >> 24; }
+uint32_t serialCrc32(const uint8_t *data, size_t length) {
+  uint32_t crc = 0xFFFFFFFF;
+  for (size_t i = 0; i < length; i++) { crc ^= data[i]; for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xEDB88320 & (-(int32_t)(crc & 1))); }
+  return ~crc;
+}
+
+void sendSerialFrame(uint8_t type, uint16_t sequence, const uint8_t *payload = nullptr, size_t length = 0) {
+  uint8_t header[16] = {'C', 'Y', 'D', '2', 1, type, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  writeU16(header + 6, sequence); writeU32(header + 8, length); writeU32(header + 12, serialCrc32(payload, length));
+  Serial.write(header, sizeof(header)); if (payload && length) Serial.write(payload, length); Serial.flush();
+}
+void sendSerialText(uint8_t type, uint16_t sequence, const String &payload) { sendSerialFrame(type, sequence, (const uint8_t *)payload.c_str(), payload.length()); }
+void sendSerialAck(uint16_t sequence) { sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true}"); }
+void sendSerialNack(uint16_t sequence, const char *message) { sendSerialText(SERIAL_NACK, sequence, String(message)); }
+
+void populateStatus(JsonDocument &doc) {
+  doc["device"] = "CYD"; doc["model"] = DEVICE_MODEL; doc["protocol"] = configuredProtocolVersion(); doc["firmware"] = FIRMWARE_VERSION; doc["stale"] = stale();
+  doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : ""; doc["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; doc["wifi_enabled"] = transportMode != "usb_only"; doc["transport_mode"] = transportMode; doc["active_transport"] = mediaOverUsb ? "usb" : "wifi";
+  doc["free_heap"] = ESP.getFreeHeap(); doc["brightness"] = currentBrightness; doc["ldr_raw"] = lastLdrRaw; doc["cached_artwork_id"] = cachedArtworkId; doc["artwork_bytes"] = artworkLength; doc["jpeg_result"] = lastJpegResult; doc["jpeg_width"] = lastJpegWidth; doc["jpeg_height"] = lastJpegHeight; doc["jpeg_blocks"] = lastJpegBlocks;
+  JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("extended_trends"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
+}
+
+bool setTransportMode(const String &mode, bool persist) {
+  if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") return false;
+  transportMode = mode; if (persist) saveTransportMode();
+  if (mode == "usb_only") {
+    if (serverStarted) { server.stop(); MDNS.end(); serverStarted = false; }
+    WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
+  } else {
+    WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); if (strlen(ssid) && WiFi.status() != WL_CONNECTED) WiFi.begin(ssid, password);
+  }
+  displayNeedsUpdate = true; return true;
+}
+
+void resetSerialReceiver() {
+  if (serialReceiver.payload) free(serialReceiver.payload);
+  serialReceiver.payload = nullptr; serialReceiver.headerLength = 0; serialReceiver.payloadLength = 0; serialReceiver.payloadRead = 0; serialReceiver.lastByteAt = 0;
+}
+
+void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length) {
+  if (type == SERIAL_HELLO) {
+    DynamicJsonDocument doc(256); if (deserializeJson(doc, payload, length)) { sendSerialNack(sequence, "invalid hello"); return; }
+    String token = doc["token"] | ""; serialAuthenticated = constantTimeEquals(token, configuredTelemetryToken());
+    if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized"); else sendSerialAck(sequence); return;
+  }
+  if (!serialAuthenticated) { sendSerialNack(sequence, "unauthorized"); return; }
+  if (type == SERIAL_STATUS_REQUEST) {
+    DynamicJsonDocument doc(1280); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
+  }
+  if (type == SERIAL_TELEMETRY) {
+    DynamicJsonDocument doc(12288); if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry"); else sendSerialAck(sequence); return;
+  }
+  if (type == SERIAL_DISPLAY_CONFIG) {
+    DynamicJsonDocument doc(2048); if (deserializeJson(doc, payload, length) || !applyDisplayConfig(doc)) sendSerialNack(sequence, "invalid display config"); else sendSerialAck(sequence); return;
+  }
+  if (type == SERIAL_ARTWORK) {
+    if (length < 4) { sendSerialNack(sequence, "invalid artwork"); return; }
+    size_t idLength = payload[0], jpegLength = length - idLength - 1;
+    if (!idLength || idLength > 40 || length <= idLength + 2 || jpegLength > MAX_ARTWORK_BYTES || payload[idLength + 1] != 0xFF || payload[idLength + 2] != 0xD8) { sendSerialNack(sequence, "invalid artwork"); return; }
+    uint8_t *copy = (uint8_t *)malloc(jpegLength); if (!copy) { sendSerialNack(sequence, "out of memory"); return; }
+    memcpy(copy, payload + idLength + 1, jpegLength); if (artworkData) free(artworkData); artworkData = copy; artworkLength = jpegLength; cachedArtworkId = String((const char *)(payload + 1), idLength); displayNeedsUpdate = true; sendSerialAck(sequence); return;
+  }
+  if (type == SERIAL_TIME_SYNC) {
+    DynamicJsonDocument doc(128); if (deserializeJson(doc, payload, length) || !doc["epoch"].is<unsigned long>()) { sendSerialNack(sequence, "invalid time"); return; }
+    time_t epoch = (time_t)doc["epoch"].as<unsigned long>();
+    if (strlen(CYD_TIMEZONE_RULE)) { setenv("TZ", CYD_TIMEZONE_RULE, 1); tzset(); }
+    else { epoch += gmtOffset_sec + daylightOffset_sec; setenv("TZ", "UTC0", 1); tzset(); }
+    timeval current = {epoch, 0}; settimeofday(&current, nullptr); timeSynced = true; sendSerialAck(sequence); return;
+  }
+  if (type == SERIAL_SET_MODE) {
+    String mode((const char *)payload, length); if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") sendSerialNack(sequence, "invalid mode"); else { sendSerialAck(sequence); setTransportMode(mode, true); } return;
+  }
+  sendSerialNack(sequence, "unknown frame type");
+}
+
+void handleSerial() {
+  if (serialReceiver.headerLength && millis() - serialReceiver.lastByteAt > 1000) resetSerialReceiver();
+  while (Serial.available()) {
+    uint8_t value = Serial.read(); serialReceiver.lastByteAt = millis();
+    if (serialReceiver.headerLength < 4) {
+      if (value == SERIAL_MAGIC[serialReceiver.headerLength]) serialReceiver.header[serialReceiver.headerLength++] = value;
+      else { serialReceiver.headerLength = value == SERIAL_MAGIC[0] ? 1 : 0; if (serialReceiver.headerLength) serialReceiver.header[0] = value; }
+      continue;
+    }
+    if (serialReceiver.headerLength < sizeof(serialReceiver.header)) {
+      serialReceiver.header[serialReceiver.headerLength++] = value;
+      if (serialReceiver.headerLength == sizeof(serialReceiver.header)) {
+        if (serialReceiver.header[4] != 1) { resetSerialReceiver(); continue; }
+        serialReceiver.type = serialReceiver.header[5]; serialReceiver.sequence = readU16(serialReceiver.header + 6); serialReceiver.payloadLength = readU32(serialReceiver.header + 8); serialReceiver.expectedCrc = readU32(serialReceiver.header + 12);
+        if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { sendSerialNack(serialReceiver.sequence, "payload too large"); resetSerialReceiver(); continue; }
+        if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { sendSerialNack(serialReceiver.sequence, "out of memory"); resetSerialReceiver(); continue; } }
+        else { processSerialFrame(serialReceiver.type, serialReceiver.sequence, nullptr, 0); resetSerialReceiver(); }
+      }
+      continue;
+    }
+    if (serialReceiver.payload && serialReceiver.payloadRead < serialReceiver.payloadLength) {
+      serialReceiver.payload[serialReceiver.payloadRead++] = value;
+      if (serialReceiver.payloadRead == serialReceiver.payloadLength) {
+        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) sendSerialNack(serialReceiver.sequence, "CRC mismatch");
+        else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
+        resetSerialReceiver();
+      }
+    }
+  }
+}
+
 void requestMediaControl(const char *action) {
-  if (!mediaCommandHost.length() || !strlen(configuredMediaControlToken())) return;
   String command = String(action) == "play_pause" ? "play-pause" : String(action); if (command != "previous" && command != "play-pause" && command != "next") return;
+  if (mediaOverUsb && serialAuthenticated) { sendSerialText(SERIAL_MEDIA_COMMAND, 0, command); return; }
+  if (!mediaCommandHost.length() || !strlen(configuredMediaControlToken())) return;
   HTTPClient http; String url = "http://" + mediaCommandHost + ":" + mediaCommandPort + mediaCommandPath; http.begin(url);
   http.addHeader("Authorization", String("Bearer ") + configuredMediaControlToken()); http.addHeader("Content-Type", "application/json"); http.POST(String("{\"command\":\"") + command + "\"}"); http.end();
 }
 void handleMediaControl() { if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; } String action = server.arg("action"); if (action != "previous" && action != "play_pause" && action != "next") { server.send(400, "application/json", "{\"error\":\"unknown action\"}"); return; } requestMediaControl(action.c_str()); server.send(202, "application/json", "{\"status\":\"requested\"}"); }
 void handleStatus() {
-  DynamicJsonDocument doc(1024); doc["device"] = "CYD"; doc["model"] = DEVICE_MODEL; doc["protocol"] = configuredProtocolVersion(); doc["firmware"] = FIRMWARE_VERSION; doc["stale"] = stale(); doc["ip"] = WiFi.localIP().toString(); doc["rssi"] = WiFi.RSSI(); doc["free_heap"] = ESP.getFreeHeap(); doc["brightness"] = currentBrightness; doc["ldr_raw"] = lastLdrRaw;
-  doc["cached_artwork_id"] = cachedArtworkId; doc["artwork_bytes"] = artworkLength; doc["jpeg_result"] = lastJpegResult; doc["jpeg_width"] = lastJpegWidth; doc["jpeg_height"] = lastJpegHeight; doc["jpeg_blocks"] = lastJpegBlocks;
-  JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("extended_trends"); capabilities.add("animations");
+  DynamicJsonDocument doc(1280); populateStatus(doc);
   String output; serializeJson(doc, output); server.send(200, "application/json", output);
 }
 void sendNECCode(uint32_t code) { irsend.sendNEC(code, 32); }
@@ -696,17 +844,14 @@ void handleNotFound() { server.send(404, "application/json", "{\"error\":\"not f
 void drawInitScreen() {
   if (loadedFont != FONT_NONE) { tft.unloadFont(); loadedFont = FONT_NONE; }
   tft.fillScreen(TFT_BLACK); tft.setTextDatum(TC_DATUM); tft.setTextSize(2); tft.setTextColor(TFT_CYAN, TFT_BLACK); tft.drawString("CYD PC Monitor", 160, 35);
-  tft.setTextSize(1); tft.setTextColor(WiFi.status() == WL_CONNECTED ? TFT_GREEN : TFT_YELLOW, TFT_BLACK); tft.drawString(WiFi.status() == WL_CONNECTED ? "WiFi connected" : "Connecting WiFi...", 160, 75);
-  if (WiFi.status() == WL_CONNECTED) { tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.drawString(WiFi.localIP().toString(), 160, 100); } tft.setTextDatum(TL_DATUM);
+  String state = serialAuthenticated ? "USB connected" : (WiFi.status() == WL_CONNECTED ? "WiFi connected" : (transportMode == "usb_only" ? "Waiting for USB..." : "Connecting..."));
+  tft.setTextSize(1); tft.setTextColor(serialAuthenticated || WiFi.status() == WL_CONNECTED ? TFT_GREEN : TFT_YELLOW, TFT_BLACK); tft.drawString(state, 160, 75);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.drawString(transportMode, 160, 100); tft.setTextDatum(TL_DATUM);
 }
-void syncNTPTime() { if (strlen(CYD_TIMEZONE_RULE)) configTzTime(CYD_TIMEZONE_RULE, ntpServer); else configTime(gmtOffset_sec, daylightOffset_sec, ntpServer); struct tm info; if (getLocalTime(&info, 10000)) timeSynced = true; }
+void syncNTPTime() { if (strlen(CYD_TIMEZONE_RULE)) configTzTime(CYD_TIMEZONE_RULE, ntpServer); else configTime(gmtOffset_sec, daylightOffset_sec, ntpServer); }
 void setupWiFi() {
-  drawInitScreen(); if (!strlen(ssid)) { Serial.println("No WiFi credentials: add config.local.h"); return; }
-  Serial.println("Connecting WiFi...");
+  drawInitScreen(); if (transportMode == "usb_only") { WiFi.mode(WIFI_OFF); return; } if (!strlen(ssid)) return;
   WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); WiFi.begin(ssid, password);
-  for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; i++) { delay(500); drawInitScreen(); }
-  if (WiFi.status() == WL_CONNECTED) { Serial.println("WiFi connected: " + WiFi.localIP().toString()); syncNTPTime(); }
-  else Serial.println("WiFi initial connection timed out; retrying in loop");
 }
 void setupOTA() { ArduinoOTA.setHostname(DEVICE_HOSTNAME); ArduinoOTA.onStart([]() { otaInProgress = true; }); ArduinoOTA.onEnd([]() { otaInProgress = false; }); ArduinoOTA.begin(); ElegantOTA.begin(&server); }
 void setupServer() {
@@ -716,7 +861,7 @@ void setupServer() {
   server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
   server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
   server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
-  server.onNotFound(handleNotFound); setupOTA(); server.begin(); serverStarted = true; Serial.println("HTTP server started");
+  server.onNotFound(handleNotFound); setupOTA(); server.begin(); serverStarted = true;
 }
 
 float approach(float current, float target, float fraction) { if (isnan(target)) return NAN; if (isnan(current)) return target; return current + (target - current) * fraction; }
@@ -726,23 +871,24 @@ void advanceAnimations() {
 }
 
 void reconnectWiFi() {
-  static unsigned long lastReconnect = 0; if (WiFi.status() == WL_CONNECTED || millis() - lastReconnect < 10000 || !strlen(ssid)) return;
+  static unsigned long lastReconnect = 0; if (transportMode == "usb_only" || WiFi.status() == WL_CONNECTED || millis() - lastReconnect < 10000 || !strlen(ssid)) return;
   lastReconnect = millis(); WiFi.disconnect(); WiFi.begin(ssid, password);
 }
 
 void setup() {
-  Serial.begin(115200); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); TJpgDec.setSwapBytes(true); TJpgDec.setCallback(jpgOutput);
+  Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64); Serial.begin(SERIAL_BAUD); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); TJpgDec.setSwapBytes(true); TJpgDec.setCallback(jpgOutput);
   setupBacklight(); pinMode(TOUCH_CS_PIN, OUTPUT); digitalWrite(TOUCH_CS_PIN, HIGH); pinMode(TOUCH_IRQ_PIN, INPUT);
   touchSPI.begin(TOUCH_CLK_PIN, TOUCH_MISO_PIN, TOUCH_MOSI_PIN, TOUCH_CS_PIN); irsend.begin(); setupWiFi();
-  if (WiFi.status() == WL_CONNECTED) { setupServer(); redraw(); }
+  redraw();
 }
 
 void loop() {
+  handleSerial();
   reconnectWiFi();
   if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); displayNeedsUpdate = true; }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); }
   checkTouch(); updateBacklight(); unsigned long now = millis(); if (otaInProgress) return;
-  if (WiFi.status() != WL_CONNECTED) { if (now - lastInitScreenUpdate > 1000) { lastInitScreenUpdate = now; drawInitScreen(); } return; }
+  if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastInitScreenUpdate > 5000) { struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   bool shouldSleep = scheduledSleepActive() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
     lastAnimationStep = now; advanceAnimations();

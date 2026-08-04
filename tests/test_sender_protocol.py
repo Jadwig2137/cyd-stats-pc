@@ -8,6 +8,46 @@ import send_stats
 
 
 class SenderProtocolTests(unittest.TestCase):
+    def test_usb_telemetry_does_not_duplicate_over_http(self):
+        class Usb:
+            def send_telemetry(self, payload):
+                return True
+
+            def drain_commands(self):
+                return []
+
+        fake_session = mock.Mock()
+        with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_preferred"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=Usb()
+        ), mock.patch.object(send_stats, "session", fake_session):
+            self.assertTrue(send_stats.send_telemetry({"version": 2}))
+        fake_session.post.assert_not_called()
+
+    def test_usb_preferred_falls_back_to_wifi(self):
+        class Usb:
+            def send_telemetry(self, payload):
+                raise OSError("unplugged")
+
+        response = mock.Mock()
+        response.raise_for_status.return_value = None
+        fake_session = mock.Mock()
+        fake_session.post.return_value = response
+        with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_preferred"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=Usb()
+        ), mock.patch.object(send_stats, "_select_wifi_after_usb_failure"), mock.patch.object(
+            send_stats, "session", fake_session
+        ):
+            self.assertTrue(send_stats.send_telemetry({"version": 2}))
+        fake_session.post.assert_called_once()
+
+    def test_usb_only_never_falls_back_to_wifi(self):
+        fake_session = mock.Mock()
+        with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_only"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=None
+        ), mock.patch.object(send_stats, "session", fake_session):
+            self.assertFalse(send_stats.send_telemetry({"version": 2}))
+        fake_session.post.assert_not_called()
+
     def test_artwork_is_resized_bounded_jpeg_with_stable_hash(self):
         source = io.BytesIO()
         Image.new("RGB", (640, 480), (230, 20, 90)).save(source, format="PNG")

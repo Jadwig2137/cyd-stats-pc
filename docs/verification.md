@@ -4,6 +4,15 @@ Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 
 
 ## Host
 
+Current source verification for the v2.5 transport work on 2026-08-04: Python compilation passed, 40 host tests passed, and the `cyd-2432s028` firmware build succeeded. The final build used 66,072 bytes RAM (20.2%) and 1,368,249 bytes application flash (69.6%).
+
+- `.pio/build/cyd-2432s028/firmware.bin`: 1,374,832 bytes; SHA-256 `A6FD7B9D24FC49677FB361E3D272FEF680F3405D6770E23FF50E4641F2D4909F`.
+
+The new checks cover configuration migration and conditional Wi-Fi requirements, serial framing and CRC rejection, USB-only no-fallback behavior, USB-preferred HTTP fallback, prevention of duplicate HTTP telemetry after a successful USB send, manual upload-port selection, and firmware source guards for the framed parser and Wi-Fi-independent dashboard loop.
+
+- The updated CustomTkinter control panel remained alive through hidden GUI initialization with the new mode and COM-port controls.
+- The rebuilt `dist/send_stats.exe` is 21,455,383 bytes with SHA-256 `D099DC4625C30A911A05C33AEA51DCBCA881738B4C909271BFEABE4ACE94641B`. It launched successfully as the expected PyInstaller parent/child pair and logged its Wi-Fi-only mode plus a successful one-time USB mode-control handshake on `COM7`.
+
 - `scripts/verify.ps1`: 28 tests passed, including byte-for-byte regeneration of every committed font array and guards for the required Espressif32 platform version, native-size Media-layout artwork, late Wi-Fi HTTP startup, transparent smooth-font rendering, immediate page changes, clearing dynamic text regions, binary-safe artwork streaming, artwork resend after cache loss, complete Settings-section coverage, and Japanese romanization with the real dictionary.
 - Python compilation passed for the configuration manager, control panel, sender, and font generator.
 - The real CustomTkinter control panel remained alive through GUI initialization and was then closed by the smoke test.
@@ -19,6 +28,10 @@ Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 
 - `.pio/build/cyd-2432s028/firmware.bin`: 1,369,120 bytes; SHA-256 `C2904A224E8A9685E41B46E800668B3FCBE6890639374A44601B9D7DE890F0FC`.
 
 ## Physical CYD
+
+Firmware 2.5.0 was flashed over the CH340 bridge on `COM7`; esptool verified every written region and hard-reset the ESP32. Live framed-serial acceptance then proved authentication, capability/status discovery, persisted mode changes, PC time synchronization, display configuration, telemetry, and binary JPEG artwork. The first artwork attempt exposed UART-buffer overflow; after increasing the RX buffer and adding partial-frame timeout recovery, the complete acceptance script passed and the device was restored to the saved Wi-Fi-only mode.
+
+Live USB-only acceptance reported `wifi_enabled: false`, an empty IP address, and an unreachable HTTP endpoint. Switching back to Wi-Fi-only over the still-active serial control channel also succeeded. The user confirmed that touchscreen-generated Previous/Play/Pause/Next commands work over USB. Physical cable-unplug fallback/switchback remains in the README checklist for setups where the CYD can stay separately powered.
 
 - Flashed firmware 2.4.1 over CH340 `COM7`; esptool verified the SHA digest of every written region and hard-reset the ESP32.
 - Boot diagnostics confirmed Wi-Fi at `192.168.1.22` and successful HTTP-server startup.

@@ -46,6 +46,16 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("handleArtwork, handleArtworkRaw", self.source)
         self.assertIn("memcpy(incomingArtworkData + incomingArtworkLength, raw.buf", self.source)
 
+    def test_usb_transport_is_framed_and_wifi_independent(self):
+        self.assertIn("static const uint32_t SERIAL_BAUD = 921600", self.source)
+        self.assertIn("void handleSerial()", self.source)
+        self.assertIn("serialCrc32", self.source)
+        self.assertIn("Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64)", self.source)
+        self.assertIn("millis() - serialReceiver.lastByteAt > 1000", self.source)
+        self.assertIn('WiFi.mode(WIFI_OFF)', self.source)
+        self.assertIn('applyTelemetry(doc, "USB", true)', self.source)
+        self.assertNotIn('if (WiFi.status() != WL_CONNECTED) { if (now - lastInitScreenUpdate', self.source)
+
     def test_settings_expose_display_alert_and_device_sections(self):
         for label in (
             '"DISPLAY"', '"ALERTS"', '"DEVICE"', '"REDUCED MOTION"',

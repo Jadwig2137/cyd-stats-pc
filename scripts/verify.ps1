@@ -10,7 +10,7 @@ if (-not (Test-Path -LiteralPath $python)) {
 
 Push-Location $projectRoot
 try {
-    & $python -m py_compile config_manager.py pc_app.py send_stats.py tools\generate_fonts.py
+    & $python -m py_compile config_manager.py device_transport.py pc_app.py send_stats.py scripts\usb_acceptance.py tools\generate_fonts.py
     if ($LASTEXITCODE -ne 0) { throw "Python compilation failed" }
     & $python -m unittest discover -s tests -p "test_*.py" -v
     if ($LASTEXITCODE -ne 0) { throw "Host tests failed" }

@@ -27,6 +27,7 @@ WARSAW_TIMEZONE = "CET-1CEST,M3.5.0,M10.5.0/3"
 THEMES = {"cyberpunk", "dark_neon", "monochrome"}
 LAYOUTS = {"balanced", "performance", "media"}
 BRIGHTNESS_MODES = {"auto", "manual"}
+CONNECTION_MODES = {"wifi_only", "usb_only", "usb_preferred"}
 
 
 def default_settings():
@@ -43,6 +44,10 @@ def default_settings():
         },
         "esp32": {
             "ip": DEFAULT_ESP32_IP,
+        },
+        "connection": {
+            "mode": "wifi_only",
+            "serial_port": "auto",
         },
         "weather": {
             "enabled": False,
@@ -146,6 +151,7 @@ def generate_firmware_header(settings):
     protocol = settings.get("protocol", {})
     protocol_version = int(protocol.get("version", PROTOCOL_VERSION))
     stale_after_ms = int(protocol.get("stale_after_ms", 5000))
+    connection_mode = _cpp_string((settings.get("connection", {}) or {}).get("mode", "wifi_only"))
 
     return "\n".join(
         [
@@ -162,6 +168,7 @@ def generate_firmware_header(settings):
             f"const uint32_t telemetryStaleAfterMs = {stale_after_ms};",
             f"const char *telemetryToken = {telemetry_token};",
             f"const char *mediaControlToken = {media_control_token};",
+            f"#define CYD_DEFAULT_TRANSPORT_MODE {connection_mode}",
             "",
         ]
     )
@@ -178,11 +185,19 @@ def validate_settings(settings):
     protocol = settings.get("protocol", {})
     weather = settings.get("weather", {}) or {}
     display = settings.get("display", {}) or {}
+    connection = settings.get("connection", {}) or {}
 
-    if not str(wifi.get("ssid", "")).strip():
-        raise ValueError("wifi.ssid must be configured")
-    if not str(wifi.get("password", "")):
-        raise ValueError("wifi.password must be configured")
+    mode = str(connection.get("mode", "wifi_only"))
+    if mode not in CONNECTION_MODES:
+        raise ValueError("connection.mode must be wifi_only, usb_only, or usb_preferred")
+    serial_port = str(connection.get("serial_port", "auto")).strip()
+    if mode != "wifi_only" and not serial_port:
+        raise ValueError("connection.serial_port must be auto or a COM port")
+    if mode != "usb_only":
+        if not str(wifi.get("ssid", "")).strip():
+            raise ValueError("wifi.ssid must be configured")
+        if not str(wifi.get("password", "")):
+            raise ValueError("wifi.password must be configured")
 
     tokens = []
     for key in ("telemetry_token", "media_control_token"):
@@ -262,12 +277,18 @@ def configure_interactively():
     wifi = settings.setdefault("wifi", {})
     esp32 = settings.setdefault("esp32", {})
     security = settings.setdefault("security", {})
+    connection = settings.setdefault("connection", {})
 
     print("CYD PC Stats configuration")
     print("Press Enter to keep an existing value.\n")
-    wifi["ssid"] = _prompt("Wi-Fi SSID", wifi.get("ssid", ""), required=True)
-    wifi["password"] = _prompt("Wi-Fi password", wifi.get("password", ""), secret=True, required=True)
-    esp32["ip"] = _prompt("CYD IP address", esp32.get("ip") or DEFAULT_ESP32_IP, required=True)
+    mode = _prompt("Connection mode (wifi_only/usb_only/usb_preferred)", connection.get("mode", "wifi_only"), required=True)
+    if mode not in CONNECTION_MODES:
+        raise ValueError("unknown connection mode")
+    connection["mode"] = mode
+    connection["serial_port"] = _prompt("USB serial port", connection.get("serial_port", "auto")) or "auto"
+    wifi["ssid"] = _prompt("Wi-Fi SSID", wifi.get("ssid", ""), required=mode != "usb_only")
+    wifi["password"] = _prompt("Wi-Fi password", wifi.get("password", ""), secret=True, required=mode != "usb_only")
+    esp32["ip"] = _prompt("CYD IP address", esp32.get("ip") or DEFAULT_ESP32_IP, required=mode != "usb_only")
 
     for key, label in (("telemetry_token", "telemetry"), ("media_control_token", "media control")):
         token = str(security.get(key, ""))

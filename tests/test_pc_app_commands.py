@@ -24,6 +24,13 @@ class PcAppCommandTests(unittest.TestCase):
         self.assertEqual(command[-1], "192.168.1.55")
         self.assertIn(pc_app.PLATFORMIO_OTA_ENV, command)
 
+    def test_usb_upload_command_uses_manual_port(self):
+        command = pc_app.firmware_usb_upload_command("COM8")
+        self.assertEqual(command[-2:], ["--upload-port", "COM8"])
+
+    def test_usb_upload_command_leaves_auto_detection_to_platformio(self):
+        self.assertNotIn("--upload-port", pc_app.firmware_usb_upload_command("auto"))
+
 
 if __name__ == "__main__":
     unittest.main()
