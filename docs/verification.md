@@ -4,18 +4,18 @@ Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 
 
 ## Host
 
-- `scripts/verify.ps1`: 23 tests passed, including byte-for-byte regeneration of every committed font array and guards for late Wi-Fi HTTP startup, transparent smooth-font rendering, immediate page changes, clearing dynamic text regions, binary-safe artwork streaming, and artwork resend after cache loss.
+- `scripts/verify.ps1`: 26 tests passed, including byte-for-byte regeneration of every committed font array and guards for late Wi-Fi HTTP startup, transparent smooth-font rendering, immediate page changes, clearing dynamic text regions, binary-safe artwork streaming, artwork resend after cache loss, complete Settings-section coverage, and Japanese romanization with the real dictionary.
 - Python compilation passed for the configuration manager, control panel, sender, and font generator.
 - The real CustomTkinter control panel remained alive through GUI initialization and was then closed by the smoke test.
-- The packaged sender dependency self-test exited with code 0 after importing psutil, GPUtil, NVML, Pillow, Windows SMTC, and Windows storage streams.
-- `dist/send_stats.exe`: 19,030,224 bytes; SHA-256 `8675ABE559DE9160FED85351459C0D33E86479A66A837F4C19F16C55E9CBE871`.
+- The packaged sender includes the complete `pykakasi` data set; archive inspection found the 9,751,048-byte kanji dictionary, and the rebuilt sender restarted successfully.
+- `dist/send_stats.exe`: 21,371,128 bytes; SHA-256 `5DEEDF2269AC8F045BDA966873890C21716E8674484C3924CC202C5693B9CAE0`.
 
 ## Firmware
 
 - Environment: `cyd-2432s028`.
 - RAM: 66,016 / 327,680 bytes (20.1%).
-- Application flash: 1,359,633 / 1,966,080 bytes (69.2%).
-- `.pio/build/cyd-2432s028/firmware.bin`: 1,366,208 bytes; SHA-256 `DB8898D88D4CE305272FED0227A3F4BBDD6C02B389E8FCA83019E5AE57E470D1`.
+- Application flash: 1,362,533 / 1,966,080 bytes (69.3%).
+- `.pio/build/cyd-2432s028/firmware.bin`: 1,369,104 bytes; SHA-256 `A95D7D04376DFE3D6EA2A5724FC4F37F5B482B171E7021F76537220A0A865364`.
 
 ## Physical CYD
 
@@ -25,5 +25,6 @@ Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 
 - Authenticated endpoint acceptance passed for authorization, malformed telemetry, invalid display settings, oversized/wrong-type artwork, valid 112x112 JPEG caching, valid display persistence, and Polish UTF-8 telemetry with a matching artwork ID.
 - After photo-based hardware feedback, the display was reflashed with local-surface smooth-font antialiasing and synchronous page changes. Page-slide animation was removed by user preference, telemetry interpolation can no longer cancel a destination redraw, and Performance/Media dynamic text regions are cleared before transparent text is repainted.
 - Live artwork diagnostics proved the complete current-track path: sender uploaded a 2,667-byte JPEG, firmware retained all 2,667 bytes through the raw binary endpoint, decoded it as 112x112 with `JDR_OK`, and rendered 49 blocks. The sender now compares its artwork hash with the device cache and resends after a firmware reboot.
+- The on-device Settings page now has Display, Alerts, and Device sections exposing theme/layout/value smoothing/reduced motion/brightness/trend window, four editable thresholds, scheduled sleep with editable times, network diagnostics, firmware version, free heap, and OTA readiness.
 
 These checks prove the host code, packaged dependency set, flashed firmware, network reachability, and live API behavior. Human visual inspection of every theme/layout, touch calibration, live Windows media artwork, backlight response, sleep/wake, animation quality, and OTA remains in the physical checklist in the README.

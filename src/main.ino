@@ -143,7 +143,7 @@ bool displayNeedsUpdate = true, otaInProgress = false, transitionPending = false
 bool telemetryAnimationActive = false;
 bool dynamicHomeUpdate = false;
 String lastSender = "-";
-uint8_t currentPage = 0, trendGroup = 0;
+uint8_t currentPage = 0, trendGroup = 0, settingsSection = 0;
 int currentBrightness = 255, lastLdrRaw = 0, lastTargetBrightness = 255;
 FontRole loadedFont = FONT_NONE;
 
@@ -462,19 +462,39 @@ void drawMedia() {
 
 String themeName() { return displayConfig.theme == THEME_CYBERPUNK ? "CYBERPUNK" : displayConfig.theme == THEME_DARK_NEON ? "DARK NEON" : "MONOCHROME"; }
 String layoutName() { return displayConfig.layout == LAYOUT_BALANCED ? "BALANCED" : displayConfig.layout == LAYOUT_PERFORMANCE ? "PERFORMANCE" : "MEDIA"; }
-void drawSettings() {
-  Theme colors = theme(); drawHeader("SETTINGS // DEVICE");
-  struct Row { String label; String value; } rows[] = {
-    {"THEME", themeName()}, {"HOME LAYOUT", layoutName()}, {"ANIMATIONS", displayConfig.animations && !displayConfig.reducedMotion ? "ON" : "OFF"},
-    {"BRIGHTNESS", displayConfig.autoBrightness ? "AUTO" : "MANUAL"}, {"TREND WINDOW", String(displayConfig.trendSeconds) + " SECONDS"},
-    {"SCHEDULED SLEEP", displayConfig.sleepEnabled ? displayConfig.sleepStart + "-" + displayConfig.sleepEnd : "OFF"},
-  };
-  for (int i = 0; i < 6; i++) {
-    int y = 34 + i * 29; tft.fillRoundRect(6, y, 308, 24, 4, i % 2 ? colors.panelAlt : colors.panel);
-    uint16_t rowBackground = i % 2 ? colors.panelAlt : colors.panel;
-    drawText(rows[i].label, 12, y + 6, 125, FONT_SMALL, colors.muted, TL_DATUM, rowBackground); drawText(rows[i].value, 307, y + 4, 165, FONT_BODY, colors.text, TR_DATUM, rowBackground);
+String heapText() { return String(ESP.getFreeHeap() / 1024) + " KB // OTA READY"; }
+
+void drawSettingsTabs() {
+  Theme colors = theme(); static const char *tabs[] = {"DISPLAY", "ALERTS", "DEVICE"};
+  for (int i = 0; i < 3; i++) {
+    int x = i * 106 + 2; uint16_t background = i == settingsSection ? colors.panelAlt : colors.panel;
+    tft.fillRoundRect(x, 31, 102, 23, 4, background);
+    tft.drawRoundRect(x, 31, 102, 23, 4, i == settingsSection ? colors.primary : colors.grid);
+    drawText(tabs[i], x + 51, 36, 94, FONT_SMALL, i == settingsSection ? colors.primary : colors.muted, TC_DATUM, background);
   }
-  drawText("IP " + WiFi.localIP().toString() + "  RSSI " + String(WiFi.RSSI()) + "dBm  FW " + FIRMWARE_VERSION, 8, 207, 304, FONT_SMALL, colors.primary);
+}
+
+void drawSettings() {
+  Theme colors = theme(); drawHeader("SETTINGS // " + String(settingsSection == 0 ? "DISPLAY" : settingsSection == 1 ? "ALERTS" : "DEVICE")); drawSettingsTabs();
+  struct Row { String label; String value; bool editable; } rows[6];
+  if (settingsSection == 0) {
+    rows[0] = {"THEME", themeName(), true}; rows[1] = {"HOME LAYOUT", layoutName(), true};
+    rows[2] = {"VALUE SMOOTHING", displayConfig.animations ? "ON" : "OFF", true}; rows[3] = {"REDUCED MOTION", displayConfig.reducedMotion ? "ON" : "OFF", true};
+    rows[4] = {"BRIGHTNESS", displayConfig.autoBrightness ? "AUTO" : "MANUAL", true}; rows[5] = {"TREND WINDOW", String(displayConfig.trendSeconds) + " SECONDS", true};
+  } else if (settingsSection == 1) {
+    rows[0] = {"CPU ALERT", String(displayConfig.cpuAlert) + "%", true}; rows[1] = {"GPU ALERT", String(displayConfig.gpuAlert) + "%", true};
+    rows[2] = {"GPU TEMP ALERT", String(displayConfig.gpuTempAlert) + "C", true}; rows[3] = {"MEMORY ALERT", String(displayConfig.memoryAlert) + "%", true};
+    rows[4] = {"ALERT PULSE", displayConfig.animations && !displayConfig.reducedMotion ? "ON" : "REDUCED", false}; rows[5] = {"RESET THRESHOLDS", "TAP TO RESET", true};
+  } else {
+    rows[0] = {"SCHEDULED SLEEP", displayConfig.sleepEnabled ? "ON" : "OFF", true}; rows[1] = {"SLEEP START", displayConfig.sleepStart, true}; rows[2] = {"SLEEP END", displayConfig.sleepEnd, true};
+    rows[3] = {"NETWORK", WiFi.localIP().toString() + "  " + String(WiFi.RSSI()) + "dBm", false}; rows[4] = {"FIRMWARE", String(FIRMWARE_VERSION), false}; rows[5] = {"MEMORY / UPDATE", heapText(), false};
+  }
+  for (int i = 0; i < 6; i++) {
+    int y = 58 + i * 25; tft.fillRoundRect(6, y, 308, 22, 4, i % 2 ? colors.panelAlt : colors.panel);
+    uint16_t rowBackground = i % 2 ? colors.panelAlt : colors.panel;
+    drawText(rows[i].label, 12, y + 5, 135, FONT_SMALL, rows[i].editable ? colors.primary : colors.muted, TL_DATUM, rowBackground);
+    drawText(rows[i].value, 307, y + 3, 160, FONT_BODY, colors.text, TR_DATUM, rowBackground);
+  }
   drawNav();
 }
 
@@ -502,6 +522,14 @@ void setPage(uint8_t page) {
   redraw(); lastDisplayUpdate = millis(); displayNeedsUpdate = false;
 }
 
+int nextPercentThreshold(int value) { value += 5; return value > 100 ? 50 : value; }
+String addMinutes(String value, int increment) {
+  int minutes = minutesFromText(value); if (minutes < 0) minutes = 0;
+  minutes = (minutes + increment + 1440) % 1440;
+  int hour = minutes / 60, minute = minutes % 60;
+  return (hour < 10 ? "0" : "") + String(hour) + ":" + (minute < 10 ? "0" : "") + String(minute);
+}
+
 void checkTouch() {
   static unsigned long lastTouch = 0; if (digitalRead(TOUCH_IRQ_PIN) == HIGH || millis() - lastTouch < 180) return;
   uint16_t rawX = readTouch(0xD0), rawY = readTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
@@ -514,13 +542,29 @@ void checkTouch() {
   }
   if (currentPage == 2 && y >= 160) { int button = constrain(x / 106, 0, 2); requestMediaControl(button == 0 ? "previous" : button == 1 ? "play_pause" : "next"); return; }
   if (currentPage == 3) {
-    int row = constrain((y - 34) / 29, 0, 5);
-    if (row == 0) displayConfig.theme = (ThemeId)((displayConfig.theme + 1) % 3);
-    else if (row == 1) displayConfig.layout = (LayoutId)((displayConfig.layout + 1) % 3);
-    else if (row == 2) displayConfig.animations = !displayConfig.animations;
-    else if (row == 3) displayConfig.autoBrightness = !displayConfig.autoBrightness;
-    else if (row == 4) displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300;
-    else displayConfig.sleepEnabled = !displayConfig.sleepEnabled;
+    if (y >= 30 && y < 57) { settingsSection = constrain(x / 106, 0, 2); displayNeedsUpdate = true; return; }
+    if (y < 58 || y >= 210) return;
+    int row = constrain((y - 58) / 25, 0, 5);
+    if (settingsSection == 0) {
+      if (row == 0) displayConfig.theme = (ThemeId)((displayConfig.theme + 1) % 3);
+      else if (row == 1) displayConfig.layout = (LayoutId)((displayConfig.layout + 1) % 3);
+      else if (row == 2) displayConfig.animations = !displayConfig.animations;
+      else if (row == 3) displayConfig.reducedMotion = !displayConfig.reducedMotion;
+      else if (row == 4) displayConfig.autoBrightness = !displayConfig.autoBrightness;
+      else displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300;
+    } else if (settingsSection == 1) {
+      if (row == 0) displayConfig.cpuAlert = nextPercentThreshold(displayConfig.cpuAlert);
+      else if (row == 1) displayConfig.gpuAlert = nextPercentThreshold(displayConfig.gpuAlert);
+      else if (row == 2) { displayConfig.gpuTempAlert += 5; if (displayConfig.gpuTempAlert > 100) displayConfig.gpuTempAlert = 50; }
+      else if (row == 3) displayConfig.memoryAlert = nextPercentThreshold(displayConfig.memoryAlert);
+      else if (row == 5) { displayConfig.cpuAlert = 90; displayConfig.gpuAlert = 90; displayConfig.gpuTempAlert = 75; displayConfig.memoryAlert = 90; }
+      else return;
+    } else {
+      if (row == 0) displayConfig.sleepEnabled = !displayConfig.sleepEnabled;
+      else if (row == 1) displayConfig.sleepStart = addMinutes(displayConfig.sleepStart, 30);
+      else if (row == 2) displayConfig.sleepEnd = addMinutes(displayConfig.sleepEnd, 30);
+      else return;
+    }
     saveDisplayConfig(); displayNeedsUpdate = true;
   }
 }

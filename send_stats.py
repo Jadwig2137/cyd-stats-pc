@@ -95,7 +95,9 @@ _capabilities_checked_at = 0.0
 _display_config_hash = None
 _last_artwork_id = None
 
-JAPANESE_TEXT_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]+")
+JAPANESE_TEXT_RE = re.compile(
+    r"[\u3005\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+"
+)
 ASCII_REPLACEMENTS = {"â€“": "-", "â€”": "-", "â€™": "'", "â€¦": "..."}
 
 

@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 hiddenimports = [
@@ -21,13 +21,14 @@ hiddenimports = [
     "winrt.windows.storage.streams",
 ]
 hiddenimports += collect_submodules("winrt")
+datas = collect_data_files("pykakasi")
 
 
 a = Analysis(
     ['send_stats.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

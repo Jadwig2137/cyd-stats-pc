@@ -53,6 +53,17 @@ class TextNormalizationTests(unittest.TestCase):
             "yo ni ka ke ru",
         )
 
+    def test_real_dictionary_romanizes_japanese_title(self):
+        converted = send_stats.normalize_display_text(
+            "\u591c\u306b\u99c6\u3051\u308b"
+        )
+
+        self.assertIn("yoru", converted.lower())
+        self.assertFalse(send_stats.JAPANESE_TEXT_RE.search(converted))
+
+    def test_detects_half_width_katakana(self):
+        self.assertTrue(send_stats.JAPANESE_TEXT_RE.search("\uff71\uff72\uff84\uff9e\uff99"))
+
     def test_replaces_unhandled_characters_with_placeholder(self):
         self.assertEqual(send_stats.normalize_display_text("Song ♫"), "Song ?")
 

@@ -1,37 +1,93 @@
 # CYD PC Stats v2.4
 
-Windows telemetry, media, weather, and controls for the ESP32-2432S028 Cheap Yellow Display. The 320×240 touch UI uses embedded Roboto Condensed smooth fonts, three themes, three home layouts, album artwork, animated telemetry, eight trend series, and runtime configuration persisted on the device.
+CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, network and disk activity, weather, current media, album artwork, and historical trends.
+
+The firmware and Windows sender use protocol v2. Newer features are capability-gated, so older v2 firmware can ignore optional media and display fields.
+
+## Main features
+
+- Four touch pages: Home, Trends, Media, and Settings
+- Roboto Condensed smooth fonts embedded in firmware flash
+- Cyberpunk, Dark Neon, and Monochrome themes
+- Balanced, Performance, and Media home layouts
+- CPU, GPU, GPU temperature, memory, network, and disk telemetry
+- 60- or 300-second graphs with alert threshold markers
+- Windows SMTC media information, controls, progress, and 112×112 artwork
+- Automatic Japanese media-title romanization to Latin letters
+- Optional Open-Meteo weather data
+- Automatic or manual brightness, scheduled sleep, and telemetry timeout
+- USB and OTA firmware updates
+- Windows control panel plus a standalone packaged sender
+
+Page navigation is immediate; there is no slide transition. The animation option controls short telemetry-value smoothing and alert pulses. Reduced Motion disables those effects.
 
 ## Hardware
 
-- ESP32-2432S028 with ILI9341 display and XPT2046 touch controller
+- ESP32-2432S028 (CYD)
+- ILI9341 320×240 display
+- XPT2046 touch controller
 - 2.4 GHz Wi-Fi
-- Pin assignments: [PINS.md](PINS.md)
 
-The UI is fixed to 320×240 landscape orientation. Touch uses CLK/IO25, MOSI/IO32, CS/IO33, IRQ/IO36, and MISO/IO39 rather than the common SPI defaults.
+The interface is designed for landscape orientation. This board's touch wiring is not the common default SPI mapping; see [PINS.md](PINS.md) before changing the firmware configuration.
 
-## Interface
+## On-device interface
 
-The bottom navigation opens four screens:
+The bottom bar always provides large Home, Trends, Media, and Settings touch targets.
 
-1. **Home** — CPU, GPU, GPU temperature, memory, network, disk, weather, and media. Balanced, Performance, and Media layouts are available.
-2. **Trends** — switchable CPU/GPU/temperature/memory and network/disk groups with 60- or 300-second windows and alert threshold markers.
-3. **Media** — 112×112 artwork, live progress, and previous/play-pause/next controls.
-4. **Settings** — on-device theme, layout, animation, brightness, trend-window, and sleep controls.
+### Home
 
-Cyberpunk is the default theme. Dark Neon and Monochrome can be selected on the device or in the Windows control panel. Roboto Condensed includes Basic Latin, Latin-1, Latin Extended-A, Polish glyphs, and common punctuation. The default TFT font remains available for boot and recovery messages.
+Shows the most important PC readings at a glance. Choose one of three layouts:
 
-## Configuration
+- **Balanced** combines telemetry, network/disk activity, weather, and media.
+- **Performance** gives the four main hardware readings more space.
+- **Media** prioritizes the current track and artwork while retaining compact stats.
 
-Secrets are never tracked. Configure the project with:
+### Trends
+
+Tap the upper part of the page to switch between 60- and 300-second windows. Tap the graph area to switch between hardware graphs and network/disk graphs.
+
+### Media
+
+Shows album artwork, title, artist, album, playback state, and progress. Previous, play/pause, and next commands are sent back to the Windows sender.
+
+Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. This is pronunciation-oriented romanization, not translation.
+
+### Settings
+
+Settings are split into three tabs so every option fits on the screen:
+
+- **Display:** theme, home layout, value smoothing, reduced motion, brightness mode, and trend window
+- **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
+- **Device:** scheduled sleep, start/end times, IP and Wi-Fi signal, firmware version, free memory, and OTA status
+
+Changes made on the device are stored in ESP32 NVS. When the PC sender starts, it pushes the display section from `config/settings.json` to capable firmware, so the PC configuration becomes authoritative again.
+
+## First-time setup
+
+Install Python and create an isolated environment from PowerShell:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install platformio
+```
+
+Create the local configuration:
 
 ```powershell
 .\.venv\Scripts\python.exe config_manager.py
 ```
 
-This writes ignored `config/settings.json` and `src/config.local.h`. Two different tokens of at least 16 characters are required. The local settings also contain:
+This generates two ignored files:
 
-The Warsaw preset uses the POSIX `CET-1CEST,M3.5.0,M10.5.0/3` rule so daylight-saving changes occur automatically; Manual mode continues to use explicit GMT/daylight offsets.
+- `config/settings.json` for the Windows programs
+- `src/config.local.h` for the firmware
+
+Enter the CYD's Wi-Fi details, its IP address, and two different security tokens of at least 16 characters. Do not commit either generated file.
+
+The default Warsaw/Poland time rule is `CET-1CEST,M3.5.0,M10.5.0/3`, which handles daylight-saving changes automatically. Weather is optional and uses a human-readable location such as `Warsaw, Poland`.
+
+An example display section is:
 
 ```json
 {
@@ -47,30 +103,50 @@ The Warsaw preset uses the POSIX `CET-1CEST,M3.5.0,M10.5.0/3` rule so daylight-s
       "gpu_temperature_c": 75,
       "memory_percent": 90
     },
-    "sleep": {"enabled": false, "start": "23:00", "end": "07:00"}
+    "sleep": {
+      "enabled": false,
+      "start": "23:00",
+      "end": "07:00"
+    }
   }
 }
 ```
 
-The PC sender pushes display settings only when the device advertises the `display_config` capability. Accepted settings are persisted in ESP32 NVS. Direct changes made on the device remain active until **Save config** explicitly pushes PC settings again.
+See [config/settings.example.json](config/settings.example.json) for the complete structure.
 
-## Install, test, and build
+## Run the Windows software
 
-Create an isolated environment and install everything:
+Open the control panel:
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install platformio
+.\.venv\Scripts\python.exe pc_app.py
 ```
 
-Run all host checks and build firmware:
+Or run only the sender:
+
+```powershell
+.\.venv\Scripts\python.exe send_stats.py
+```
+
+Build the standalone Windows executable with:
+
+```powershell
+.\.venv\Scripts\python.exe -m PyInstaller --clean send_stats.spec
+```
+
+The result is `dist\send_stats.exe`. Source changes do not affect this executable until it is rebuilt. Runtime messages are written to `esp32_stats.log` beside the launched sender.
+
+The executable includes the Japanese romanization dictionaries; keep the generated EXE intact rather than copying files out of its temporary runtime directory.
+
+## Build and upload firmware
+
+Run the complete host verification and firmware build:
 
 ```powershell
 .\scripts\verify.ps1
 ```
 
-Equivalent individual commands:
+The equivalent individual commands are:
 
 ```powershell
 .\.venv\Scripts\python.exe -m py_compile config_manager.py pc_app.py send_stats.py tools\generate_fonts.py
@@ -79,61 +155,55 @@ $env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
 .\.venv\Scripts\platformio.exe run -e cyd-2432s028
 ```
 
-Build and run the Windows sender:
-
-```powershell
-.\.venv\Scripts\python.exe pc_app.py
-.\.venv\Scripts\python.exe send_stats.py
-.\.venv\Scripts\python.exe -m PyInstaller --clean send_stats.spec
-```
-
-The packaged sender is `dist\send_stats.exe`; its log is `dist\esp32_stats.log`. Source changes do not affect that executable until it is rebuilt.
-
-Upload firmware over USB or OTA:
+Upload over USB (change `COM7` if Windows assigns another port):
 
 ```powershell
 $env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
-.\.venv\Scripts\platformio.exe run -e cyd-2432s028 -t upload
+.\.venv\Scripts\platformio.exe run -e cyd-2432s028 -t upload --upload-port COM7
+```
+
+After the first USB flash, OTA upload is also available:
+
+```powershell
+$env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
 .\.venv\Scripts\platformio.exe run -e cyd-2432s028-ota -t upload --upload-port 192.168.1.22
 ```
 
-## Protocol and optional capabilities
+## API
 
-Telemetry remains protocol version 2 at authenticated `POST /api/v2/telemetry`. Unsupported numeric values are JSON `null`. The firmware rejects unknown versions, invalid sections, percentages outside 0–100, negative counters/rates, invalid media states, and impossible media ranges before updating the freshness timer.
+The firmware exposes these local-network endpoints:
 
-Optional v2 additions are backward compatible:
+- `POST /api/v2/telemetry` — authenticated PC, weather, and optional media telemetry
+- `PUT /api/v2/display/config` — authenticated display settings persisted in NVS
+- `POST /api/v2/media/artwork` — authenticated JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
+- `GET /status` — firmware, capabilities, IP, RSSI, heap, display, and artwork-decoder diagnostics without secrets
 
-- `PUT /api/v2/display/config` — authenticated display configuration, persisted in NVS.
-- `POST /api/v2/media/artwork` — authenticated JPEG body, maximum 24 KB, identified by `X-Artwork-ID`.
-- `media.artwork_id` — associates telemetry with the cached artwork.
-- `GET /status` — firmware, protocol, capabilities, IP, RSSI, heap, brightness, and LDR diagnostics without secrets.
+The sender checks `/status` before using optional endpoints. Artwork is obtained from Windows SMTC, cropped to 112×112, JPEG-encoded, hashed, and sent only when its hash changes or the device cache is missing it.
 
-The sender checks `/status` before using optional endpoints. Artwork is extracted from Windows SMTC, cropped to 112×112, JPEG encoded, hashed, and transmitted only when it changes. Media commands return to the sender-advertised host, port, and path rather than a hardcoded address.
+Telemetry rejects unknown protocol versions, malformed sections, invalid percentages, negative rates, invalid playback states, and impossible media ranges. Missing sensor values are sent as JSON `null`.
 
-## Font assets
+## Fonts
 
-`assets/fonts/RobotoCondensed-wght.ttf` and its `OFL.txt` license come from Google Fonts. Regenerate the four TFT_eSPI VLW flash arrays with:
+Roboto Condensed Regular/Bold arrays are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. Japanese text is romanized by the sender because the firmware font intentionally remains a compact Latin font.
+
+The source font and OFL license are in `assets/fonts`. Regenerate the firmware arrays with:
 
 ```powershell
 .\.venv\Scripts\python.exe tools\generate_fonts.py
 ```
 
-The generated `src/ui_fonts.h` is committed so firmware builds do not require Processing, a filesystem image, or a separate font upload.
+## Hardware verification
 
-## Physical acceptance checklist
-
-A successful build does not prove hardware behavior. After flashing, verify:
+A successful source build does not prove physical display behavior. With the sender running and the CYD flashed, run:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\device_acceptance.py
 ```
 
-- every page, layout, and theme with long English, Polish, and Western European text;
-- all touch targets and both trend groups/windows;
-- artwork changes, absent artwork, and malformed/oversized artwork rejection;
-- media controls against a real Windows SMTC session;
-- smooth transitions, 250 ms value interpolation, reduced motion, and absence of visible flicker;
-- auto/manual brightness, scheduled sleep, 5-second stale state, 30-second backlight shutdown, and wake on valid telemetry;
-- Wi-Fi reconnect, OTA, diagnostics, and sender restart behavior.
+Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls, both trend windows, brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
 
-Keep the device and sender on a trusted LAN. The authenticated API uses plain HTTP, not TLS.
+Current build and device evidence is recorded in [docs/verification.md](docs/verification.md).
+
+## Security
+
+Keep the display and sender on a trusted LAN. API requests use bearer tokens but plain HTTP, not TLS. Configuration files containing Wi-Fi credentials and tokens are ignored by Git and must remain private.

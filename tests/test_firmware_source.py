@@ -46,6 +46,16 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("handleArtwork, handleArtworkRaw", self.source)
         self.assertIn("memcpy(incomingArtworkData + incomingArtworkLength, raw.buf", self.source)
 
+    def test_settings_expose_display_alert_and_device_sections(self):
+        for label in (
+            '"DISPLAY"', '"ALERTS"', '"DEVICE"', '"REDUCED MOTION"',
+            '"CPU ALERT"', '"GPU TEMP ALERT"', '"SLEEP START"',
+            '"MEMORY / UPDATE"',
+        ):
+            self.assertIn(label, self.source)
+        self.assertIn("settingsSection = constrain(x / 106, 0, 2)", self.source)
+        self.assertIn("displayConfig.sleepStart = addMinutes", self.source)
+
 
 if __name__ == "__main__":
     unittest.main()
