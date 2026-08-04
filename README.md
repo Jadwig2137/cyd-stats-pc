@@ -1,4 +1,4 @@
-# CYD PC Stats v2.5
+# CYD PC Stats v3.0
 
 CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, network and disk activity, weather, current media, album artwork, and historical trends.
 
@@ -21,6 +21,8 @@ The firmware and Windows sender use protocol v2. Newer features are capability-g
 - Windows control panel plus a standalone packaged sender
 
 Page navigation is immediate; there is no slide transition. The animation option controls short telemetry-value smoothing and alert pulses. Reduced Motion disables those effects.
+
+Version 3 keeps the established interface while replacing routine full-screen refreshes with dirty-region rendering. Telemetry, graphs, media progress, clock, connection state, and alert pulses repaint only the affected screen regions. Full-screen redraws are reserved for boot and deliberate page, theme, layout, or Settings-section changes.
 
 ## Hardware
 
@@ -196,6 +198,8 @@ The firmware exposes these local-network endpoints:
 - `PUT /api/v2/display/config` — authenticated display settings persisted in NVS
 - `POST /api/v2/media/artwork` — authenticated JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
 - `GET /status` — firmware, capabilities, IP, RSSI, heap, display, and artwork-decoder diagnostics without secrets
+
+The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters. Existing v2 senders can ignore this object and remain compatible with v3 firmware.
 
 The sender checks `/status` before using optional endpoints. Artwork is obtained from Windows SMTC, cropped to 112×112, JPEG-encoded, hashed, and sent only when its hash changes or the device cache is missing it.
 

@@ -33,6 +33,10 @@ def main():
         missing = required - set(status.get("capabilities") or [])
         if missing:
             raise AssertionError(f"missing capabilities: {sorted(missing)}")
+        performance_fields = {"full_redraws", "partial_redraws", "max_render_ms", "max_loop_gap_ms", "min_free_heap"}
+        performance = status.get("performance") or {}
+        if not performance_fields.issubset(performance):
+            raise AssertionError(f"missing performance diagnostics: {sorted(performance_fields - set(performance))}")
         if status.get("transport_mode") != mode:
             raise AssertionError(f"device mode is {status.get('transport_mode')}, expected {mode}")
         if mode == "usb_only" and status.get("wifi_enabled"):
@@ -84,6 +88,8 @@ def main():
         if final_status.get("cached_artwork_id") != "usb-acceptance":
             raise AssertionError("artwork was not cached over USB")
         print(f"PASS USB acceptance on {transport.port}: firmware {final_status.get('firmware')}, mode {mode}")
+        render = final_status["performance"]
+        print(f"PASS render diagnostics: {render['full_redraws']} full, {render['partial_redraws']} partial, max {render['max_render_ms']} ms")
         print("Tap Previous, Play/Pause, and Next while the normal sender runs to verify return commands.")
     finally:
         transport.close()

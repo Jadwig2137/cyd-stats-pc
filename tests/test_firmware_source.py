@@ -29,8 +29,36 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_page_changes_are_immediate_and_force_destination_redraw(self):
         self.assertNotIn("animateTransition", self.source)
         self.assertNotIn("tft.readRect(", self.source)
-        self.assertIn("redraw(); lastDisplayUpdate = millis();", self.source)
+        self.assertIn("renderFrame(RENDER_FULL); lastDisplayUpdate = millis();", self.source)
         self.assertNotIn("displayNeedsUpdate = currentPage == 0", self.source)
+
+    def test_normal_updates_use_dirty_regions_without_full_screen_clear(self):
+        self.assertNotIn("displayNeedsUpdate", self.source)
+        self.assertNotIn("dynamicHomeUpdate", self.source)
+        self.assertIn("void drawHeaderDynamic()", self.source)
+        self.assertIn("drawText(currentHeaderTitle(), 7, 5, 150", self.source)
+        self.assertIn("void drawTrendsContent()", self.source)
+        self.assertIn("void drawMediaProgress()", self.source)
+        self.assertIn("renderScheduler.request(RENDER_TRENDS)", self.source)
+        self.assertIn("renderScheduler.request(RENDER_MEDIA_PROGRESS)", self.source)
+        self.assertEqual(self.source.count("tft.fillScreen("), 2)
+
+    def test_status_exposes_additive_performance_diagnostics(self):
+        self.assertIn('doc.createNestedObject("performance")', self.source)
+        for key in (
+            "full_redraws", "partial_redraws", "average_render_ms",
+            "max_loop_gap_ms", "min_free_heap", "serial_crc_errors",
+        ):
+            self.assertIn(f'performance["{key}"]', self.source)
+
+    def test_unchanged_pc_config_does_not_force_full_redraw(self):
+        self.assertIn("bool changed = displayConfig.theme != newTheme", self.source)
+        self.assertIn("saveDisplayConfig(); if (changed) renderScheduler.request(RENDER_FULL);", self.source)
+
+    def test_firmware_version_is_single_source(self):
+        self.assertIn('FIRMWARE_VERSION = "3.0.0"', self.source)
+        self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
+        self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
     def test_transparent_dynamic_text_regions_are_cleared(self):
         self.assertIn("tft.fillRect(0, 161, 320, 54, colors.background);", self.source)

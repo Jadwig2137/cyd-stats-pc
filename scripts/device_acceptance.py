@@ -31,10 +31,15 @@ def main():
 
     status = requests.get(root + "/status", timeout=3)
     expect(status, 200, "status")
-    capabilities = set(status.json().get("capabilities") or [])
+    status_payload = status.json()
+    capabilities = set(status_payload.get("capabilities") or [])
     required = {"display_config", "media_artwork", "extended_trends", "animations"}
     if not required.issubset(capabilities):
         raise AssertionError(f"missing capabilities: {sorted(required - capabilities)}")
+    performance = status_payload.get("performance") or {}
+    performance_fields = {"full_redraws", "partial_redraws", "max_render_ms", "max_loop_gap_ms", "min_free_heap"}
+    if not performance_fields.issubset(performance):
+        raise AssertionError(f"missing performance diagnostics: {sorted(performance_fields - set(performance))}")
 
     expect(requests.post(root + "/api/v2/telemetry", json={}, timeout=3), 401, "telemetry authentication")
     expect(requests.post(root + "/api/v2/telemetry", json={"version": 2}, headers=auth, timeout=3), 400, "malformed telemetry")
@@ -76,6 +81,9 @@ def main():
         "weather": {},
     }
     expect(requests.post(root + "/api/v2/telemetry", json=telemetry, headers=auth, timeout=3), 200, "valid telemetry")
+    final_status = requests.get(root + "/status", timeout=3).json()
+    render = final_status["performance"]
+    print(f"PASS render diagnostics: {render['full_redraws']} full, {render['partial_redraws']} partial, max {render['max_render_ms']} ms")
     print("API acceptance passed. Continue with the physical display/touch checklist in README.md.")
 
 

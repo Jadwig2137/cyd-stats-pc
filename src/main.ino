@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "ui_fonts.h"
+#include "render_scheduler.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -64,7 +65,7 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "2.5.0";
+static const char *FIRMWARE_VERSION = "3.0.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
@@ -158,13 +159,15 @@ unsigned long lastClockUpdate = 0, lastDisplayUpdate = 0, lastBrightnessUpdate =
 unsigned long lastInitScreenUpdate = 0;
 unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0;
 bool timeSynced = false, backlightOff = false, blinkState = false;
-bool displayNeedsUpdate = true, otaInProgress = false, transitionPending = false;
+bool otaInProgress = false;
 bool telemetryAnimationActive = false;
-bool dynamicHomeUpdate = false;
-String lastSender = "-";
+bool lastRenderedStale = true;
+String lastSender = "-", lastRenderedClock;
 uint8_t currentPage = 0, trendGroup = 0, settingsSection = 0;
 int currentBrightness = 255, lastLdrRaw = 0, lastTargetBrightness = 255;
 FontRole loadedFont = FONT_NONE;
+RenderScheduler renderScheduler;
+uint32_t serialRejectedFrames = 0, serialCrcErrors = 0;
 
 int configuredProtocolVersion() { return telemetryProtocolVersion > 0 ? telemetryProtocolVersion : PROTOCOL_VERSION; }
 uint32_t configuredStaleAfterMs() { return telemetryStaleAfterMs > 0 ? telemetryStaleAfterMs : 5000; }
@@ -311,10 +314,19 @@ void saveDisplayConfig() {
   preferences.putUShort("trend", displayConfig.trendSeconds); preferences.end();
 }
 
-void drawBar(int x, int y, int width, int height, int value, uint16_t color) {
+void drawBar(int x, int y, int width, int height, int value, uint16_t color, int32_t background = -1) {
   Theme colors = theme(); tft.drawRoundRect(x, y, width, height, 2, colors.grid);
+  uint16_t localBackground = background < 0 ? colors.background : (uint16_t)background;
+  tft.fillRect(x + 1, y + 1, width - 2, height - 2, localBackground);
   int fill = (width - 2) * constrain(value, 0, 100) / 100;
   if (fill > 0) tft.fillRoundRect(x + 1, y + 1, fill, height - 2, 1, color);
+}
+
+String currentHeaderTitle() {
+  if (currentPage == 0) return "CYD // HOME";
+  if (currentPage == 1) return "TRENDS // " + String(displayConfig.trendSeconds) + "S";
+  if (currentPage == 2) return "MEDIA // CONTROL";
+  return "SETTINGS // " + String(settingsSection == 0 ? "DISPLAY" : settingsSection == 1 ? "ALERTS" : "DEVICE");
 }
 
 void drawHeader(String title) {
@@ -323,6 +335,21 @@ void drawHeader(String title) {
   drawText(title, 7, 5, 150, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
   drawText(clockText(), 160, 3, 75, FONT_VALUE, colors.text, TC_DATUM, colors.panel);
   drawText(stale() ? "OFFLINE" : "ONLINE", 313, 7, 72, FONT_SMALL, stale() ? colors.danger : colors.good, TR_DATUM, colors.panel);
+  lastRenderedStale = stale();
+  lastRenderedClock = clockText();
+}
+
+void drawHeaderDynamic() {
+  Theme colors = theme();
+  tft.fillRect(121, 0, 78, 27, colors.panel);
+  tft.fillRect(238, 0, 82, 27, colors.panel);
+  // Restore any long page-title pixels touched by the clock rectangle, then
+  // paint the clock in the same order as a complete header draw.
+  drawText(currentHeaderTitle(), 7, 5, 150, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
+  drawText(clockText(), 160, 3, 75, FONT_VALUE, colors.text, TC_DATUM, colors.panel);
+  drawText(stale() ? "OFFLINE" : "ONLINE", 313, 7, 72, FONT_SMALL, stale() ? colors.danger : colors.good, TR_DATUM, colors.panel);
+  lastRenderedStale = stale();
+  lastRenderedClock = clockText();
 }
 
 void drawNav() {
@@ -341,7 +368,7 @@ void drawMetricCard(int x, int y, int width, int height, String label, String va
   tft.drawRoundRect(x, y, width, height, 6, border);
   drawText(label, x + 6, y + 4, width - 12, FONT_SMALL, accent, TL_DATUM, colors.panel);
   drawText(value, x + 6, y + 16, width - 12, FONT_VALUE, alert && blinkState ? colors.danger : colors.text, TL_DATUM, colors.panel);
-  drawBar(x + 6, y + height - 9, width - 12, 5, percent, accent);
+  drawBar(x + 6, y + height - 9, width - 12, 5, percent, accent, colors.panel);
 }
 
 void drawWeatherIcon(int x, int y) {
@@ -378,12 +405,16 @@ void drawArtwork(int x, int y, int size) {
   tft.drawRoundRect(x, y, size, size, 6, colors.secondary);
 }
 
-void drawHomeBalanced() {
+void drawHomeBalancedMetrics() {
   Theme colors = theme();
   drawMetricCard(5, 33, 75, 52, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
   drawMetricCard(84, 33, 75, 52, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
   drawMetricCard(163, 33, 75, 52, "GPU TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp * 100 / 100), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
   drawMetricCard(242, 33, 73, 52, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
+}
+
+void drawHomeBalanced() {
+  Theme colors = theme(); drawHomeBalancedMetrics();
   tft.fillRoundRect(5, 90, 310, 34, 5, colors.panel); tft.drawRoundRect(5, 90, 310, 34, 5, colors.grid);
   drawText("NETWORK", 11, 94, 58, FONT_SMALL, colors.primary, TL_DATUM, colors.panel);
   drawText("RX " + formatRate(stats.networkRx) + "  TX " + formatRate(stats.networkTx), 74, 93, 235, FONT_BODY, colors.text, TL_DATUM, colors.panel);
@@ -397,19 +428,31 @@ void drawHomeBalanced() {
   drawText(media.playing ? "NOW PLAYING" : "MEDIA", 169, 135, 139, FONT_SMALL, colors.secondary, TL_DATUM, colors.panel);
   drawText(media.title.length() ? media.title : "No active media", 169, 151, 139, FONT_BODY, colors.text, TL_DATUM, colors.panel);
   drawText(media.artist, 169, 174, 139, FONT_BODY, colors.muted, TL_DATUM, colors.panel);
-  if (!isnan(media.position) && !isnan(media.duration) && media.duration > 0) drawBar(169, 198, 137, 5, constrain((int)(media.position * 100 / media.duration), 0, 100), colors.secondary);
+  if (!isnan(media.position) && !isnan(media.duration) && media.duration > 0) drawBar(169, 198, 137, 5, constrain((int)(media.position * 100 / media.duration), 0, 100), colors.secondary, colors.panel);
 }
 
-void drawHomePerformance() {
+void drawHomePerformanceMetrics() {
   Theme colors = theme();
   drawMetricCard(5, 33, 153, 72, "CPU LOAD", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
   drawMetricCard(162, 33, 153, 72, "GPU LOAD", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
   drawMetricCard(5, 110, 153, 48, "GPU TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
   drawMetricCard(162, 110, 153, 48, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
+}
+
+void drawHomePerformance() {
+  Theme colors = theme(); drawHomePerformanceMetrics();
   // Smooth fonts are transparent, so erase changing values before repainting.
   tft.fillRect(0, 161, 320, 54, colors.background);
   drawText("RX " + formatRate(stats.networkRx) + "  TX " + formatRate(stats.networkTx), 7, 166, 306, FONT_BODY, colors.text);
   drawText("DISK R " + formatRate(stats.diskRead) + "  W " + formatRate(stats.diskWrite), 7, 188, 306, FONT_BODY, colors.muted);
+}
+
+void drawHomeMediaMetrics() {
+  Theme colors = theme();
+  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, stats.cpu >= displayConfig.cpuAlert);
+  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, stats.gpu >= displayConfig.gpuAlert);
+  drawMetricCard(163, 150, 75, 58, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, stats.gpuTemp >= displayConfig.gpuTempAlert);
+  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, stats.memoryPct >= displayConfig.memoryAlert);
 }
 
 void drawHomeMedia() {
@@ -419,10 +462,13 @@ void drawHomeMedia() {
   drawText(media.title.length() ? media.title : "No active media", 126, 52, 186, FONT_VALUE, colors.text);
   drawText(media.artist, 126, 79, 186, FONT_BODY, colors.muted);
   drawText(media.album, 126, 100, 186, FONT_BODY, colors.muted);
-  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, stats.cpu >= displayConfig.cpuAlert);
-  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(163, 150, 75, 58, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, stats.gpuTemp >= displayConfig.gpuTempAlert);
-  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, stats.memoryPct >= displayConfig.memoryAlert);
+  drawHomeMediaMetrics();
+}
+
+void drawHomeMetrics() {
+  if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformanceMetrics();
+  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMediaMetrics();
+  else drawHomeBalancedMetrics();
 }
 
 void drawHome() {
@@ -436,6 +482,7 @@ void drawHome() {
 float historyValue(float *values, uint16_t logicalIndex) { return values[(historyHead + HISTORY_SIZE - historyCount + logicalIndex) % HISTORY_SIZE]; }
 void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN) {
   Theme colors = theme(); int plotX = 70, plotWidth = 244, plotHeight = 34;
+  tft.fillRect(0, y, 320, plotHeight, colors.background);
   uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
   float latest = samples ? historyValue(values, historyCount - 1) : NAN;
   drawText(label, 5, y + 1, 62, FONT_SMALL, color); drawText(number(latest) + unit, 5, y + 14, 62, FONT_BODY, colors.text);
@@ -455,8 +502,8 @@ void drawGraph(float *values, uint16_t color, String label, String unit, int y, 
   }
 }
 
-void drawTrends() {
-  Theme colors = theme(); drawHeader("TRENDS // " + String(displayConfig.trendSeconds) + "S");
+void drawTrendsContent() {
+  Theme colors = theme();
   if (trendGroup == 0) {
     drawGraph(cpuHistory, colors.primary, "CPU", "%", 34, 100, displayConfig.cpuAlert);
     drawGraph(gpuHistory, colors.secondary, "GPU", "%", 77, 100, displayConfig.gpuAlert);
@@ -469,22 +516,44 @@ void drawTrends() {
     drawGraph(diskReadHistory, colors.tertiary, "DISK R", "", 120, rateMax);
     drawGraph(diskWriteHistory, colors.warning, "DISK W", "", 163, rateMax);
   }
+}
+
+void drawTrends() {
+  drawHeader("TRENDS // " + String(displayConfig.trendSeconds) + "S");
+  drawTrendsContent();
   drawNav();
 }
 
 String timeText(float seconds) { if (isnan(seconds)) return "--:--"; int value = max(0, (int)seconds); return String(value / 60) + ":" + (value % 60 < 10 ? "0" : "") + String(value % 60); }
-void drawMedia() {
-  Theme colors = theme(); drawHeader("MEDIA // CONTROL"); drawArtwork(7, 36, 112);
-  drawText(media.playing ? "PLAYING" : (media.state == "paused" ? "PAUSED" : "STOPPED"), 128, 38, 184, FONT_SMALL, media.playing ? colors.good : colors.muted);
-  drawText(media.title.length() ? media.title : "No active media", 128, 54, 184, FONT_VALUE, colors.text);
-  drawText(media.artist, 128, 84, 184, FONT_BODY, colors.muted); drawText(media.album, 128, 105, 184, FONT_BODY, colors.muted);
+void drawMediaProgress() {
+  Theme colors = theme();
+  tft.fillRect(121, 127, 195, 35, colors.background);
   float livePosition = media.position;
   if (media.playing && !isnan(livePosition)) livePosition += (millis() - media.receivedAt) / 1000.0f;
   int progress = (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) ? constrain((int)(livePosition * 100 / media.duration), 0, 100) : 0;
-  drawBar(128, 132, 184, 7, progress, colors.secondary);
-  drawText(timeText(livePosition), 128, 143, 75, FONT_SMALL, colors.text); drawText(timeText(media.duration), 312, 143, 75, FONT_SMALL, colors.text, TR_DATUM);
+  drawBar(128, 132, 184, 7, progress, colors.secondary, colors.background);
+  drawText(timeText(livePosition), 128, 143, 75, FONT_SMALL, colors.text);
+  drawText(timeText(media.duration), 312, 143, 75, FONT_SMALL, colors.text, TR_DATUM);
+}
+
+void drawMediaDetails() {
+  Theme colors = theme();
+  tft.fillRect(121, 31, 195, 131, colors.background);
+  drawText(media.playing ? "PLAYING" : (media.state == "paused" ? "PAUSED" : "STOPPED"), 128, 38, 184, FONT_SMALL, media.playing ? colors.good : colors.muted);
+  drawText(media.title.length() ? media.title : "No active media", 128, 54, 184, FONT_VALUE, colors.text);
+  drawText(media.artist, 128, 84, 184, FONT_BODY, colors.muted); drawText(media.album, 128, 105, 184, FONT_BODY, colors.muted);
+  drawMediaProgress();
+}
+
+void drawMediaControls() {
+  Theme colors = theme();
   static const char *buttons[] = {"PREV", "PLAY", "NEXT"};
   for (int i = 0; i < 3; i++) { int x = 8 + i * 104; tft.fillRoundRect(x, 169, 96, 37, 5, colors.panel); tft.drawRoundRect(x, 169, 96, 37, 5, i == 1 ? colors.secondary : colors.grid); drawText(buttons[i], x + 48, 181, 88, FONT_BODY, colors.text, TC_DATUM, colors.panel); }
+}
+
+void drawMedia() {
+  drawHeader("MEDIA // CONTROL"); drawArtwork(7, 36, 112);
+  drawMediaDetails(); drawMediaControls();
   drawNav();
 }
 
@@ -527,7 +596,7 @@ void drawSettings() {
   drawNav();
 }
 
-void redraw() {
+void redrawFull() {
   Theme colors = theme(); tft.fillScreen(colors.background);
   if (currentPage == 0) drawHome(); else if (currentPage == 1) drawTrends(); else if (currentPage == 2) drawMedia(); else drawSettings();
 }
@@ -536,6 +605,24 @@ void redrawDynamicHome() {
   if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformance();
   else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia();
   else drawHomeBalanced();
+}
+
+void renderFrame(uint16_t dirty) {
+  bool full = dirty & RENDER_FULL;
+  uint32_t startedAt = millis();
+  if (full) redrawFull();
+  else {
+    if (dirty & RENDER_HEADER) drawHeaderDynamic();
+    if (currentPage == 0 && (dirty & RENDER_HOME)) redrawDynamicHome();
+    else if (currentPage == 0 && (dirty & RENDER_HOME_METRICS)) drawHomeMetrics();
+    else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
+    else if (currentPage == 2) {
+      if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(7, 36, 112);
+      if (dirty & RENDER_MEDIA_DETAILS) drawMediaDetails();
+      else if (dirty & RENDER_MEDIA_PROGRESS) drawMediaProgress();
+    } else if (currentPage == 3 && (dirty & RENDER_SETTINGS)) drawSettings();
+  }
+  renderScheduler.record(millis() - startedAt, full);
 }
 
 uint16_t readTouch(uint8_t command) {
@@ -547,8 +634,8 @@ uint16_t readTouch(uint8_t command) {
 void requestMediaControl(const char *action);
 void setPage(uint8_t page) {
   if (page == currentPage) return;
-  currentPage = page; dynamicHomeUpdate = false;
-  redraw(); lastDisplayUpdate = millis(); displayNeedsUpdate = false;
+  currentPage = page; renderScheduler.take();
+  renderFrame(RENDER_FULL); lastDisplayUpdate = millis();
 }
 
 int nextPercentThreshold(int value) { value += 5; return value > 100 ? 50 : value; }
@@ -567,11 +654,11 @@ void checkTouch() {
   if (currentPage == 1) {
     if (y < 65) { displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300; saveDisplayConfig(); }
     else trendGroup = 1 - trendGroup;
-    displayNeedsUpdate = true; return;
+    renderScheduler.request(RENDER_FULL); return;
   }
   if (currentPage == 2 && y >= 160) { int button = constrain(x / 106, 0, 2); requestMediaControl(button == 0 ? "previous" : button == 1 ? "play_pause" : "next"); return; }
   if (currentPage == 3) {
-    if (y >= 30 && y < 57) { settingsSection = constrain(x / 106, 0, 2); displayNeedsUpdate = true; return; }
+    if (y >= 30 && y < 57) { settingsSection = constrain(x / 106, 0, 2); renderScheduler.request(RENDER_FULL); return; }
     if (y < 58 || y >= 210) return;
     int row = constrain((y - 58) / 25, 0, 5);
     if (settingsSection == 0) {
@@ -594,7 +681,7 @@ void checkTouch() {
       else if (row == 2) displayConfig.sleepEnd = addMinutes(displayConfig.sleepEnd, 30);
       else return;
     }
-    saveDisplayConfig(); displayNeedsUpdate = true;
+    saveDisplayConfig(); renderScheduler.request(RENDER_FULL);
   }
 }
 
@@ -639,6 +726,11 @@ bool validTelemetry(JsonDocument &doc) {
 bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) {
   if (!validTelemetry(doc)) return false;
   JsonObject system = doc["system"], gpu = doc["gpu"], incomingMedia = doc["media"];
+  String nextTitle = incomingMedia["title"] | "", nextArtist = incomingMedia["artist"] | "", nextAlbum = incomingMedia["album"] | "";
+  String nextSource = incomingMedia["source"] | "", nextState = incomingMedia["state"] | "none", nextArtworkId = incomingMedia["artwork_id"] | "";
+  bool mediaDetailsChanged = media.title != nextTitle || media.artist != nextArtist || media.album != nextAlbum || media.source != nextSource || media.state != nextState;
+  bool mediaArtworkChanged = media.artworkId != nextArtworkId;
+  bool wasStale = stale();
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);
   stats.networkRx = jsonFloat(system["network_rx_bytes_per_sec"]); stats.networkTx = jsonFloat(system["network_tx_bytes_per_sec"]);
@@ -647,13 +739,20 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   stats.gpu = jsonFloat(gpu["utilization_percent"]); stats.gpuTemp = jsonFloat(gpu["temperature_c"]); stats.gpuFan = jsonFloat(gpu["fan_percent"]); stats.gpuPower = jsonFloat(gpu["power_watts"]);
   stats.gpuMemoryUsed = jsonUInt(gpu["memory_used_bytes"]); stats.gpuMemoryTotal = jsonUInt(gpu["memory_total_bytes"]);
   stats.topProcesses = ""; if (!system["top_processes"].isNull()) serializeJson(system["top_processes"], stats.topProcesses);
-  media.title = incomingMedia["title"] | ""; media.artist = incomingMedia["artist"] | ""; media.album = incomingMedia["album"] | ""; media.source = incomingMedia["source"] | "";
-  media.state = incomingMedia["state"] | "none"; media.playing = media.state == "playing"; media.position = jsonFloat(incomingMedia["position_s"]); media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = incomingMedia["artwork_id"] | ""; media.receivedAt = millis();
+  media.title = nextTitle; media.artist = nextArtist; media.album = nextAlbum; media.source = nextSource;
+  media.state = nextState; media.playing = media.state == "playing"; media.position = jsonFloat(incomingMedia["position_s"]); media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
   JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
-  lastStatMillis = millis(); lastSender = senderLabel; displayNeedsUpdate = true; dynamicHomeUpdate = currentPage == 0;
+  lastStatMillis = millis(); lastSender = senderLabel;
+  if (currentPage == 0) renderScheduler.request(RENDER_HOME);
+  else if (currentPage == 2) {
+    renderScheduler.request(RENDER_MEDIA_PROGRESS);
+    if (mediaDetailsChanged) renderScheduler.request(RENDER_MEDIA_DETAILS);
+    if (mediaArtworkChanged) renderScheduler.request(RENDER_MEDIA_ARTWORK);
+  }
+  if (wasStale) renderScheduler.request(RENDER_HEADER);
   telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
   if (backlightOff && !scheduledSleepActive()) setBacklight(true);
   return true;
@@ -674,10 +773,13 @@ bool applyDisplayConfig(JsonDocument &doc) {
   JsonObject alerts = doc["alert_thresholds"].as<JsonObject>(); JsonObject sleep = doc["sleep"].as<JsonObject>(); String brightness = doc["brightness_mode"] | "auto";
   int cpuAlert = alerts["cpu_percent"] | 90, gpuAlert = alerts["gpu_percent"] | 90, tempAlert = alerts["gpu_temperature_c"] | 75, memoryAlert = alerts["memory_percent"] | 90;
   String sleepStart = sleep["start"] | "23:00", sleepEnd = sleep["end"] | "07:00";
+  bool animations = doc["animations"] | true, reducedMotion = doc["reduced_motion"] | false, sleepEnabled = sleep["enabled"] | false;
   if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) return false;
-  displayConfig.theme = newTheme; displayConfig.layout = newLayout; displayConfig.animations = doc["animations"] | true; displayConfig.reducedMotion = doc["reduced_motion"] | false; displayConfig.autoBrightness = brightness == "auto";
-  displayConfig.cpuAlert = cpuAlert; displayConfig.gpuAlert = gpuAlert; displayConfig.gpuTempAlert = tempAlert; displayConfig.memoryAlert = memoryAlert; displayConfig.sleepEnabled = sleep["enabled"] | false; displayConfig.sleepStart = sleepStart; displayConfig.sleepEnd = sleepEnd;
-  saveDisplayConfig(); displayNeedsUpdate = true; return true;
+  bool changed = displayConfig.theme != newTheme || displayConfig.layout != newLayout || displayConfig.animations != animations || displayConfig.reducedMotion != reducedMotion || displayConfig.autoBrightness != (brightness == "auto") ||
+      displayConfig.cpuAlert != cpuAlert || displayConfig.gpuAlert != gpuAlert || displayConfig.gpuTempAlert != tempAlert || displayConfig.memoryAlert != memoryAlert || displayConfig.sleepEnabled != sleepEnabled || displayConfig.sleepStart != sleepStart || displayConfig.sleepEnd != sleepEnd;
+  displayConfig.theme = newTheme; displayConfig.layout = newLayout; displayConfig.animations = animations; displayConfig.reducedMotion = reducedMotion; displayConfig.autoBrightness = brightness == "auto";
+  displayConfig.cpuAlert = cpuAlert; displayConfig.gpuAlert = gpuAlert; displayConfig.gpuTempAlert = tempAlert; displayConfig.memoryAlert = memoryAlert; displayConfig.sleepEnabled = sleepEnabled; displayConfig.sleepStart = sleepStart; displayConfig.sleepEnd = sleepEnd;
+  saveDisplayConfig(); if (changed) renderScheduler.request(RENDER_FULL); return true;
 }
 
 void handleDisplayConfig() {
@@ -710,7 +812,9 @@ void handleArtwork() {
     server.send(400, "application/json", "{\"error\":\"invalid artwork\"}"); return;
   }
   if (artworkData) free(artworkData); artworkData = incomingArtworkData; artworkLength = incomingArtworkLength; cachedArtworkId = artworkId;
-  incomingArtworkData = nullptr; incomingArtworkLength = 0; incomingArtworkError = false; displayNeedsUpdate = true;
+  incomingArtworkData = nullptr; incomingArtworkLength = 0; incomingArtworkError = false;
+  if (currentPage == 2) renderScheduler.request(RENDER_MEDIA_ARTWORK);
+  else if (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_HOME);
   server.send(200, "application/json", "{\"status\":\"cached\"}");
 }
 
@@ -731,12 +835,17 @@ void sendSerialFrame(uint8_t type, uint16_t sequence, const uint8_t *payload = n
 }
 void sendSerialText(uint8_t type, uint16_t sequence, const String &payload) { sendSerialFrame(type, sequence, (const uint8_t *)payload.c_str(), payload.length()); }
 void sendSerialAck(uint16_t sequence) { sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true}"); }
-void sendSerialNack(uint16_t sequence, const char *message) { sendSerialText(SERIAL_NACK, sequence, String(message)); }
+void sendSerialNack(uint16_t sequence, const char *message) { serialRejectedFrames++; sendSerialText(SERIAL_NACK, sequence, String(message)); }
 
 void populateStatus(JsonDocument &doc) {
   doc["device"] = "CYD"; doc["model"] = DEVICE_MODEL; doc["protocol"] = configuredProtocolVersion(); doc["firmware"] = FIRMWARE_VERSION; doc["stale"] = stale();
   doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : ""; doc["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; doc["wifi_enabled"] = transportMode != "usb_only"; doc["transport_mode"] = transportMode; doc["active_transport"] = mediaOverUsb ? "usb" : "wifi";
   doc["free_heap"] = ESP.getFreeHeap(); doc["brightness"] = currentBrightness; doc["ldr_raw"] = lastLdrRaw; doc["cached_artwork_id"] = cachedArtworkId; doc["artwork_bytes"] = artworkLength; doc["jpeg_result"] = lastJpegResult; doc["jpeg_width"] = lastJpegWidth; doc["jpeg_height"] = lastJpegHeight; doc["jpeg_blocks"] = lastJpegBlocks;
+  JsonObject performance = doc.createNestedObject("performance");
+  performance["full_redraws"] = renderScheduler.fullRedraws; performance["partial_redraws"] = renderScheduler.partialRedraws;
+  performance["last_render_ms"] = renderScheduler.lastRenderMs; performance["average_render_ms"] = renderScheduler.averageRenderMs(); performance["max_render_ms"] = renderScheduler.maxRenderMs;
+  performance["max_loop_gap_ms"] = renderScheduler.maxLoopGapMs; performance["min_free_heap"] = renderScheduler.minFreeHeap;
+  performance["serial_rejected_frames"] = serialRejectedFrames; performance["serial_crc_errors"] = serialCrcErrors;
   JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("extended_trends"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
 }
 
@@ -749,7 +858,7 @@ bool setTransportMode(const String &mode, bool persist) {
   } else {
     WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); if (strlen(ssid) && WiFi.status() != WL_CONNECTED) WiFi.begin(ssid, password);
   }
-  displayNeedsUpdate = true; return true;
+  renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS); return true;
 }
 
 void resetSerialReceiver() {
@@ -765,7 +874,7 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   }
   if (!serialAuthenticated) { sendSerialNack(sequence, "unauthorized"); return; }
   if (type == SERIAL_STATUS_REQUEST) {
-    DynamicJsonDocument doc(1280); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
+    DynamicJsonDocument doc(2048); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
   }
   if (type == SERIAL_TELEMETRY) {
     DynamicJsonDocument doc(12288); if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry"); else sendSerialAck(sequence); return;
@@ -778,7 +887,9 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
     size_t idLength = payload[0], jpegLength = length - idLength - 1;
     if (!idLength || idLength > 40 || length <= idLength + 2 || jpegLength > MAX_ARTWORK_BYTES || payload[idLength + 1] != 0xFF || payload[idLength + 2] != 0xD8) { sendSerialNack(sequence, "invalid artwork"); return; }
     uint8_t *copy = (uint8_t *)malloc(jpegLength); if (!copy) { sendSerialNack(sequence, "out of memory"); return; }
-    memcpy(copy, payload + idLength + 1, jpegLength); if (artworkData) free(artworkData); artworkData = copy; artworkLength = jpegLength; cachedArtworkId = String((const char *)(payload + 1), idLength); displayNeedsUpdate = true; sendSerialAck(sequence); return;
+    memcpy(copy, payload + idLength + 1, jpegLength); if (artworkData) free(artworkData); artworkData = copy; artworkLength = jpegLength; cachedArtworkId = String((const char *)(payload + 1), idLength);
+    if (currentPage == 2) renderScheduler.request(RENDER_MEDIA_ARTWORK); else if (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_HOME);
+    sendSerialAck(sequence); return;
   }
   if (type == SERIAL_TIME_SYNC) {
     DynamicJsonDocument doc(128); if (deserializeJson(doc, payload, length) || !doc["epoch"].is<unsigned long>()) { sendSerialNack(sequence, "invalid time"); return; }
@@ -794,7 +905,7 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
 }
 
 void handleSerial() {
-  if (serialReceiver.headerLength && millis() - serialReceiver.lastByteAt > 1000) resetSerialReceiver();
+  if (serialReceiver.headerLength && millis() - serialReceiver.lastByteAt > 1000) { serialRejectedFrames++; resetSerialReceiver(); }
   while (Serial.available()) {
     uint8_t value = Serial.read(); serialReceiver.lastByteAt = millis();
     if (serialReceiver.headerLength < 4) {
@@ -805,7 +916,7 @@ void handleSerial() {
     if (serialReceiver.headerLength < sizeof(serialReceiver.header)) {
       serialReceiver.header[serialReceiver.headerLength++] = value;
       if (serialReceiver.headerLength == sizeof(serialReceiver.header)) {
-        if (serialReceiver.header[4] != 1) { resetSerialReceiver(); continue; }
+        if (serialReceiver.header[4] != 1) { serialRejectedFrames++; resetSerialReceiver(); continue; }
         serialReceiver.type = serialReceiver.header[5]; serialReceiver.sequence = readU16(serialReceiver.header + 6); serialReceiver.payloadLength = readU32(serialReceiver.header + 8); serialReceiver.expectedCrc = readU32(serialReceiver.header + 12);
         if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { sendSerialNack(serialReceiver.sequence, "payload too large"); resetSerialReceiver(); continue; }
         if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { sendSerialNack(serialReceiver.sequence, "out of memory"); resetSerialReceiver(); continue; } }
@@ -816,7 +927,7 @@ void handleSerial() {
     if (serialReceiver.payload && serialReceiver.payloadRead < serialReceiver.payloadLength) {
       serialReceiver.payload[serialReceiver.payloadRead++] = value;
       if (serialReceiver.payloadRead == serialReceiver.payloadLength) {
-        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) sendSerialNack(serialReceiver.sequence, "CRC mismatch");
+        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) { serialCrcErrors++; sendSerialNack(serialReceiver.sequence, "CRC mismatch"); }
         else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
         resetSerialReceiver();
       }
@@ -833,12 +944,12 @@ void requestMediaControl(const char *action) {
 }
 void handleMediaControl() { if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; } String action = server.arg("action"); if (action != "previous" && action != "play_pause" && action != "next") { server.send(400, "application/json", "{\"error\":\"unknown action\"}"); return; } requestMediaControl(action.c_str()); server.send(202, "application/json", "{\"status\":\"requested\"}"); }
 void handleStatus() {
-  DynamicJsonDocument doc(1280); populateStatus(doc);
+  DynamicJsonDocument doc(2048); populateStatus(doc);
   String output; serializeJson(doc, output); server.send(200, "application/json", output);
 }
 void sendNECCode(uint32_t code) { irsend.sendNEC(code, 32); }
 void irHandler(uint32_t code) { sendNECCode(code); server.send(200, "text/plain", "OK"); }
-void handleRoot() { server.send(200, "text/html", "<h1>CYD PC Monitor v2.4.1</h1><p>Use /status for capabilities and diagnostics.</p>"); }
+void handleRoot() { server.send(200, "text/html", String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION + "</h1><p>Use /status for capabilities and diagnostics.</p>"); }
 void handleNotFound() { server.send(404, "application/json", "{\"error\":\"not found\"}"); }
 
 void drawInitScreen() {
@@ -879,33 +990,36 @@ void setup() {
   Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64); Serial.begin(SERIAL_BAUD); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); TJpgDec.setSwapBytes(true); TJpgDec.setCallback(jpgOutput);
   setupBacklight(); pinMode(TOUCH_CS_PIN, OUTPUT); digitalWrite(TOUCH_CS_PIN, HIGH); pinMode(TOUCH_IRQ_PIN, INPUT);
   touchSPI.begin(TOUCH_CLK_PIN, TOUCH_MISO_PIN, TOUCH_MOSI_PIN, TOUCH_CS_PIN); irsend.begin(); setupWiFi();
-  redraw();
+  renderScheduler.take(); renderFrame(RENDER_FULL);
 }
 
 void loop() {
+  unsigned long now = millis(); renderScheduler.observeLoop(now, ESP.getFreeHeap());
   handleSerial();
   reconnectWiFi();
-  if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); displayNeedsUpdate = true; }
+  if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS); }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); }
-  checkTouch(); updateBacklight(); unsigned long now = millis(); if (otaInProgress) return;
+  checkTouch(); updateBacklight(); now = millis(); if (otaInProgress) return;
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastInitScreenUpdate > 5000) { struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   bool shouldSleep = scheduledSleepActive() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
     lastAnimationStep = now; advanceAnimations();
-    if (currentPage == 0) { displayNeedsUpdate = true; dynamicHomeUpdate = true; }
+    if (currentPage == 0) renderScheduler.request(RENDER_HOME_METRICS);
     if (now - telemetryAnimationStarted >= 250) { displayed = stats; telemetryAnimationActive = false; }
   } else if (!telemetryAnimationActive && (!displayConfig.animations || displayConfig.reducedMotion)) displayed = stats;
   if (now - lastHistoryMillis >= 1000) {
     lastHistoryMillis = now; cpuHistory[historyHead] = stats.cpu; gpuHistory[historyHead] = stats.gpu; tempHistory[historyHead] = stats.gpuTemp; memHistory[historyHead] = stats.memoryPct;
     rxHistory[historyHead] = stats.networkRx; txHistory[historyHead] = stats.networkTx; diskReadHistory[historyHead] = stats.diskRead; diskWriteHistory[historyHead] = stats.diskWrite;
-    historyHead = (historyHead + 1) % HISTORY_SIZE; if (historyCount < HISTORY_SIZE) historyCount++; if (currentPage == 0 || currentPage == 1 || (currentPage == 2 && media.playing)) displayNeedsUpdate = true; if (currentPage == 0) dynamicHomeUpdate = true;
+    historyHead = (historyHead + 1) % HISTORY_SIZE; if (historyCount < HISTORY_SIZE) historyCount++;
+    if (currentPage == 1) renderScheduler.request(RENDER_TRENDS); else if (currentPage == 2 && media.playing) renderScheduler.request(RENDER_MEDIA_PROGRESS);
   }
   bool alert = (!isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert) || (!isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert) || (!isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert) || (!isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
-  if (alert && now - lastBlinkMillis >= 500) { lastBlinkMillis = now; blinkState = !blinkState; displayNeedsUpdate = true; }
-  if (now - lastClockUpdate >= 1000) { lastClockUpdate = now; if (currentPage == 0 && !backlightOff) drawHeader("CYD // HOME"); }
-  if (!backlightOff && displayNeedsUpdate && now - lastDisplayUpdate >= 80) {
-    displayNeedsUpdate = false; lastDisplayUpdate = now;
-    if (dynamicHomeUpdate && currentPage == 0) { dynamicHomeUpdate = false; redrawDynamicHome(); }
-    else redraw();
+  if (alert && now - lastBlinkMillis >= 500) { lastBlinkMillis = now; blinkState = !blinkState; if (currentPage == 0) renderScheduler.request(RENDER_HOME_METRICS); }
+  if (now - lastClockUpdate >= 1000) {
+    lastClockUpdate = now; String currentClock = clockText();
+    if (currentClock != lastRenderedClock || stale() != lastRenderedStale) renderScheduler.request(RENDER_HEADER);
+  }
+  if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) {
+    lastDisplayUpdate = now; renderFrame(renderScheduler.take());
   }
 }
