@@ -2,6 +2,18 @@
 
 Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 7.0.1, Arduino-ESP32 2.0.17, and TFT_eSPI 2.5.43.
 
+## V3 performance refactor
+
+Source verification on 2026-08-04 passed 44 host tests and the `cyd-2432s028` firmware build. The compatible v3 firmware replaces routine full-screen refreshes with page/widget dirty regions, separates the render scheduler into `src/render_scheduler.h`, and adds render, loop, heap, and serial-error diagnostics to `/status` and framed USB status responses.
+
+- RAM: 66,160 / 327,680 bytes (20.2%).
+- Application flash: 1,371,985 / 1,966,080 bytes (69.8%).
+- `.pio/build/cyd-2432s028/firmware.bin`: 1,378,560 bytes; SHA-256 `8C1AC8D4D5CE18D0B30C65643FF1D34CFCF4CF21C68F268BBD2DB1BBB6083C2A`.
+
+The source guards prove that normal telemetry, graph, media-progress, clock, and alert scheduling cannot call the full-screen redraw path. Firmware 3.0.0 was then flashed over CH340 `COM7`; esptool verified every written region and hard-reset the ESP32. Live framed-USB acceptance passed status discovery, saved USB-only mode, display configuration, telemetry, and artwork with the new diagnostic schema.
+
+After a short normal-sender run with the final artifact, live USB status was fresh and reported 1 full redraw versus 41 partial redraws, a 48 ms latest render, 62 ms average render time, 166 ms maximum render time including the boot page draw, 238,900 bytes minimum observed heap, and zero rejected or CRC-failed serial frames. The packaged sender was restored and reconnected on `COM7`. Human confirmation of visible flicker reduction and a longer heap-stability soak remain pending.
+
 ## Host
 
 Current source verification for the v2.5 transport work on 2026-08-04: Python compilation passed, 40 host tests passed, and the `cyd-2432s028` firmware build succeeded. The final build used 66,072 bytes RAM (20.2%) and 1,368,249 bytes application flash (69.6%).
