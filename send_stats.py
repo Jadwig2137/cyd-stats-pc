@@ -32,7 +32,8 @@ import device_transport
 
 UPDATE_INTERVAL = 1.0
 MUSIC_UPDATE_INTERVAL = 2.0
-PROCESS_STATS_INTERVAL = 5.0
+PROCESS_LIST_REFRESH_INTERVAL = 10.0
+PROCESS_STATS_BATCH_SIZE = 24
 TEMPERATURE_UPDATE_INTERVAL = 10.0
 SENDER_ADDRESS_REFRESH_INTERVAL = 60.0
 TELEMETRY_VERSION = 2
@@ -87,8 +88,11 @@ _started_at = time.monotonic()
 _last_weather_check = 0.0
 _last_weather_data = {}
 _weather_coordinates = None
-_last_process_stats_check = 0.0
 _cached_process_stats = []
+_process_handles = []
+_process_stats_by_pid = {}
+_process_stats_cursor = 0
+_process_list_checked_at = 0.0
 _last_temperature_check = 0.0
 _cached_temperature = None
 _serial_transport = None
@@ -264,8 +268,59 @@ def _rate(counter_name, value, now):
     return round(max(0.0, value - old_value) / elapsed, 1) if elapsed > 0 else 0.0
 
 
+def _update_process_stats(psutil, now):
+    """Amortize expensive Windows per-process CPU queries across sender cycles."""
+    global _cached_process_stats, _process_handles, _process_stats_by_pid
+    global _process_stats_cursor, _process_list_checked_at
+    if not _process_handles or now - _process_list_checked_at >= PROCESS_LIST_REFRESH_INTERVAL:
+        try:
+            _process_handles = list(psutil.process_iter(["name"]))
+            live_pids = {process.pid for process in _process_handles}
+            _process_stats_by_pid = {
+                pid: stats for pid, stats in _process_stats_by_pid.items() if pid in live_pids
+            }
+            _process_stats_cursor %= max(1, len(_process_handles))
+            _process_list_checked_at = now
+        except Exception as exc:
+            logger.debug("Process list unavailable: %s", exc)
+            return _cached_process_stats
+
+    if not _process_handles:
+        _cached_process_stats = []
+        return _cached_process_stats
+
+    count = min(PROCESS_STATS_BATCH_SIZE, len(_process_handles))
+    for offset in range(count):
+        process = _process_handles[(_process_stats_cursor + offset) % len(_process_handles)]
+        try:
+            _process_stats_by_pid[process.pid] = {
+                "process": process,
+                "name": process.info.get("name") or "?",
+                "cpu_percent": round(float(process.cpu_percent(interval=None) or 0), 1),
+            }
+        except Exception:
+            _process_stats_by_pid.pop(process.pid, None)
+    _process_stats_cursor = (_process_stats_cursor + count) % len(_process_handles)
+
+    top = sorted(
+        _process_stats_by_pid.values(), key=lambda item: item["cpu_percent"], reverse=True
+    )[:5]
+    result = []
+    for item in top:
+        try:
+            memory_bytes = int(item["process"].memory_info().rss or 0)
+        except Exception:
+            memory_bytes = 0
+        result.append({
+            "name": item["name"],
+            "cpu_percent": item["cpu_percent"],
+            "memory_bytes": memory_bytes,
+        })
+    _cached_process_stats = result
+    return _cached_process_stats
+
+
 def get_system_stats():
-    global _last_process_stats_check, _cached_process_stats
     global _last_temperature_check, _cached_temperature
     psutil = _optional_import("psutil")
     if psutil is None:
@@ -290,17 +345,7 @@ def get_system_stats():
                      "write_bytes_per_sec": _rate("disk_write", disk.write_bytes, now)}
     except Exception:
         disk_data = {"read_bytes_per_sec": None, "write_bytes_per_sec": None}
-    if now - _last_process_stats_check >= PROCESS_STATS_INTERVAL:
-        _last_process_stats_check = now
-        try:
-            candidates = []
-            for process in psutil.process_iter(["name", "cpu_percent", "memory_info"]):
-                info = process.info
-                candidates.append({"name": info.get("name") or "?", "cpu_percent": round(float(info.get("cpu_percent") or 0), 1),
-                                   "memory_bytes": int(getattr(info.get("memory_info"), "rss", 0) or 0)})
-            _cached_process_stats = sorted(candidates, key=lambda item: item["cpu_percent"], reverse=True)[:5]
-        except Exception as exc:
-            logger.debug("Top processes unavailable: %s", exc)
+    _update_process_stats(psutil, now)
     if now - _last_temperature_check >= TEMPERATURE_UPDATE_INTERVAL:
         _last_temperature_check = now
         _cached_temperature = _temperature_from_psutil(psutil)

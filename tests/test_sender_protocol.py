@@ -89,7 +89,11 @@ class SenderProtocolTests(unittest.TestCase):
                 return Response()
 
         fake = Session()
-        with mock.patch.object(send_stats, "session", fake), mock.patch.object(send_stats, "requests", object()):
+        with mock.patch.object(send_stats, "session", fake), mock.patch.object(
+            send_stats, "requests", object()
+        ), mock.patch.object(send_stats, "_connect_usb", return_value=None), mock.patch.object(
+            send_stats, "_active_transport", "wifi"
+        ), mock.patch.object(send_stats, "_serial_transport", None):
             send_stats._device_capabilities = set()
             send_stats._capabilities_checked_at = 0
             send_stats._display_config_hash = None
@@ -119,7 +123,11 @@ class SenderProtocolTests(unittest.TestCase):
 
         fake = Session()
         media = {"artwork_id": "same-id", "_artwork_bytes": b"\xff\xd8jpeg"}
-        with mock.patch.object(send_stats, "session", fake), mock.patch.object(send_stats, "requests", object()):
+        with mock.patch.object(send_stats, "session", fake), mock.patch.object(
+            send_stats, "requests", object()
+        ), mock.patch.object(send_stats, "_connect_usb", return_value=None), mock.patch.object(
+            send_stats, "_active_transport", "wifi"
+        ), mock.patch.object(send_stats, "_serial_transport", None):
             send_stats._device_capabilities = set()
             send_stats._device_artwork_id = None
             send_stats._capabilities_checked_at = 0
