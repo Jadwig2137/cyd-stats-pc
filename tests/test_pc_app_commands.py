@@ -274,6 +274,28 @@ class PcAppCommandTests(unittest.TestCase):
             )
             running_proc.terminate.assert_called_once()
 
+    def test_responsive_layout_switches_between_two_and_one_column(self):
+        panel = _build_headless_panel()
+        panel._layout_columns = None
+        panel.scroll_frame = mock.Mock()
+        panel.left_column = mock.Mock()
+        panel.right_column = mock.Mock()
+
+        panel._apply_responsive_layout(1080)
+        self.assertEqual(panel._layout_columns, 2)
+        panel.left_column.grid.assert_called_with(row=0, column=0, padx=(0, 6), pady=0, sticky="new")
+        panel.right_column.grid.assert_called_with(row=0, column=1, padx=(6, 0), pady=0, sticky="new")
+
+        # Calling again within the same breakpoint is a no-op
+        panel.left_column.grid.reset_mock()
+        panel._apply_responsive_layout(860)
+        panel.left_column.grid.assert_not_called()
+
+        panel._apply_responsive_layout(800)
+        self.assertEqual(panel._layout_columns, 1)
+        panel.left_column.grid.assert_called_with(row=0, column=0, padx=0, pady=(0, 8), sticky="new")
+        panel.right_column.grid.assert_called_with(row=1, column=0, padx=0, pady=0, sticky="new")
+
 
 if __name__ == "__main__":
     unittest.main()

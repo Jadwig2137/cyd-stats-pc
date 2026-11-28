@@ -78,8 +78,8 @@ class PcControlPanel(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("CYD PC Stats Control Panel")
-        self.geometry("860x900")
-        self.minsize(760, 780)
+        self.geometry("1080x780")
+        self.minsize(760, 580)
         self.resizable(True, True)
         self.command_queue = queue.Queue()
         self.sender_process = None
@@ -89,20 +89,56 @@ class PcControlPanel(ctk.CTk):
         self.restart_sender_after_command = False
         self._suppress_sender_restart = False
         self._closing = False
+        self._layout_columns = None
 
         self.settings = config_manager.load_settings()
         self._build_ui()
         self._load_fields()
+        if hasattr(self, "bind"):
+            self.bind("<Configure>", self._on_window_configure)
         if hasattr(self, "protocol"):
             self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll_command_queue)
 
+    def _on_window_configure(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        width = getattr(event, "width", None) or self.winfo_width()
+        if width > 1:
+            self._apply_responsive_layout(width)
+
+    def _apply_responsive_layout(self, width):
+        cols = 2 if width >= 860 else 1
+        if cols == getattr(self, "_layout_columns", None):
+            return
+        self._layout_columns = cols
+        if cols == 2:
+            self.scroll_frame.grid_columnconfigure(0, weight=1, uniform="cols")
+            self.scroll_frame.grid_columnconfigure(1, weight=1, uniform="cols")
+            self.left_column.grid(row=0, column=0, padx=(0, 6), pady=0, sticky="new")
+            self.right_column.grid(row=0, column=1, padx=(6, 0), pady=0, sticky="new")
+        else:
+            self.scroll_frame.grid_columnconfigure(0, weight=1, uniform="")
+            self.scroll_frame.grid_columnconfigure(1, weight=0, uniform="")
+            self.left_column.grid(row=0, column=0, padx=0, pady=(0, 8), sticky="new")
+            self.right_column.grid(row=1, column=0, padx=0, pady=0, sticky="new")
+
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(7, weight=1)
+        self.grid_rowconfigure(0, weight=5)
+        self.grid_rowconfigure(1, weight=0)
+        self.grid_rowconfigure(2, weight=0)
+        self.grid_rowconfigure(3, weight=1)
 
-        config_frame = ctk.CTkFrame(self)
-        config_frame.grid(row=0, column=0, padx=12, pady=(12, 8), sticky="ew")
+        self.scroll_frame = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.scroll_frame.grid(row=0, column=0, padx=12, pady=(8, 4), sticky="nsew")
+        self.left_column = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
+        self.right_column = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
+        self.left_column.grid_columnconfigure(0, weight=1)
+        self.right_column.grid_columnconfigure(0, weight=1)
+
+        config_frame = ctk.CTkFrame(self.left_column)
+        config_frame.grid(row=0, column=0, sticky="new")
         config_frame.grid_columnconfigure(1, weight=1)
 
         self.ssid_var = ctk.StringVar()
@@ -136,17 +172,17 @@ class PcControlPanel(ctk.CTk):
         self.sleep_start_var = ctk.StringVar(value="23:00")
         self.sleep_end_var = ctk.StringVar(value="07:00")
 
-        ctk.CTkLabel(config_frame, text="Connection").grid(row=0, column=0, padx=8, pady=6, sticky="w")
+        ctk.CTkLabel(config_frame, text="Connection").grid(row=0, column=0, padx=8, pady=3, sticky="w")
         self.connection_menu = ctk.CTkOptionMenu(
             config_frame,
             variable=self.connection_mode_var,
             values=["Wi-Fi only", "USB only", "USB preferred, Wi-Fi backup"],
             command=self._connection_changed,
         )
-        self.connection_menu.grid(row=0, column=1, padx=8, pady=6, sticky="ew")
-        ctk.CTkLabel(config_frame, text="CYD USB port").grid(row=1, column=0, padx=8, pady=6, sticky="w")
+        self.connection_menu.grid(row=0, column=1, padx=8, pady=3, sticky="ew")
+        ctk.CTkLabel(config_frame, text="CYD USB port").grid(row=1, column=0, padx=8, pady=3, sticky="w")
         port_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
-        port_frame.grid(row=1, column=1, padx=8, pady=6, sticky="ew")
+        port_frame.grid(row=1, column=1, padx=8, pady=3, sticky="ew")
         port_frame.grid_columnconfigure(0, weight=1)
         self.serial_port_menu = ctk.CTkOptionMenu(port_frame, variable=self.serial_port_var, values=["auto"])
         self.serial_port_menu.grid(row=0, column=0, sticky="ew")
@@ -161,19 +197,19 @@ class PcControlPanel(ctk.CTk):
         self.wifi_widgets = []
         for row, (label, variable, hidden) in enumerate(fields, start=2):
             ctk.CTkLabel(config_frame, text=label).grid(
-                row=row, column=0, padx=8, pady=6, sticky="w"
+                row=row, column=0, padx=8, pady=3, sticky="w"
             )
             entry = ctk.CTkEntry(
                 config_frame,
                 textvariable=variable,
                 show="*" if hidden else "",
             )
-            entry.grid(row=row, column=1, padx=8, pady=6, sticky="ew")
+            entry.grid(row=row, column=1, padx=8, pady=3, sticky="ew")
             if label in {"Wi-Fi SSID", "Wi-Fi password", "NTP server", "CYD IP"}:
                 self.wifi_widgets.extend((entry,))
 
         ctk.CTkLabel(config_frame, text="Timezone").grid(
-            row=6, column=0, padx=8, pady=6, sticky="w"
+            row=6, column=0, padx=8, pady=3, sticky="w"
         )
         timezone_menu = ctk.CTkOptionMenu(
             config_frame,
@@ -181,86 +217,97 @@ class PcControlPanel(ctk.CTk):
             values=["Warsaw", "Manual"],
             command=self._timezone_changed,
         )
-        timezone_menu.grid(row=6, column=1, padx=8, pady=6, sticky="w")
+        timezone_menu.grid(row=6, column=1, padx=8, pady=3, sticky="w")
 
         ctk.CTkLabel(config_frame, text="GMT offset seconds").grid(
-            row=7, column=0, padx=8, pady=6, sticky="w"
+            row=7, column=0, padx=8, pady=3, sticky="w"
         )
         gmt_entry = ctk.CTkEntry(config_frame, textvariable=self.gmt_offset_var)
-        gmt_entry.grid(row=7, column=1, padx=8, pady=6, sticky="ew")
+        gmt_entry.grid(row=7, column=1, padx=8, pady=3, sticky="ew")
         ctk.CTkLabel(config_frame, text="Daylight offset seconds").grid(
-            row=8, column=0, padx=8, pady=6, sticky="w"
+            row=8, column=0, padx=8, pady=3, sticky="w"
         )
         daylight_entry = ctk.CTkEntry(config_frame, textvariable=self.daylight_offset_var)
-        daylight_entry.grid(row=8, column=1, padx=8, pady=6, sticky="ew")
-        ctk.CTkLabel(config_frame, text="Security tokens").grid(
-            row=9, column=0, padx=8, pady=6, sticky="w"
+        daylight_entry.grid(row=8, column=1, padx=8, pady=3, sticky="ew")
+        ctk.CTkLabel(config_frame, text="Telemetry token").grid(
+            row=9, column=0, padx=8, pady=3, sticky="w"
         )
-        token_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
-        token_frame.grid(row=9, column=1, padx=8, pady=6, sticky="ew")
-        token_frame.grid_columnconfigure(0, weight=1)
-        token_frame.grid_columnconfigure(1, weight=1)
         ctk.CTkEntry(
-            token_frame,
+            config_frame,
             textvariable=self.telemetry_token_var,
             placeholder_text="Telemetry token",
             show="*",
-        ).grid(row=0, column=0, padx=(0, 6), sticky="ew")
+        ).grid(row=9, column=1, padx=8, pady=3, sticky="ew")
+        ctk.CTkLabel(config_frame, text="Media control token").grid(
+            row=10, column=0, padx=8, pady=(3, 6), sticky="w"
+        )
+        media_token_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
+        media_token_frame.grid(row=10, column=1, padx=8, pady=(3, 6), sticky="ew")
+        media_token_frame.grid_columnconfigure(0, weight=1)
         ctk.CTkEntry(
-            token_frame,
+            media_token_frame,
             textvariable=self.media_token_var,
             placeholder_text="Media control token",
             show="*",
-        ).grid(row=0, column=1, padx=(0, 6), sticky="ew")
-        ctk.CTkButton(token_frame, text="Generate tokens", width=116, command=self._generate_tokens).grid(
-            row=0, column=2
-        )
-        weather_frame = ctk.CTkFrame(self)
-        weather_frame.grid(row=1, column=0, padx=12, pady=8, sticky="ew")
+        ).grid(row=0, column=0, padx=(0, 6), sticky="ew")
+        ctk.CTkButton(
+            media_token_frame, text="Generate tokens", width=120, command=self._generate_tokens
+        ).grid(row=0, column=1)
+
+        display_frame = ctk.CTkFrame(self.right_column)
+        display_frame.grid(row=0, column=0, pady=(0, 6), sticky="ew")
+        display_frame.grid_columnconfigure(1, weight=1)
+        display_frame.grid_columnconfigure(3, weight=1)
+        ctk.CTkLabel(display_frame, text="Theme").grid(row=0, column=0, padx=(8, 4), pady=4, sticky="w")
+        ctk.CTkOptionMenu(display_frame, variable=self.theme_var, values=sorted(config_manager.THEMES)).grid(row=0, column=1, padx=(4, 8), pady=4, sticky="ew")
+        ctk.CTkLabel(display_frame, text="Home layout").grid(row=0, column=2, padx=(8, 4), pady=4, sticky="w")
+        ctk.CTkOptionMenu(display_frame, variable=self.layout_var, values=sorted(config_manager.LAYOUTS)).grid(row=0, column=3, padx=(4, 8), pady=4, sticky="ew")
+        ctk.CTkLabel(display_frame, text="Brightness").grid(row=1, column=0, padx=(8, 4), pady=4, sticky="w")
+        ctk.CTkOptionMenu(display_frame, variable=self.brightness_mode_var, values=sorted(config_manager.BRIGHTNESS_MODES)).grid(row=1, column=1, padx=(4, 8), pady=4, sticky="ew")
+        ctk.CTkLabel(display_frame, text="Manual brightness %").grid(row=1, column=2, padx=(8, 4), pady=4, sticky="w")
+        ctk.CTkEntry(display_frame, textvariable=self.manual_brightness_var, width=70).grid(row=1, column=3, padx=(4, 8), pady=4, sticky="ew")
+
+        toggles_frame = ctk.CTkFrame(display_frame, fg_color="transparent")
+        toggles_frame.grid(row=2, column=0, columnspan=4, padx=8, pady=4, sticky="ew")
+        ctk.CTkCheckBox(toggles_frame, text="Animations", variable=self.animations_var).pack(side="left", padx=(0, 8))
+        ctk.CTkCheckBox(toggles_frame, text="Reduced motion", variable=self.reduced_motion_var).pack(side="left", padx=(0, 8))
+        ctk.CTkCheckBox(toggles_frame, text="Scheduled sleep", variable=self.sleep_enabled_var).pack(side="left", padx=(0, 6))
+        ctk.CTkEntry(toggles_frame, textvariable=self.sleep_start_var, width=52).pack(side="left")
+        ctk.CTkLabel(toggles_frame, text="to").pack(side="left", padx=4)
+        ctk.CTkEntry(toggles_frame, textvariable=self.sleep_end_var, width=52).pack(side="left")
+
+        alerts_frame = ctk.CTkFrame(display_frame, fg_color="transparent")
+        alerts_frame.grid(row=3, column=0, columnspan=4, padx=4, pady=(2, 6), sticky="ew")
+        for column in range(4):
+            alerts_frame.grid_columnconfigure(column, weight=1, uniform="alerts")
+        alert_fields = [
+            ("CPU alert %", self.cpu_alert_var), ("GPU alert %", self.gpu_alert_var),
+            ("GPU temp C", self.temp_alert_var), ("Memory alert %", self.memory_alert_var),
+        ]
+        for column, (label, variable) in enumerate(alert_fields):
+            ctk.CTkLabel(alerts_frame, text=label).grid(row=0, column=column, padx=4, pady=(2, 0), sticky="w")
+            ctk.CTkEntry(alerts_frame, textvariable=variable, width=70).grid(row=1, column=column, padx=4, pady=(0, 2), sticky="ew")
+
+        weather_frame = ctk.CTkFrame(self.right_column)
+        weather_frame.grid(row=1, column=0, pady=(0, 6), sticky="ew")
         weather_frame.grid_columnconfigure(1, weight=1)
         ctk.CTkCheckBox(weather_frame, text="Enable weather (Open-Meteo)", variable=self.weather_enabled_var).grid(
-            row=0, column=0, columnspan=2, padx=8, pady=6, sticky="w"
+            row=0, column=0, columnspan=2, padx=8, pady=(6, 3), sticky="w"
         )
         weather_fields = [
             ("Weather city or postal code", self.weather_location_var),
             ("Refresh minutes", self.weather_refresh_var),
         ]
         for row, (label, variable) in enumerate(weather_fields, start=1):
-            ctk.CTkLabel(weather_frame, text=label).grid(row=row, column=0, padx=8, pady=4, sticky="w")
-            ctk.CTkEntry(weather_frame, textvariable=variable).grid(row=row, column=1, padx=8, pady=4, sticky="ew")
-        ctk.CTkLabel(weather_frame, text="Temperature units").grid(row=4, column=0, padx=8, pady=4, sticky="w")
+            ctk.CTkLabel(weather_frame, text=label).grid(row=row, column=0, padx=8, pady=3, sticky="w")
+            ctk.CTkEntry(weather_frame, textvariable=variable).grid(row=row, column=1, padx=8, pady=3, sticky="ew")
+        ctk.CTkLabel(weather_frame, text="Temperature units").grid(row=3, column=0, padx=8, pady=(3, 6), sticky="w")
         ctk.CTkOptionMenu(weather_frame, variable=self.weather_units_var, values=["celsius", "fahrenheit"]).grid(
-            row=4, column=1, padx=8, pady=4, sticky="w"
+            row=3, column=1, padx=8, pady=(3, 6), sticky="w"
         )
 
-        display_frame = ctk.CTkFrame(self)
-        display_frame.grid(row=2, column=0, padx=12, pady=8, sticky="ew")
-        for column in range(4):
-            display_frame.grid_columnconfigure(column, weight=1)
-        ctk.CTkLabel(display_frame, text="Theme").grid(row=0, column=0, padx=8, pady=4, sticky="w")
-        ctk.CTkOptionMenu(display_frame, variable=self.theme_var, values=sorted(config_manager.THEMES)).grid(row=0, column=1, padx=8, pady=4, sticky="ew")
-        ctk.CTkLabel(display_frame, text="Home layout").grid(row=0, column=2, padx=8, pady=4, sticky="w")
-        ctk.CTkOptionMenu(display_frame, variable=self.layout_var, values=sorted(config_manager.LAYOUTS)).grid(row=0, column=3, padx=8, pady=4, sticky="ew")
-        ctk.CTkCheckBox(display_frame, text="Animations", variable=self.animations_var).grid(row=1, column=0, padx=8, pady=4, sticky="w")
-        ctk.CTkCheckBox(display_frame, text="Reduced motion", variable=self.reduced_motion_var).grid(row=1, column=1, padx=8, pady=4, sticky="w")
-        ctk.CTkLabel(display_frame, text="Brightness").grid(row=1, column=2, padx=8, pady=4, sticky="w")
-        ctk.CTkOptionMenu(display_frame, variable=self.brightness_mode_var, values=sorted(config_manager.BRIGHTNESS_MODES)).grid(row=1, column=3, padx=8, pady=4, sticky="ew")
-        ctk.CTkLabel(display_frame, text="Manual brightness %").grid(row=2, column=0, padx=8, pady=4, sticky="w")
-        ctk.CTkEntry(display_frame, textvariable=self.manual_brightness_var, width=80).grid(row=2, column=1, padx=8, pady=4, sticky="w")
-        alert_fields = [
-            ("CPU alert %", self.cpu_alert_var), ("GPU alert %", self.gpu_alert_var),
-            ("GPU temp C", self.temp_alert_var), ("Memory alert %", self.memory_alert_var),
-        ]
-        for column, (label, variable) in enumerate(alert_fields):
-            ctk.CTkLabel(display_frame, text=label).grid(row=3, column=column, padx=8, pady=(5, 0), sticky="w")
-            ctk.CTkEntry(display_frame, textvariable=variable, width=80).grid(row=4, column=column, padx=8, pady=(0, 5), sticky="ew")
-        ctk.CTkCheckBox(display_frame, text="Scheduled sleep", variable=self.sleep_enabled_var).grid(row=5, column=0, padx=8, pady=4, sticky="w")
-        ctk.CTkEntry(display_frame, textvariable=self.sleep_start_var, width=90).grid(row=5, column=1, padx=8, pady=4, sticky="w")
-        ctk.CTkLabel(display_frame, text="to").grid(row=5, column=2, padx=8, pady=4)
-        ctk.CTkEntry(display_frame, textvariable=self.sleep_end_var, width=90).grid(row=5, column=3, padx=8, pady=4, sticky="w")
-
-        sensors_frame = ctk.CTkFrame(self)
-        sensors_frame.grid(row=3, column=0, padx=12, pady=6, sticky="ew")
+        sensors_frame = ctk.CTkFrame(self.right_column)
+        sensors_frame.grid(row=2, column=0, sticky="ew")
         sensors_frame.grid_columnconfigure(2, weight=1)
         ctk.CTkCheckBox(sensors_frame, text="Enable LHM", variable=self.lhm_enabled_var).grid(
             row=0, column=0, padx=8, pady=6, sticky="w"
@@ -270,10 +317,12 @@ class PcControlPanel(ctk.CTk):
             row=0, column=2, padx=8, pady=6, sticky="ew"
         )
 
-        button_frame = ctk.CTkFrame(self)
-        button_frame.grid(row=4, column=0, padx=12, pady=8, sticky="ew")
-        for column in range(4):
-            button_frame.grid_columnconfigure(column, weight=1)
+        self._apply_responsive_layout(1080)
+
+        self.button_frame = ctk.CTkFrame(self)
+        self.button_frame.grid(row=1, column=0, padx=12, pady=(2, 4), sticky="ew")
+        for column in range(5):
+            self.button_frame.grid_columnconfigure(column, weight=1)
 
         self.command_buttons = []
         buttons = [
@@ -288,24 +337,23 @@ class PcControlPanel(ctk.CTk):
             ("Sync from CYD", self.sync_from_cyd),
         ]
         for index, (label, command) in enumerate(buttons):
-            button = ctk.CTkButton(button_frame, text=label, command=command)
+            button = ctk.CTkButton(self.button_frame, text=label, command=command)
             button.grid(
-                row=index // 4,
-                column=index % 4,
-                padx=6,
-                pady=6,
+                row=index // 5,
+                column=index % 5,
+                padx=5,
+                pady=4,
                 sticky="ew",
             )
             if label != "Stop sender":
                 self.command_buttons.append(button)
 
         self.status_var = ctk.StringVar(value="Ready")
-        ctk.CTkLabel(self, textvariable=self.status_var, anchor="w").grid(
-            row=5, column=0, padx=12, pady=(4, 0), sticky="ew"
-        )
+        self.status_label = ctk.CTkLabel(self, textvariable=self.status_var, anchor="w")
+        self.status_label.grid(row=2, column=0, padx=12, pady=(0, 2), sticky="ew")
 
-        self.output_box = ctk.CTkTextbox(self, wrap="word")
-        self.output_box.grid(row=7, column=0, padx=12, pady=(8, 12), sticky="nsew")
+        self.output_box = ctk.CTkTextbox(self, height=155, wrap="word")
+        self.output_box.grid(row=3, column=0, padx=12, pady=(0, 8), sticky="nsew")
 
     def _load_fields(self):
         wifi = self.settings.get("wifi", {})
