@@ -81,6 +81,7 @@ SPIClass touchSPI(VSPI);
 IRsend irsend(27);
 Preferences preferences;
 bool serverStarted = false;
+bool handlersRegistered = false;
 bool serialAuthenticated = false, mediaOverUsb = false;
 String transportMode = "wifi_only";
 
@@ -156,7 +157,7 @@ uint16_t mediaCommandPort = 8765;
 
 unsigned long lastStatMillis = 0, lastHistoryMillis = 0, lastBlinkMillis = 0;
 unsigned long lastClockUpdate = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
-unsigned long lastInitScreenUpdate = 0;
+unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
 unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0;
 bool timeSynced = false, backlightOff = false, blinkState = false;
 bool otaInProgress = false;
@@ -242,7 +243,10 @@ String clockText() {
 }
 
 bool stale() { return lastStatMillis == 0 || millis() - lastStatMillis > configuredStaleAfterMs(); }
-bool autoBacklightExpired() { return lastStatMillis == 0 ? millis() >= AUTO_BACKLIGHT_OFF_AFTER_MS : millis() - lastStatMillis >= AUTO_BACKLIGHT_OFF_AFTER_MS; }
+bool autoBacklightExpired() {
+  unsigned long lastActivity = max(lastStatMillis, lastTouchMillis);
+  return lastActivity == 0 ? millis() >= AUTO_BACKLIGHT_OFF_AFTER_MS : millis() - lastActivity >= AUTO_BACKLIGHT_OFF_AFTER_MS;
+}
 
 int minutesFromText(const String &value) {
   if (value.length() != 5 || value[2] != ':') return -1;
@@ -341,10 +345,7 @@ void drawHeader(String title) {
 
 void drawHeaderDynamic() {
   Theme colors = theme();
-  tft.fillRect(121, 0, 78, 27, colors.panel);
-  tft.fillRect(238, 0, 82, 27, colors.panel);
-  // Restore any long page-title pixels touched by the clock rectangle, then
-  // paint the clock in the same order as a complete header draw.
+  tft.fillRect(0, 0, 320, 27, colors.panel);
   drawText(currentHeaderTitle(), 7, 5, 150, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
   drawText(clockText(), 160, 3, 75, FONT_VALUE, colors.text, TC_DATUM, colors.panel);
   drawText(stale() ? "OFFLINE" : "ONLINE", 313, 7, 72, FONT_SMALL, stale() ? colors.danger : colors.good, TR_DATUM, colors.panel);
@@ -409,7 +410,7 @@ void drawHomeBalancedMetrics() {
   Theme colors = theme();
   drawMetricCard(5, 33, 75, 52, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
   drawMetricCard(84, 33, 75, 52, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(163, 33, 75, 52, "GPU TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp * 100 / 100), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
+  drawMetricCard(163, 33, 75, 52, "GPU TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
   drawMetricCard(242, 33, 73, 52, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
 }
 
@@ -449,14 +450,15 @@ void drawHomePerformance() {
 
 void drawHomeMediaMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, stats.cpu >= displayConfig.cpuAlert);
-  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(163, 150, 75, 58, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, stats.gpuTemp >= displayConfig.gpuTempAlert);
-  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, stats.memoryPct >= displayConfig.memoryAlert);
+  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
+  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
+  drawMetricCard(163, 150, 75, 58, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
+  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
 }
 
-void drawHomeMedia() {
-  Theme colors = theme(); drawArtwork(6, 34, 112);
+void drawHomeMedia(bool includeArtwork = true) {
+  Theme colors = theme();
+  if (includeArtwork) drawArtwork(6, 34, 112);
   tft.fillRect(121, 32, 194, 114, colors.background);
   drawText(media.playing ? "NOW PLAYING" : "MEDIA", 126, 36, 186, FONT_SMALL, colors.secondary);
   drawText(media.title.length() ? media.title : "No active media", 126, 52, 186, FONT_VALUE, colors.text);
@@ -474,30 +476,39 @@ void drawHomeMetrics() {
 void drawHome() {
   drawHeader("CYD // HOME");
   if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformance();
-  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia();
+  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia(true);
   else drawHomeBalanced();
   drawNav();
 }
 
 float historyValue(float *values, uint16_t logicalIndex) { return values[(historyHead + HISTORY_SIZE - historyCount + logicalIndex) % HISTORY_SIZE]; }
-void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN) {
+float maxHistoryValue(float *values, uint16_t start, uint16_t samples, float floorValue) {
+  float peak = floorValue;
+  for (uint16_t index = 0; index < samples; index++) {
+    float sample = historyValue(values, start + index);
+    if (!isnan(sample) && sample > peak) peak = sample;
+  }
+  return peak;
+}
+void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN, bool formatAsRate = false) {
   Theme colors = theme(); int plotX = 70, plotWidth = 244, plotHeight = 34;
   tft.fillRect(0, y, 320, plotHeight, colors.background);
   uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
   float latest = samples ? historyValue(values, historyCount - 1) : NAN;
-  drawText(label, 5, y + 1, 62, FONT_SMALL, color); drawText(number(latest) + unit, 5, y + 14, 62, FONT_BODY, colors.text);
+  float scaleMax = formatAsRate ? maxHistoryValue(values, start, samples, maxValue) : maxValue;
+  drawText(label, 5, y + 1, 62, FONT_SMALL, color); drawText(formatAsRate ? formatRate(latest) : (number(latest) + unit), 5, y + 14, 62, FONT_BODY, colors.text);
   tft.drawRect(plotX, y, plotWidth, plotHeight, colors.grid);
   for (int grid = 1; grid < 4; grid++) tft.drawFastHLine(plotX + 1, y + plotHeight * grid / 4, plotWidth - 2, colors.grid);
   if (!isnan(threshold)) {
-    int thresholdY = y + plotHeight - 2 - constrain((int)(threshold * (plotHeight - 4) / maxValue), 0, plotHeight - 4);
+    int thresholdY = y + plotHeight - 2 - constrain((int)(threshold * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
     for (int x = plotX + 1; x < plotX + plotWidth - 1; x += 5) tft.drawFastHLine(x, thresholdY, 3, colors.danger);
   }
   if (samples < 2) return;
   for (uint16_t index = 1; index < samples; index++) {
     float a = historyValue(values, start + index - 1), b = historyValue(values, start + index); if (isnan(a) || isnan(b)) continue;
     int x1 = plotX + 2 + (index - 1) * (plotWidth - 4) / (samples - 1), x2 = plotX + 2 + index * (plotWidth - 4) / (samples - 1);
-    int y1 = y + plotHeight - 2 - constrain((int)(a * (plotHeight - 4) / maxValue), 0, plotHeight - 4);
-    int y2 = y + plotHeight - 2 - constrain((int)(b * (plotHeight - 4) / maxValue), 0, plotHeight - 4);
+    int y1 = y + plotHeight - 2 - constrain((int)(a * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
+    int y2 = y + plotHeight - 2 - constrain((int)(b * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
     tft.drawLine(x1, y1, x2, y2, color);
   }
 }
@@ -510,11 +521,11 @@ void drawTrendsContent() {
     drawGraph(tempHistory, colors.tertiary, "TEMP", "C", 120, 110, displayConfig.gpuTempAlert);
     drawGraph(memHistory, colors.warning, "MEM", "%", 163, 100, displayConfig.memoryAlert);
   } else {
-    float rateMax = 1024.0f * 1024.0f * 100.0f;
-    drawGraph(rxHistory, colors.primary, "NET RX", "", 34, rateMax);
-    drawGraph(txHistory, colors.secondary, "NET TX", "", 77, rateMax);
-    drawGraph(diskReadHistory, colors.tertiary, "DISK R", "", 120, rateMax);
-    drawGraph(diskWriteHistory, colors.warning, "DISK W", "", 163, rateMax);
+    float rateFloor = 1024.0f;
+    drawGraph(rxHistory, colors.primary, "NET RX", "", 34, rateFloor, NAN, true);
+    drawGraph(txHistory, colors.secondary, "NET TX", "", 77, rateFloor, NAN, true);
+    drawGraph(diskReadHistory, colors.tertiary, "DISK R", "", 120, rateFloor, NAN, true);
+    drawGraph(diskWriteHistory, colors.warning, "DISK W", "", 163, rateFloor, NAN, true);
   }
 }
 
@@ -603,7 +614,7 @@ void redrawFull() {
 
 void redrawDynamicHome() {
   if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformance();
-  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia();
+  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia(false);
   else drawHomeBalanced();
 }
 
@@ -613,9 +624,11 @@ void renderFrame(uint16_t dirty) {
   if (full) redrawFull();
   else {
     if (dirty & RENDER_HEADER) drawHeaderDynamic();
-    if (currentPage == 0 && (dirty & RENDER_HOME)) redrawDynamicHome();
-    else if (currentPage == 0 && (dirty & RENDER_HOME_METRICS)) drawHomeMetrics();
-    else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
+    if (currentPage == 0) {
+      if ((dirty & RENDER_MEDIA_ARTWORK) && displayConfig.layout == LAYOUT_MEDIA) drawArtwork(6, 34, 112);
+      if (dirty & RENDER_HOME) redrawDynamicHome();
+      else if (dirty & RENDER_HOME_METRICS) drawHomeMetrics();
+    } else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
     else if (currentPage == 2) {
       if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(7, 36, 112);
       if (dirty & RENDER_MEDIA_DETAILS) drawMediaDetails();
@@ -626,9 +639,12 @@ void renderFrame(uint16_t dirty) {
 }
 
 uint16_t readTouch(uint8_t command) {
+  touchSPI.beginTransaction(SPISettings(2500000, MSBFIRST, SPI_MODE0));
   digitalWrite(TOUCH_CS_PIN, LOW); touchSPI.transfer(command);
   uint16_t value = ((touchSPI.transfer(0) << 8) | touchSPI.transfer(0)) >> 3;
-  digitalWrite(TOUCH_CS_PIN, HIGH); return value & 0x0FFF;
+  digitalWrite(TOUCH_CS_PIN, HIGH);
+  touchSPI.endTransaction();
+  return value & 0x0FFF;
 }
 
 void requestMediaControl(const char *action);
@@ -647,9 +663,14 @@ String addMinutes(String value, int increment) {
 }
 
 void checkTouch() {
-  static unsigned long lastTouch = 0; if (digitalRead(TOUCH_IRQ_PIN) == HIGH || millis() - lastTouch < 180) return;
+  if (digitalRead(TOUCH_IRQ_PIN) == HIGH || millis() - lastTouchMillis < 180) return;
   uint16_t rawX = readTouch(0xD0), rawY = readTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
-  lastTouch = millis(); int x = map(rawY, 300, 3800, 0, 319), y = map(rawX, 300, 3800, 0, 239);
+  lastTouchMillis = millis();
+  if (backlightOff) {
+    if (!scheduledSleepActive()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
+    return;
+  }
+  int x = map(rawY, 300, 3800, 0, 319), y = map(rawX, 300, 3800, 0, 239);
   if (y >= 215) { setPage(constrain(x / 80, 0, 3)); return; }
   if (currentPage == 1) {
     if (y < 65) { displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300; saveDisplayConfig(); }
@@ -716,7 +737,7 @@ bool validTelemetry(JsonDocument &doc) {
   for (const char *key : {"network_rx_bytes_per_sec", "network_tx_bytes_per_sec", "disk_read_bytes_per_sec", "disk_write_bytes_per_sec"}) if (!validNumber(system[key], 0, 1.0e12f)) return false;
   if (!validNumber(gpu["utilization_percent"], 0, 100) || !validNumber(gpu["temperature_c"], -50, 150) || !validNumber(gpu["fan_percent"], 0, 100) || !validNumber(gpu["power_watts"], 0, 5000)) return false;
   if (!validCounter(gpu["memory_used_bytes"]) || !validCounter(gpu["memory_total_bytes"])) return false;
-  String state = incomingMedia["state"] | "none"; if (state != "playing" && state != "paused" && state != "stopped" && state != "none") return false;
+  String state = incomingMedia["state"] | "none"; if (state != "playing" && state != "paused" && state != "stopped" && state != "none" && state != "unknown") return false;
   if (!validNumber(incomingMedia["position_s"], 0, 604800) || !validNumber(incomingMedia["duration_s"], 0, 604800)) return false;
   if (!incomingMedia["position_s"].isNull() && !incomingMedia["duration_s"].isNull() && incomingMedia["position_s"].as<float>() > incomingMedia["duration_s"].as<float>() + 10) return false;
   if (!doc["uptime_ms"].isNull() && !validCounter(doc["uptime_ms"])) return false;
@@ -746,8 +767,10 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
   lastStatMillis = millis(); lastSender = senderLabel;
-  if (currentPage == 0) renderScheduler.request(RENDER_HOME);
-  else if (currentPage == 2) {
+  if (currentPage == 0) {
+    renderScheduler.request(RENDER_HOME);
+    if (mediaArtworkChanged && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_MEDIA_ARTWORK);
+  } else if (currentPage == 2) {
     renderScheduler.request(RENDER_MEDIA_PROGRESS);
     if (mediaDetailsChanged) renderScheduler.request(RENDER_MEDIA_DETAILS);
     if (mediaArtworkChanged) renderScheduler.request(RENDER_MEDIA_ARTWORK);
@@ -768,7 +791,7 @@ void handleTelemetry() {
 bool parseTheme(String value, ThemeId &result) { if (value == "cyberpunk") result = THEME_CYBERPUNK; else if (value == "dark_neon") result = THEME_DARK_NEON; else if (value == "monochrome") result = THEME_MONOCHROME; else return false; return true; }
 bool parseLayout(String value, LayoutId &result) { if (value == "balanced") result = LAYOUT_BALANCED; else if (value == "performance") result = LAYOUT_PERFORMANCE; else if (value == "media") result = LAYOUT_MEDIA; else return false; return true; }
 bool applyDisplayConfig(JsonDocument &doc) {
-  if (doc["version"].as<int>() != PROTOCOL_VERSION) return false;
+  if (doc["version"].as<int>() != configuredProtocolVersion()) return false;
   ThemeId newTheme; LayoutId newLayout; if (!parseTheme(doc["theme"] | "", newTheme) || !parseLayout(doc["layout"] | "", newLayout)) return false;
   JsonObject alerts = doc["alert_thresholds"].as<JsonObject>(); JsonObject sleep = doc["sleep"].as<JsonObject>(); String brightness = doc["brightness_mode"] | "auto";
   int cpuAlert = alerts["cpu_percent"] | 90, gpuAlert = alerts["gpu_percent"] | 90, tempAlert = alerts["gpu_temperature_c"] | 75, memoryAlert = alerts["memory_percent"] | 90;
@@ -788,33 +811,41 @@ void handleDisplayConfig() {
   server.send(200, "application/json", "{\"status\":\"saved\"}");
 }
 
+void resetIncomingArtwork() {
+  if (incomingArtworkData) { free(incomingArtworkData); incomingArtworkData = nullptr; }
+  incomingArtworkLength = 0; incomingArtworkError = false;
+}
+
 void handleArtworkRaw() {
   HTTPRaw &raw = server.raw();
   if (raw.status == RAW_START) {
-    if (incomingArtworkData) free(incomingArtworkData);
+    resetIncomingArtwork();
+    if (!hasBearerToken(configuredTelemetryToken())) { incomingArtworkError = true; return; }
     incomingArtworkData = (uint8_t *)malloc(MAX_ARTWORK_BYTES);
-    incomingArtworkLength = 0; incomingArtworkError = incomingArtworkData == nullptr;
+    incomingArtworkError = incomingArtworkData == nullptr;
   } else if (raw.status == RAW_WRITE) {
-    if (!incomingArtworkError && incomingArtworkLength + raw.currentSize <= MAX_ARTWORK_BYTES) {
+    if (!incomingArtworkError && incomingArtworkData && incomingArtworkLength + raw.currentSize <= MAX_ARTWORK_BYTES) {
       memcpy(incomingArtworkData + incomingArtworkLength, raw.buf, raw.currentSize);
       incomingArtworkLength += raw.currentSize;
     } else incomingArtworkError = true;
   } else if (raw.status == RAW_ABORTED) {
+    resetIncomingArtwork();
     incomingArtworkError = true;
   }
 }
 
 void handleArtwork() {
-  if (!hasBearerToken(configuredTelemetryToken())) { if (incomingArtworkData) free(incomingArtworkData); incomingArtworkData = nullptr; server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
+  if (!hasBearerToken(configuredTelemetryToken())) { resetIncomingArtwork(); server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   String contentType = server.header("Content-Type"), artworkId = server.header("X-Artwork-ID");
-  if (incomingArtworkError || !contentType.startsWith("image/jpeg") || !artworkId.length() || artworkId.length() > 40 || incomingArtworkLength < 2 || incomingArtworkLength > MAX_ARTWORK_BYTES || incomingArtworkData[0] != 0xFF || incomingArtworkData[1] != 0xD8) {
-    if (incomingArtworkData) free(incomingArtworkData); incomingArtworkData = nullptr; incomingArtworkLength = 0;
+  if (incomingArtworkError || !incomingArtworkData || !contentType.startsWith("image/jpeg") || !artworkId.length() || artworkId.length() > 40 || incomingArtworkLength < 2 || incomingArtworkLength > MAX_ARTWORK_BYTES || incomingArtworkData[0] != 0xFF || incomingArtworkData[1] != 0xD8) {
+    resetIncomingArtwork();
     server.send(400, "application/json", "{\"error\":\"invalid artwork\"}"); return;
   }
-  if (artworkData) free(artworkData); artworkData = incomingArtworkData; artworkLength = incomingArtworkLength; cachedArtworkId = artworkId;
+  uint8_t *shrunk = (uint8_t *)realloc(incomingArtworkData, incomingArtworkLength);
+  uint8_t *saved = shrunk ? shrunk : incomingArtworkData;
+  if (artworkData) free(artworkData); artworkData = saved; artworkLength = incomingArtworkLength; cachedArtworkId = artworkId;
   incomingArtworkData = nullptr; incomingArtworkLength = 0; incomingArtworkError = false;
-  if (currentPage == 2) renderScheduler.request(RENDER_MEDIA_ARTWORK);
-  else if (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_HOME);
+  if (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA)) renderScheduler.request(RENDER_MEDIA_ARTWORK);
   server.send(200, "application/json", "{\"status\":\"cached\"}");
 }
 
@@ -855,7 +886,9 @@ bool setTransportMode(const String &mode, bool persist) {
   if (mode == "usb_only") {
     if (serverStarted) { server.stop(); MDNS.end(); serverStarted = false; }
     WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
+    mediaOverUsb = true;
   } else {
+    if (mode == "wifi_only") mediaOverUsb = false;
     WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); if (strlen(ssid) && WiFi.status() != WL_CONNECTED) WiFi.begin(ssid, password);
   }
   renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS); return true;
@@ -869,7 +902,9 @@ void resetSerialReceiver() {
 void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length) {
   if (type == SERIAL_HELLO) {
     DynamicJsonDocument doc(256); if (deserializeJson(doc, payload, length)) { sendSerialNack(sequence, "invalid hello"); return; }
-    String token = doc["token"] | ""; serialAuthenticated = constantTimeEquals(token, configuredTelemetryToken());
+    const char *expectedToken = configuredTelemetryToken();
+    String token = doc["token"] | "";
+    serialAuthenticated = expectedToken && strlen(expectedToken) && constantTimeEquals(token, expectedToken);
     if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized"); else sendSerialAck(sequence); return;
   }
   if (!serialAuthenticated) { sendSerialNack(sequence, "unauthorized"); return; }
@@ -888,14 +923,21 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
     if (!idLength || idLength > 40 || length <= idLength + 2 || jpegLength > MAX_ARTWORK_BYTES || payload[idLength + 1] != 0xFF || payload[idLength + 2] != 0xD8) { sendSerialNack(sequence, "invalid artwork"); return; }
     uint8_t *copy = (uint8_t *)malloc(jpegLength); if (!copy) { sendSerialNack(sequence, "out of memory"); return; }
     memcpy(copy, payload + idLength + 1, jpegLength); if (artworkData) free(artworkData); artworkData = copy; artworkLength = jpegLength; cachedArtworkId = String((const char *)(payload + 1), idLength);
-    if (currentPage == 2) renderScheduler.request(RENDER_MEDIA_ARTWORK); else if (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_HOME);
+    if (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA)) renderScheduler.request(RENDER_MEDIA_ARTWORK);
     sendSerialAck(sequence); return;
   }
   if (type == SERIAL_TIME_SYNC) {
     DynamicJsonDocument doc(128); if (deserializeJson(doc, payload, length) || !doc["epoch"].is<unsigned long>()) { sendSerialNack(sequence, "invalid time"); return; }
     time_t epoch = (time_t)doc["epoch"].as<unsigned long>();
-    if (strlen(CYD_TIMEZONE_RULE)) { setenv("TZ", CYD_TIMEZONE_RULE, 1); tzset(); }
-    else { epoch += gmtOffset_sec + daylightOffset_sec; setenv("TZ", "UTC0", 1); tzset(); }
+    if (strlen(CYD_TIMEZONE_RULE)) { setenv("TZ", CYD_TIMEZONE_RULE, 1); }
+    else {
+      long totalOffset = gmtOffset_sec + daylightOffset_sec;
+      long absOffset = labs(totalOffset);
+      char tz[24];
+      snprintf(tz, sizeof(tz), "UTC%c%ld:%02ld:%02ld", totalOffset >= 0 ? '-' : '+', absOffset / 3600, (absOffset % 3600) / 60, absOffset % 60);
+      setenv("TZ", tz, 1);
+    }
+    tzset();
     timeval current = {epoch, 0}; settimeofday(&current, nullptr); timeSynced = true; sendSerialAck(sequence); return;
   }
   if (type == SERIAL_SET_MODE) {
@@ -920,7 +962,11 @@ void handleSerial() {
         serialReceiver.type = serialReceiver.header[5]; serialReceiver.sequence = readU16(serialReceiver.header + 6); serialReceiver.payloadLength = readU32(serialReceiver.header + 8); serialReceiver.expectedCrc = readU32(serialReceiver.header + 12);
         if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { sendSerialNack(serialReceiver.sequence, "payload too large"); resetSerialReceiver(); continue; }
         if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { sendSerialNack(serialReceiver.sequence, "out of memory"); resetSerialReceiver(); continue; } }
-        else { processSerialFrame(serialReceiver.type, serialReceiver.sequence, nullptr, 0); resetSerialReceiver(); }
+        else {
+          if (serialReceiver.expectedCrc != serialCrc32(nullptr, 0)) { serialCrcErrors++; sendSerialNack(serialReceiver.sequence, "CRC mismatch"); }
+          else processSerialFrame(serialReceiver.type, serialReceiver.sequence, nullptr, 0);
+          resetSerialReceiver();
+        }
       }
       continue;
     }
@@ -938,8 +984,11 @@ void handleSerial() {
 void requestMediaControl(const char *action) {
   String command = String(action) == "play_pause" ? "play-pause" : String(action); if (command != "previous" && command != "play-pause" && command != "next") return;
   if (mediaOverUsb && serialAuthenticated) { sendSerialText(SERIAL_MEDIA_COMMAND, 0, command); return; }
-  if (!mediaCommandHost.length() || !strlen(configuredMediaControlToken())) return;
-  HTTPClient http; String url = "http://" + mediaCommandHost + ":" + mediaCommandPort + mediaCommandPath; http.begin(url);
+  if (WiFi.status() != WL_CONNECTED || !mediaCommandHost.length() || !strlen(configuredMediaControlToken())) return;
+  if (mediaCommandHost == WiFi.localIP().toString() || mediaCommandHost == "127.0.0.1" || mediaCommandHost == "localhost") return;
+  HTTPClient http; String url = "http://" + mediaCommandHost + ":" + mediaCommandPort + mediaCommandPath;
+  http.setConnectTimeout(400); http.setTimeout(500);
+  if (!http.begin(url)) return;
   http.addHeader("Authorization", String("Bearer ") + configuredMediaControlToken()); http.addHeader("Content-Type", "application/json"); http.POST(String("{\"command\":\"") + command + "\"}"); http.end();
 }
 void handleMediaControl() { if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; } String action = server.arg("action"); if (action != "previous" && action != "play_pause" && action != "next") { server.send(400, "application/json", "{\"error\":\"unknown action\"}"); return; } requestMediaControl(action.c_str()); server.send(202, "application/json", "{\"status\":\"requested\"}"); }
@@ -948,31 +997,44 @@ void handleStatus() {
   String output; serializeJson(doc, output); server.send(200, "application/json", output);
 }
 void sendNECCode(uint32_t code) { irsend.sendNEC(code, 32); }
-void irHandler(uint32_t code) { sendNECCode(code); server.send(200, "text/plain", "OK"); }
+void irHandler(uint32_t code) {
+  if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
+  sendNECCode(code); server.send(200, "text/plain", "OK");
+}
 void handleRoot() { server.send(200, "text/html", String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION + "</h1><p>Use /status for capabilities and diagnostics.</p>"); }
 void handleNotFound() { server.send(404, "application/json", "{\"error\":\"not found\"}"); }
 
-void drawInitScreen() {
-  if (loadedFont != FONT_NONE) { tft.unloadFont(); loadedFont = FONT_NONE; }
-  tft.fillScreen(TFT_BLACK); tft.setTextDatum(TC_DATUM); tft.setTextSize(2); tft.setTextColor(TFT_CYAN, TFT_BLACK); tft.drawString("CYD PC Monitor", 160, 35);
-  String state = serialAuthenticated ? "USB connected" : (WiFi.status() == WL_CONNECTED ? "WiFi connected" : (transportMode == "usb_only" ? "Waiting for USB..." : "Connecting..."));
-  tft.setTextSize(1); tft.setTextColor(serialAuthenticated || WiFi.status() == WL_CONNECTED ? TFT_GREEN : TFT_YELLOW, TFT_BLACK); tft.drawString(state, 160, 75);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.drawString(transportMode, 160, 100); tft.setTextDatum(TL_DATUM);
-}
 void syncNTPTime() { if (strlen(CYD_TIMEZONE_RULE)) configTzTime(CYD_TIMEZONE_RULE, ntpServer); else configTime(gmtOffset_sec, daylightOffset_sec, ntpServer); }
 void setupWiFi() {
-  drawInitScreen(); if (transportMode == "usb_only") { WiFi.mode(WIFI_OFF); return; } if (!strlen(ssid)) return;
+  if (transportMode == "usb_only") { WiFi.mode(WIFI_OFF); return; } if (!strlen(ssid)) return;
   WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); WiFi.begin(ssid, password);
 }
-void setupOTA() { ArduinoOTA.setHostname(DEVICE_HOSTNAME); ArduinoOTA.onStart([]() { otaInProgress = true; }); ArduinoOTA.onEnd([]() { otaInProgress = false; }); ArduinoOTA.begin(); ElegantOTA.begin(&server); }
+void setupOTA() {
+  ArduinoOTA.setHostname(DEVICE_HOSTNAME);
+  const char *otaSecret = configuredTelemetryToken();
+  if (otaSecret && strlen(otaSecret)) {
+    ArduinoOTA.setPassword(otaSecret);
+    ElegantOTA.begin(&server, "admin", otaSecret);
+  } else {
+    ElegantOTA.begin(&server);
+  }
+  ArduinoOTA.onStart([]() { otaInProgress = true; });
+  ArduinoOTA.onEnd([]() { otaInProgress = false; });
+  ArduinoOTA.onError([](ota_error_t) { otaInProgress = false; });
+  ElegantOTA.onStart([]() { otaInProgress = true; });
+  ElegantOTA.onEnd([](bool) { otaInProgress = false; });
+}
 void setupServer() {
   if (serverStarted) return;
   if (MDNS.begin(DEVICE_HOSTNAME)) MDNS.addService("http", "tcp", 80);
-  static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type"}; server.collectHeaders(headers, 3);
-  server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
-  server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
-  server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
-  server.onNotFound(handleNotFound); setupOTA(); server.begin(); serverStarted = true;
+  if (!handlersRegistered) {
+    static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type"}; server.collectHeaders(headers, 3);
+    server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
+    server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
+    server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
+    server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;
+  }
+  server.begin(); serverStarted = true;
 }
 
 float approach(float current, float target, float fraction) { if (isnan(target)) return NAN; if (isnan(current)) return target; return current + (target - current) * fraction; }
@@ -999,8 +1061,9 @@ void loop() {
   reconnectWiFi();
   if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS); }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); }
-  checkTouch(); updateBacklight(); now = millis(); if (otaInProgress) return;
-  if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastInitScreenUpdate > 5000) { struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
+  if (otaInProgress) return;
+  checkTouch(); updateBacklight(); now = millis();
+  if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   bool shouldSleep = scheduledSleepActive() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
     lastAnimationStep = now; advanceAnimations();
