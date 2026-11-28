@@ -110,6 +110,7 @@ struct DisplayConfig {
   bool animations = true;
   bool reducedMotion = false;
   bool autoBrightness = true;
+  uint8_t manualBrightness = 70;
   bool sleepEnabled = false;
   String sleepStart = "23:00", sleepEnd = "07:00";
   int cpuAlert = 90, gpuAlert = 90, gpuTempAlert = 75, memoryAlert = 90;
@@ -122,7 +123,6 @@ struct Telemetry {
   float networkRx = NAN, networkTx = NAN, diskRead = NAN, diskWrite = NAN;
   uint64_t memoryUsed = 0, memoryTotal = 0, gpuMemoryUsed = 0, gpuMemoryTotal = 0;
   uint32_t uptime = 0;
-  String topProcesses;
 } stats, displayed;
 
 struct Media {
@@ -139,7 +139,7 @@ struct Weather {
   bool available = false, isDay = true;
 } weather;
 
-float cpuHistory[HISTORY_SIZE], gpuHistory[HISTORY_SIZE], tempHistory[HISTORY_SIZE];
+float cpuHistory[HISTORY_SIZE], gpuHistory[HISTORY_SIZE], cpuTempHistory[HISTORY_SIZE], tempHistory[HISTORY_SIZE];
 float memHistory[HISTORY_SIZE], rxHistory[HISTORY_SIZE], txHistory[HISTORY_SIZE];
 float diskReadHistory[HISTORY_SIZE], diskWriteHistory[HISTORY_SIZE];
 uint16_t historyHead = 0, historyCount = 0;
@@ -234,6 +234,13 @@ String formatRate(float bytesPerSecond) {
   else if (value >= 1024.0f) { value /= 1024.0f; unit = "KB/s"; }
   return String(value, value < 10 ? 1 : 0) + unit;
 }
+String formatMemoryGb(uint64_t bytes) {
+  if (bytes >= 1073741824ULL) {
+    float gb = bytes / 1073741824.0f;
+    return String(gb, gb < 10.0f ? 1 : 0) + "G";
+  }
+  return String((unsigned long)(bytes / 1048576ULL)) + "M";
+}
 
 String clockText() {
   struct tm info; int hour, minute;
@@ -271,7 +278,9 @@ void updateBacklight(bool force = false) {
   if (displayConfig.autoBrightness) {
     lastLdrRaw = analogRead(LDR_PIN);
     lastTargetBrightness = constrain(map(lastLdrRaw, LDR_RAW_BRIGHT, LDR_RAW_DARK, 255, MINBRIGHT), MINBRIGHT, 255);
-  } else lastTargetBrightness = 180;
+  } else {
+    lastTargetBrightness = constrain((int)round(displayConfig.manualBrightness * 255.0f / 100.0f), MINBRIGHT, 255);
+  }
   currentBrightness = lastTargetBrightness; writeBacklightPWM(currentBrightness);
 }
 void setBacklight(bool on) { backlightOff = !on; if (on) updateBacklight(true); else writeBacklightPWM(0); }
@@ -288,6 +297,7 @@ void loadDisplayConfig() {
   displayConfig.animations = preferences.getBool("animations", true);
   displayConfig.reducedMotion = preferences.getBool("reduced", false);
   displayConfig.autoBrightness = preferences.getBool("autoBright", true);
+  displayConfig.manualBrightness = constrain((int)preferences.getUChar("manualBright", 70), 20, 100);
   displayConfig.sleepEnabled = preferences.getBool("sleep", false);
   displayConfig.sleepStart = preferences.getString("sleepStart", "23:00");
   displayConfig.sleepEnd = preferences.getString("sleepEnd", "07:00");
@@ -311,7 +321,7 @@ void saveDisplayConfig() {
   preferences.begin("cyd-display", false);
   preferences.putUChar("theme", displayConfig.theme); preferences.putUChar("layout", displayConfig.layout);
   preferences.putBool("animations", displayConfig.animations); preferences.putBool("reduced", displayConfig.reducedMotion);
-  preferences.putBool("autoBright", displayConfig.autoBrightness); preferences.putBool("sleep", displayConfig.sleepEnabled);
+  preferences.putBool("autoBright", displayConfig.autoBrightness); preferences.putUChar("manualBright", displayConfig.manualBrightness); preferences.putBool("sleep", displayConfig.sleepEnabled);
   preferences.putString("sleepStart", displayConfig.sleepStart); preferences.putString("sleepEnd", displayConfig.sleepEnd);
   preferences.putInt("cpuAlert", displayConfig.cpuAlert); preferences.putInt("gpuAlert", displayConfig.gpuAlert);
   preferences.putInt("tempAlert", displayConfig.gpuTempAlert); preferences.putInt("memAlert", displayConfig.memoryAlert);
@@ -363,11 +373,16 @@ void drawNav() {
   }
 }
 
-void drawMetricCard(int x, int y, int width, int height, String label, String value, int percent, uint16_t accent, bool alert) {
+void drawMetricCard(int x, int y, int width, int height, String label, String value, int percent, uint16_t accent, bool alert, String rightLabel = "") {
   Theme colors = theme(); uint16_t border = alert && blinkState ? colors.danger : accent;
   tft.fillRoundRect(x, y, width, height, 6, colors.panel);
   tft.drawRoundRect(x, y, width, height, 6, border);
-  drawText(label, x + 6, y + 4, width - 12, FONT_SMALL, accent, TL_DATUM, colors.panel);
+  int rightWidth = 0;
+  if (rightLabel.length()) {
+    drawText(rightLabel, x + width - 6, y + 4, width / 2, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+    rightWidth = min(width / 2, (int)tft.textWidth(rightLabel)) + 4;
+  }
+  drawText(label, x + 6, y + 4, max(12, width - 12 - rightWidth), FONT_SMALL, accent, TL_DATUM, colors.panel);
   drawText(value, x + 6, y + 16, width - 12, FONT_VALUE, alert && blinkState ? colors.danger : colors.text, TL_DATUM, colors.panel);
   drawBar(x + 6, y + height - 9, width - 12, 5, percent, accent, colors.panel);
 }
@@ -406,12 +421,20 @@ void drawArtwork(int x, int y, int size) {
   tft.drawRoundRect(x, y, size, size, 6, colors.secondary);
 }
 
+String tempRightLabel(float temp) { return isnan(temp) ? "--C" : number(temp) + "C"; }
+int vramPercent() { return stats.gpuMemoryTotal > 0 ? constrain((int)round((double)stats.gpuMemoryUsed * 100.0 / (double)stats.gpuMemoryTotal), 0, 100) : 0; }
+String vramValueLabel() { return stats.gpuMemoryTotal > 0 ? formatMemoryGb(stats.gpuMemoryUsed) : "--"; }
+String vramRightLabel() { return stats.gpuMemoryTotal > 0 ? ("/" + formatMemoryGb(stats.gpuMemoryTotal)) : ""; }
+bool cpuAlertActive() { return !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert; }
+bool gpuAlertActive() { return (!isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert) || (!isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert); }
+bool memAlertActive() { return !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert; }
+
 void drawHomeBalancedMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 33, 75, 52, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
-  drawMetricCard(84, 33, 75, 52, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(163, 33, 75, 52, "GPU TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
-  drawMetricCard(242, 33, 73, 52, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
+  drawMetricCard(5, 33, 75, 52, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), tempRightLabel(displayed.cpuTemp));
+  drawMetricCard(84, 33, 75, 52, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuAlertActive(), tempRightLabel(displayed.gpuTemp));
+  drawMetricCard(163, 33, 75, 52, "VRAM", vramValueLabel(), vramPercent(), colors.tertiary, false, vramRightLabel());
+  drawMetricCard(242, 33, 73, 52, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive());
 }
 
 void drawHomeBalanced() {
@@ -434,10 +457,10 @@ void drawHomeBalanced() {
 
 void drawHomePerformanceMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 33, 153, 72, "CPU LOAD", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
-  drawMetricCard(162, 33, 153, 72, "GPU LOAD", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(5, 110, 153, 48, "GPU TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
-  drawMetricCard(162, 110, 153, 48, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
+  drawMetricCard(5, 33, 153, 72, "CPU LOAD", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), tempRightLabel(displayed.cpuTemp));
+  drawMetricCard(162, 33, 153, 72, "GPU LOAD", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuAlertActive(), tempRightLabel(displayed.gpuTemp));
+  drawMetricCard(5, 110, 153, 48, "VRAM", vramValueLabel(), vramPercent(), colors.tertiary, false, vramRightLabel());
+  drawMetricCard(162, 110, 153, 48, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive());
 }
 
 void drawHomePerformance() {
@@ -450,10 +473,10 @@ void drawHomePerformance() {
 
 void drawHomeMediaMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert);
-  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert);
-  drawMetricCard(163, 150, 75, 58, "TEMP", number(displayed.gpuTemp) + "C", pct(displayed.gpuTemp), colors.tertiary, !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert);
-  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
+  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), tempRightLabel(displayed.cpuTemp));
+  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuAlertActive(), tempRightLabel(displayed.gpuTemp));
+  drawMetricCard(163, 150, 75, 58, "VRAM", vramValueLabel(), vramPercent(), colors.tertiary, false, vramRightLabel());
+  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive());
 }
 
 void drawHomeMedia(bool includeArtwork = true) {
@@ -490,20 +513,20 @@ float maxHistoryValue(float *values, uint16_t start, uint16_t samples, float flo
   }
   return peak;
 }
-void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN, bool formatAsRate = false) {
+void drawGraphFrame(uint16_t color, String label, String valueText, int y, float scaleMax, float threshold) {
   Theme colors = theme(); int plotX = 70, plotWidth = 244, plotHeight = 34;
   tft.fillRect(0, y, 320, plotHeight, colors.background);
-  uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
-  float latest = samples ? historyValue(values, historyCount - 1) : NAN;
-  float scaleMax = formatAsRate ? maxHistoryValue(values, start, samples, maxValue) : maxValue;
-  drawText(label, 5, y + 1, 62, FONT_SMALL, color); drawText(formatAsRate ? formatRate(latest) : (number(latest) + unit), 5, y + 14, 62, FONT_BODY, colors.text);
+  drawText(label, 5, y + 1, 62, FONT_SMALL, color); drawText(valueText, 5, y + 14, 62, FONT_BODY, colors.text);
   tft.drawRect(plotX, y, plotWidth, plotHeight, colors.grid);
   for (int grid = 1; grid < 4; grid++) tft.drawFastHLine(plotX + 1, y + plotHeight * grid / 4, plotWidth - 2, colors.grid);
   if (!isnan(threshold)) {
     int thresholdY = y + plotHeight - 2 - constrain((int)(threshold * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
     for (int x = plotX + 1; x < plotX + plotWidth - 1; x += 5) tft.drawFastHLine(x, thresholdY, 3, colors.danger);
   }
+}
+void drawGraphSeries(float *values, uint16_t color, int y, uint16_t start, uint16_t samples, float scaleMax) {
   if (samples < 2) return;
+  int plotX = 70, plotWidth = 244, plotHeight = 34;
   for (uint16_t index = 1; index < samples; index++) {
     float a = historyValue(values, start + index - 1), b = historyValue(values, start + index); if (isnan(a) || isnan(b)) continue;
     int x1 = plotX + 2 + (index - 1) * (plotWidth - 4) / (samples - 1), x2 = plotX + 2 + index * (plotWidth - 4) / (samples - 1);
@@ -512,13 +535,29 @@ void drawGraph(float *values, uint16_t color, String label, String unit, int y, 
     tft.drawLine(x1, y1, x2, y2, color);
   }
 }
+void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN, bool formatAsRate = false) {
+  uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
+  float latest = samples ? historyValue(values, historyCount - 1) : NAN;
+  float scaleMax = formatAsRate ? maxHistoryValue(values, start, samples, maxValue) : maxValue;
+  drawGraphFrame(color, label, formatAsRate ? formatRate(latest) : (number(latest) + unit), y, scaleMax, threshold);
+  drawGraphSeries(values, color, y, start, samples, scaleMax);
+}
+void drawDualTempGraph(int y) {
+  Theme colors = theme();
+  uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
+  float latestCpu = samples ? historyValue(cpuTempHistory, historyCount - 1) : NAN;
+  float latestGpu = samples ? historyValue(tempHistory, historyCount - 1) : NAN;
+  drawGraphFrame(colors.tertiary, "TEMP", number(latestCpu) + "/" + number(latestGpu) + "C", y, 110.0f, displayConfig.gpuTempAlert);
+  drawGraphSeries(cpuTempHistory, colors.primary, y, start, samples, 110.0f);
+  drawGraphSeries(tempHistory, colors.tertiary, y, start, samples, 110.0f);
+}
 
 void drawTrendsContent() {
   Theme colors = theme();
   if (trendGroup == 0) {
     drawGraph(cpuHistory, colors.primary, "CPU", "%", 34, 100, displayConfig.cpuAlert);
     drawGraph(gpuHistory, colors.secondary, "GPU", "%", 77, 100, displayConfig.gpuAlert);
-    drawGraph(tempHistory, colors.tertiary, "TEMP", "C", 120, 110, displayConfig.gpuTempAlert);
+    drawDualTempGraph(120);
     drawGraph(memHistory, colors.warning, "MEM", "%", 163, 100, displayConfig.memoryAlert);
   } else {
     float rateFloor = 1024.0f;
@@ -558,7 +597,7 @@ void drawMediaDetails() {
 
 void drawMediaControls() {
   Theme colors = theme();
-  static const char *buttons[] = {"PREV", "PLAY", "NEXT"};
+  const char *buttons[] = {"PREV", media.playing ? "PAUSE" : "PLAY", "NEXT"};
   for (int i = 0; i < 3; i++) { int x = 8 + i * 104; tft.fillRoundRect(x, 169, 96, 37, 5, colors.panel); tft.drawRoundRect(x, 169, 96, 37, 5, i == 1 ? colors.secondary : colors.grid); drawText(buttons[i], x + 48, 181, 88, FONT_BODY, colors.text, TC_DATUM, colors.panel); }
 }
 
@@ -568,9 +607,11 @@ void drawMedia() {
   drawNav();
 }
 
+const char *themeApiName(ThemeId id) { return id == THEME_DARK_NEON ? "dark_neon" : id == THEME_MONOCHROME ? "monochrome" : "cyberpunk"; }
+const char *layoutApiName(LayoutId id) { return id == LAYOUT_PERFORMANCE ? "performance" : id == LAYOUT_MEDIA ? "media" : "balanced"; }
 String themeName() { return displayConfig.theme == THEME_CYBERPUNK ? "CYBERPUNK" : displayConfig.theme == THEME_DARK_NEON ? "DARK NEON" : "MONOCHROME"; }
 String layoutName() { return displayConfig.layout == LAYOUT_BALANCED ? "BALANCED" : displayConfig.layout == LAYOUT_PERFORMANCE ? "PERFORMANCE" : "MEDIA"; }
-String heapText() { return String(ESP.getFreeHeap() / 1024) + " KB // OTA READY"; }
+String heapText() { return String(ESP.getFreeHeap() / 1024) + (transportMode == "usb_only" ? " KB // OTA OFF" : " KB // OTA READY"); }
 
 void drawSettingsTabs() {
   Theme colors = theme(); static const char *tabs[] = {"DISPLAY", "ALERTS", "DEVICE"};
@@ -588,7 +629,7 @@ void drawSettings() {
   if (settingsSection == 0) {
     rows[0] = {"THEME", themeName(), true}; rows[1] = {"HOME LAYOUT", layoutName(), true};
     rows[2] = {"VALUE SMOOTHING", displayConfig.animations ? "ON" : "OFF", true}; rows[3] = {"REDUCED MOTION", displayConfig.reducedMotion ? "ON" : "OFF", true};
-    rows[4] = {"BRIGHTNESS", displayConfig.autoBrightness ? "AUTO" : "MANUAL", true}; rows[5] = {"TREND WINDOW", String(displayConfig.trendSeconds) + " SECONDS", true};
+    rows[4] = {"BRIGHTNESS", displayConfig.autoBrightness ? "AUTO" : ("MANUAL " + String(displayConfig.manualBrightness) + "%"), true}; rows[5] = {"TREND WINDOW", String(displayConfig.trendSeconds) + " SECONDS", true};
   } else if (settingsSection == 1) {
     rows[0] = {"CPU ALERT", String(displayConfig.cpuAlert) + "%", true}; rows[1] = {"GPU ALERT", String(displayConfig.gpuAlert) + "%", true};
     rows[2] = {"GPU TEMP ALERT", String(displayConfig.gpuTempAlert) + "C", true}; rows[3] = {"MEMORY ALERT", String(displayConfig.memoryAlert) + "%", true};
@@ -631,7 +672,7 @@ void renderFrame(uint16_t dirty) {
     } else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
     else if (currentPage == 2) {
       if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(7, 36, 112);
-      if (dirty & RENDER_MEDIA_DETAILS) drawMediaDetails();
+      if (dirty & RENDER_MEDIA_DETAILS) { drawMediaDetails(); drawMediaControls(); }
       else if (dirty & RENDER_MEDIA_PROGRESS) drawMediaProgress();
     } else if (currentPage == 3 && (dirty & RENDER_SETTINGS)) drawSettings();
   }
@@ -687,7 +728,15 @@ void checkTouch() {
       else if (row == 1) displayConfig.layout = (LayoutId)((displayConfig.layout + 1) % 3);
       else if (row == 2) displayConfig.animations = !displayConfig.animations;
       else if (row == 3) displayConfig.reducedMotion = !displayConfig.reducedMotion;
-      else if (row == 4) displayConfig.autoBrightness = !displayConfig.autoBrightness;
+      else if (row == 4) {
+        if (displayConfig.autoBrightness) { displayConfig.autoBrightness = false; displayConfig.manualBrightness = 20; }
+        else if (displayConfig.manualBrightness < 40) displayConfig.manualBrightness = 40;
+        else if (displayConfig.manualBrightness < 60) displayConfig.manualBrightness = 60;
+        else if (displayConfig.manualBrightness < 80) displayConfig.manualBrightness = 80;
+        else if (displayConfig.manualBrightness < 100) displayConfig.manualBrightness = 100;
+        else displayConfig.autoBrightness = true;
+        updateBacklight(true);
+      }
       else displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300;
     } else if (settingsSection == 1) {
       if (row == 0) displayConfig.cpuAlert = nextPercentThreshold(displayConfig.cpuAlert);
@@ -759,7 +808,6 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   stats.uptime = doc["uptime_ms"].isNull() ? 0 : doc["uptime_ms"].as<uint64_t>() / 1000;
   stats.gpu = jsonFloat(gpu["utilization_percent"]); stats.gpuTemp = jsonFloat(gpu["temperature_c"]); stats.gpuFan = jsonFloat(gpu["fan_percent"]); stats.gpuPower = jsonFloat(gpu["power_watts"]);
   stats.gpuMemoryUsed = jsonUInt(gpu["memory_used_bytes"]); stats.gpuMemoryTotal = jsonUInt(gpu["memory_total_bytes"]);
-  stats.topProcesses = ""; if (!system["top_processes"].isNull()) serializeJson(system["top_processes"], stats.topProcesses);
   media.title = nextTitle; media.artist = nextArtist; media.album = nextAlbum; media.source = nextSource;
   media.state = nextState; media.playing = media.state == "playing"; media.position = jsonFloat(incomingMedia["position_s"]); media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
   JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
@@ -797,11 +845,28 @@ bool applyDisplayConfig(JsonDocument &doc) {
   int cpuAlert = alerts["cpu_percent"] | 90, gpuAlert = alerts["gpu_percent"] | 90, tempAlert = alerts["gpu_temperature_c"] | 75, memoryAlert = alerts["memory_percent"] | 90;
   String sleepStart = sleep["start"] | "23:00", sleepEnd = sleep["end"] | "07:00";
   bool animations = doc["animations"] | true, reducedMotion = doc["reduced_motion"] | false, sleepEnabled = sleep["enabled"] | false;
+  uint8_t manualBrightness = displayConfig.manualBrightness;
+  if (!doc["manual_brightness"].isNull()) {
+    if (!doc["manual_brightness"].is<int>()) return false;
+    int mb = doc["manual_brightness"].as<int>();
+    if (mb < 20 || mb > 100) return false;
+    manualBrightness = (uint8_t)mb;
+  }
+  uint16_t trendSeconds = displayConfig.trendSeconds;
+  if (!doc["trend_seconds"].isNull()) {
+    if (!doc["trend_seconds"].is<int>()) return false;
+    int ts = doc["trend_seconds"].as<int>();
+    if (ts != 60 && ts != 300) return false;
+    trendSeconds = (uint16_t)ts;
+  }
   if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) return false;
   bool changed = displayConfig.theme != newTheme || displayConfig.layout != newLayout || displayConfig.animations != animations || displayConfig.reducedMotion != reducedMotion || displayConfig.autoBrightness != (brightness == "auto") ||
+      displayConfig.manualBrightness != manualBrightness || displayConfig.trendSeconds != trendSeconds ||
       displayConfig.cpuAlert != cpuAlert || displayConfig.gpuAlert != gpuAlert || displayConfig.gpuTempAlert != tempAlert || displayConfig.memoryAlert != memoryAlert || displayConfig.sleepEnabled != sleepEnabled || displayConfig.sleepStart != sleepStart || displayConfig.sleepEnd != sleepEnd;
   displayConfig.theme = newTheme; displayConfig.layout = newLayout; displayConfig.animations = animations; displayConfig.reducedMotion = reducedMotion; displayConfig.autoBrightness = brightness == "auto";
+  displayConfig.manualBrightness = manualBrightness; displayConfig.trendSeconds = trendSeconds;
   displayConfig.cpuAlert = cpuAlert; displayConfig.gpuAlert = gpuAlert; displayConfig.gpuTempAlert = tempAlert; displayConfig.memoryAlert = memoryAlert; displayConfig.sleepEnabled = sleepEnabled; displayConfig.sleepStart = sleepStart; displayConfig.sleepEnd = sleepEnd;
+  if (changed) updateBacklight(true);
   saveDisplayConfig(); if (changed) renderScheduler.request(RENDER_FULL); return true;
 }
 
@@ -877,6 +942,23 @@ void populateStatus(JsonDocument &doc) {
   performance["last_render_ms"] = renderScheduler.lastRenderMs; performance["average_render_ms"] = renderScheduler.averageRenderMs(); performance["max_render_ms"] = renderScheduler.maxRenderMs;
   performance["max_loop_gap_ms"] = renderScheduler.maxLoopGapMs; performance["min_free_heap"] = renderScheduler.minFreeHeap;
   performance["serial_rejected_frames"] = serialRejectedFrames; performance["serial_crc_errors"] = serialCrcErrors;
+  JsonObject display = doc.createNestedObject("display");
+  display["theme"] = themeApiName(displayConfig.theme);
+  display["layout"] = layoutApiName(displayConfig.layout);
+  display["animations"] = displayConfig.animations;
+  display["reduced_motion"] = displayConfig.reducedMotion;
+  display["brightness_mode"] = displayConfig.autoBrightness ? "auto" : "manual";
+  display["manual_brightness"] = displayConfig.manualBrightness;
+  display["trend_seconds"] = displayConfig.trendSeconds;
+  JsonObject alerts = display.createNestedObject("alert_thresholds");
+  alerts["cpu_percent"] = displayConfig.cpuAlert;
+  alerts["gpu_percent"] = displayConfig.gpuAlert;
+  alerts["gpu_temperature_c"] = displayConfig.gpuTempAlert;
+  alerts["memory_percent"] = displayConfig.memoryAlert;
+  JsonObject sleep = display.createNestedObject("sleep");
+  sleep["enabled"] = displayConfig.sleepEnabled;
+  sleep["start"] = displayConfig.sleepStart;
+  sleep["end"] = displayConfig.sleepEnd;
   JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("extended_trends"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
 }
 
@@ -909,7 +991,7 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   }
   if (!serialAuthenticated) { sendSerialNack(sequence, "unauthorized"); return; }
   if (type == SERIAL_STATUS_REQUEST) {
-    DynamicJsonDocument doc(2048); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
+    DynamicJsonDocument doc(3072); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
   }
   if (type == SERIAL_TELEMETRY) {
     DynamicJsonDocument doc(12288); if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry"); else sendSerialAck(sequence); return;
@@ -993,7 +1075,7 @@ void requestMediaControl(const char *action) {
 }
 void handleMediaControl() { if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; } String action = server.arg("action"); if (action != "previous" && action != "play_pause" && action != "next") { server.send(400, "application/json", "{\"error\":\"unknown action\"}"); return; } requestMediaControl(action.c_str()); server.send(202, "application/json", "{\"status\":\"requested\"}"); }
 void handleStatus() {
-  DynamicJsonDocument doc(2048); populateStatus(doc);
+  DynamicJsonDocument doc(3072); populateStatus(doc);
   String output; serializeJson(doc, output); server.send(200, "application/json", output);
 }
 void sendNECCode(uint32_t code) { irsend.sendNEC(code, 32); }
@@ -1040,7 +1122,8 @@ void setupServer() {
 float approach(float current, float target, float fraction) { if (isnan(target)) return NAN; if (isnan(current)) return target; return current + (target - current) * fraction; }
 void advanceAnimations() {
   if (!displayConfig.animations || displayConfig.reducedMotion) { displayed = stats; return; }
-  displayed.cpu = approach(displayed.cpu, stats.cpu, 0.35f); displayed.gpu = approach(displayed.gpu, stats.gpu, 0.35f); displayed.gpuTemp = approach(displayed.gpuTemp, stats.gpuTemp, 0.35f); displayed.memoryPct = approach(displayed.memoryPct, stats.memoryPct, 0.35f);
+  displayed.cpu = approach(displayed.cpu, stats.cpu, 0.35f); displayed.cpuTemp = approach(displayed.cpuTemp, stats.cpuTemp, 0.35f);
+  displayed.gpu = approach(displayed.gpu, stats.gpu, 0.35f); displayed.gpuTemp = approach(displayed.gpuTemp, stats.gpuTemp, 0.35f); displayed.memoryPct = approach(displayed.memoryPct, stats.memoryPct, 0.35f);
 }
 
 void reconnectWiFi() {
@@ -1071,7 +1154,7 @@ void loop() {
     if (now - telemetryAnimationStarted >= 250) { displayed = stats; telemetryAnimationActive = false; }
   } else if (!telemetryAnimationActive && (!displayConfig.animations || displayConfig.reducedMotion)) displayed = stats;
   if (now - lastHistoryMillis >= 1000) {
-    lastHistoryMillis = now; cpuHistory[historyHead] = stats.cpu; gpuHistory[historyHead] = stats.gpu; tempHistory[historyHead] = stats.gpuTemp; memHistory[historyHead] = stats.memoryPct;
+    lastHistoryMillis = now; cpuHistory[historyHead] = stats.cpu; gpuHistory[historyHead] = stats.gpu; cpuTempHistory[historyHead] = stats.cpuTemp; tempHistory[historyHead] = stats.gpuTemp; memHistory[historyHead] = stats.memoryPct;
     rxHistory[historyHead] = stats.networkRx; txHistory[historyHead] = stats.networkTx; diskReadHistory[historyHead] = stats.diskRead; diskWriteHistory[historyHead] = stats.diskWrite;
     historyHead = (historyHead + 1) % HISTORY_SIZE; if (historyCount < HISTORY_SIZE) historyCount++;
     if (currentPage == 1) renderScheduler.request(RENDER_TRENDS); else if (currentPage == 2 && media.playing) renderScheduler.request(RENDER_MEDIA_PROGRESS);
