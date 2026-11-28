@@ -8,7 +8,6 @@ winrt-Windows.Foundation.Collections
 winrt-Windows.Media.Control
 winrt-Windows.System
 pykakasi>=2.3.0
-deep-translator>=1.11.4
 customtkinter>=5.2.2
 pyinstaller>=6.0.0
 Pillow>=10.0.0

@@ -8,7 +8,6 @@ hiddenimports = [
     "GPUtil",
     "pynvml",
     "pykakasi",
-    "deep_translator",
     "PIL",
     "PIL.Image",
     "PIL.ImageOps",
@@ -23,7 +22,7 @@ hiddenimports = [
     "winrt.windows.storage.streams",
 ]
 hiddenimports += collect_submodules("winrt")
-datas = collect_data_files("pykakasi")
+datas = collect_data_files("pykakasi") + [("config/settings.example.json", "config")]
 
 
 a = Analysis(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import binascii
 import json
 import struct
+import threading
 import time
 
 
@@ -71,6 +72,16 @@ def serial_ports():
     return [port.device for port in ports]
 
 
+def known_serial_ports():
+    """Return only serial ports matching known CYD USB-UART bridge VID/PIDs."""
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        return []
+    ports = list(list_ports.comports())
+    return sorted(port.device for port in ports if (port.vid, port.pid) in USB_BRIDGES)
+
+
 def automatic_serial_ports():
     """Prefer known CYD USB bridges without probing unrelated COM devices."""
     try:
@@ -93,18 +104,24 @@ class SerialTransport:
         self.port = None
         self.sequence = 0
         self.commands = []
+        self._rx_buffer = bytearray()
+        self._lock = threading.RLock()
 
     @property
     def connected(self):
         return bool(self.serial and self.serial.is_open)
 
     def close(self):
-        if self.serial:
-            try:
-                self.serial.close()
-            finally:
-                self.serial = None
-                self.port = None
+        with self._lock:
+            if self.serial is not None:
+                try:
+                    self.serial.close()
+                except Exception:
+                    pass
+                finally:
+                    self.serial = None
+                    self.port = None
+            self._rx_buffer.clear()
 
     def connect(self):
         try:
@@ -120,6 +137,7 @@ class SerialTransport:
                 candidate = serial.Serial(port, BAUD_RATE, timeout=0.05, write_timeout=1)
                 candidate.reset_input_buffer()
                 self.serial, self.port = candidate, port
+                self._rx_buffer.clear()
                 # Opening a USB bridge can reset the ESP32. Retry while it boots.
                 deadline = time.monotonic() + max(3.0, self.timeout)
                 while time.monotonic() < deadline:
@@ -132,7 +150,9 @@ class SerialTransport:
                         )
                         if response_type == ACK:
                             return self
-                    except TransportError:
+                    except (TransportError, OSError):
+                        if not self.connected:
+                            break
                         time.sleep(0.15)
                 raise TransportError("CYD handshake timed out")
             except Exception as exc:
@@ -144,55 +164,62 @@ class SerialTransport:
         self.sequence = (self.sequence + 1) & 0xFFFF
         return self.sequence or self._next_sequence()
 
-    def _read_exact(self, size, deadline):
-        result = bytearray()
-        while len(result) < size and time.monotonic() < deadline:
-            chunk = self.serial.read(size - len(result))
-            if chunk:
-                result.extend(chunk)
-        if len(result) != size:
-            raise TransportError("serial response timed out")
-        return bytes(result)
-
     def _read_frame(self, deadline):
-        matched = bytearray()
+        zero_crc = binascii.crc32(b"") & 0xFFFFFFFF
         while time.monotonic() < deadline:
-            byte = self.serial.read(1)
-            if not byte:
-                continue
-            matched = (matched + byte)[-len(MAGIC):]
-            if bytes(matched) == MAGIC:
-                rest = self._read_exact(HEADER.size - len(MAGIC), deadline)
-                header = MAGIC + rest
-                _, version, message_type, sequence, length, expected_crc = HEADER.unpack(header)
-                if version != FRAME_VERSION or length > MAX_PAYLOAD:
-                    matched.clear()
-                    continue
-                payload = self._read_exact(length, deadline)
-                if (binascii.crc32(payload) & 0xFFFFFFFF) != expected_crc:
-                    raise TransportError("serial response CRC mismatch")
-                return message_type, sequence, payload
+            idx = self._rx_buffer.find(MAGIC)
+            if idx == -1:
+                if len(self._rx_buffer) >= len(MAGIC):
+                    del self._rx_buffer[: -(len(MAGIC) - 1)]
+            else:
+                if idx > 0:
+                    del self._rx_buffer[:idx]
+                if len(self._rx_buffer) >= HEADER.size:
+                    _, version, message_type, sequence, length, expected_crc = HEADER.unpack_from(self._rx_buffer)
+                    if version != FRAME_VERSION or length > MAX_PAYLOAD or (length == 0 and expected_crc != zero_crc):
+                        del self._rx_buffer[:1]
+                        continue
+                    total_size = HEADER.size + length
+                    if len(self._rx_buffer) >= total_size:
+                        payload = bytes(self._rx_buffer[HEADER.size:total_size])
+                        del self._rx_buffer[:total_size]
+                        if (binascii.crc32(payload) & 0xFFFFFFFF) != expected_crc:
+                            raise TransportError("serial response CRC mismatch")
+                        return message_type, sequence, payload
+
+            try:
+                waiting = getattr(self.serial, "in_waiting", 0) or 0
+                to_read = max(1, min(int(waiting), 4096))
+                chunk = self.serial.read(to_read)
+            except OSError as exc:
+                raise TransportError(f"serial read failed: {exc}") from exc
+            if chunk:
+                self._rx_buffer.extend(chunk)
         raise TransportError("serial response timed out")
 
     def _request(self, message_type, payload=b"", expected=(ACK,), timeout=None):
-        if not self.connected:
-            raise TransportError("USB transport is disconnected")
-        sequence = self._next_sequence()
-        self.serial.write(encode_frame(message_type, sequence, payload))
-        self.serial.flush()
-        deadline = time.monotonic() + (timeout or self.timeout)
-        while time.monotonic() < deadline:
-            received_type, received_sequence, received_payload = self._read_frame(deadline)
-            if received_type == MEDIA_COMMAND:
-                self.commands.append(received_payload.decode("utf-8", "replace"))
-                continue
-            if received_sequence != sequence:
-                continue
-            if received_type == NACK:
-                raise TransportError(received_payload.decode("utf-8", "replace") or "device rejected frame")
-            if received_type in expected:
-                return received_type, received_payload
-        raise TransportError("serial request timed out")
+        with self._lock:
+            if not self.connected:
+                raise TransportError("USB transport is disconnected")
+            sequence = self._next_sequence()
+            try:
+                self.serial.write(encode_frame(message_type, sequence, payload))
+                self.serial.flush()
+            except OSError as exc:
+                raise TransportError(f"serial write failed: {exc}") from exc
+            deadline = time.monotonic() + (timeout or self.timeout)
+            while time.monotonic() < deadline:
+                received_type, received_sequence, received_payload = self._read_frame(deadline)
+                if received_type == MEDIA_COMMAND:
+                    self.commands.append(received_payload.decode("utf-8", "replace"))
+                    continue
+                if received_sequence != sequence:
+                    continue
+                if received_type == NACK:
+                    raise TransportError(received_payload.decode("utf-8", "replace") or "device rejected frame")
+                if received_type in expected:
+                    return received_type, received_payload
+            raise TransportError("serial request timed out")
 
     def configure(self, mode):
         if mode not in MODES:
@@ -220,5 +247,6 @@ class SerialTransport:
         return True
 
     def drain_commands(self):
-        commands, self.commands = self.commands, []
-        return commands
+        with self._lock:
+            commands, self.commands = self.commands, []
+            return commands

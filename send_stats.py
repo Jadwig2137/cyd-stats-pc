@@ -5,14 +5,17 @@ Optional Windows/NVML/media dependencies are deliberately imported lazily so
 the sender remains importable and syntax-valid on machines without them.
 """
 
-import asyncio
+import gc
 from datetime import datetime, timezone
 import hashlib
 import io
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
+import queue
 import re
+import socket
 import sys
 import threading
 import time
@@ -40,15 +43,45 @@ TELEMETRY_VERSION = 2
 TELEMETRY_TIMEOUT = (1.0, 2.5)
 DEFAULT_COMMAND_PORT = 8765
 DEFAULT_WEATHER_REFRESH_MINUTES = 10
+WEATHER_RETRY_BACKOFF_S = 60.0
+WINRT_OP_TIMEOUT_S = 2.0
+MEDIA_COMMAND_DEBOUNCE_S = 0.15
 
 RUNTIME_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 LOG_FILE = os.path.join(RUNTIME_DIR, "esp32_stats.log")
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-    handlers=[logging.FileHandler(LOG_FILE, encoding="utf-8")],
-)
 logger = logging.getLogger(__name__)
+if not logger.handlers:
+    logger.addHandler(logging.NullHandler())
+
+
+def configure_logging(console=False):
+    root = logging.getLogger()
+    if getattr(configure_logging, "_configured", False):
+        if console and not any(
+            isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+            for h in root.handlers
+        ):
+            stream_handler = logging.StreamHandler(sys.stdout)
+            stream_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
+            root.addHandler(stream_handler)
+        return
+    handlers = []
+    try:
+        handlers.append(
+            RotatingFileHandler(LOG_FILE, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        )
+    except OSError:
+        pass
+    if console or not handlers:
+        handlers.append(logging.StreamHandler(sys.stdout))
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s",
+        handlers=handlers,
+        force=True,
+    )
+    configure_logging._configured = True
+
 
 try:
     SETTINGS = config_manager.load_settings()
@@ -74,35 +107,51 @@ if requests is not None:
     session.headers.update({"Connection": "close"})
 else:
     class _MissingRequestsSession:
+        def get(self, *args, **kwargs):
+            raise RuntimeError("requests is required to send telemetry")
+
         def post(self, *args, **kwargs):
+            raise RuntimeError("requests is required to send telemetry")
+
+        def put(self, *args, **kwargs):
             raise RuntimeError("requests is required to send telemetry")
 
     session = _MissingRequestsSession()
 _cache = {}
-_media_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="media")
-_media_future = None
-_last_media_check = 0.0
+_media_lock = threading.Lock()
+_media_stop_event = threading.Event()
+_media_wakeup_event = threading.Event()
+_media_thread = None
+_media_cmd_queue = queue.Queue()
+_media_cmd_last_at = 0.0
+_last_media_check = None
 _last_media_data = {}
+_weather_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="weather")
+_weather_future = None
+_weather_retry_after = 0.0
 _command_server = None
 _started_at = time.monotonic()
-_last_weather_check = 0.0
+_last_weather_check = None
 _last_weather_data = {}
 _weather_coordinates = None
 _cached_process_stats = []
 _process_handles = []
 _process_stats_by_pid = {}
 _process_stats_cursor = 0
-_process_list_checked_at = 0.0
-_last_temperature_check = 0.0
+_process_list_checked_at = None
+_last_temperature_check = None
 _cached_temperature = None
+_transport_lock = threading.RLock()
 _serial_transport = None
 _active_transport = "wifi" if CONNECTION_MODE == "wifi_only" else None
 _usb_retry_after = 0.0
-_sender_address_checked_at = 0.0
+_usb_probe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="usb-probe")
+_usb_probe_future = None
+_sender_address_checked_at = None
 _cached_sender_address = None
 _device_capabilities = set()
 _device_artwork_id = None
-_capabilities_checked_at = 0.0
+_capabilities_checked_at = None
 _display_config_hash = None
 _last_artwork_id = None
 
@@ -158,7 +207,7 @@ def normalize_display_text(value):
     """Return text supported by the bundled Latin/Polish display fonts."""
     if not value:
         return ""
-    text = str(value).strip()
+    text = str(value).replace("\r", " ").replace("\n", " ").replace("\t", " ").strip()
     for old, new in ASCII_REPLACEMENTS.items():
         text = text.replace(old, new)
     for old, new in _MOJIBAKE_JP.items():
@@ -198,8 +247,11 @@ def get_cpu_usage():
 
 
 def _temperature_from_psutil(psutil):
+    sensors_fn = getattr(psutil, "sensors_temperatures", None)
+    if sensors_fn is None:
+        return None
     try:
-        for entries in psutil.sensors_temperatures().values():
+        for entries in sensors_fn().values():
             for entry in entries:
                 label = (entry.label or "").lower()
                 if any(word in label for word in ("cpu", "package", "core")):
@@ -207,6 +259,20 @@ def _temperature_from_psutil(psutil):
     except Exception:
         pass
     return None
+
+
+def shutdown_nvml(pynvml=None):
+    if not _cache.get("nvml_initialized"):
+        return
+    if pynvml is None:
+        pynvml = _optional_import("pynvml")
+    if pynvml is not None:
+        try:
+            pynvml.nvmlShutdown()
+        except Exception:
+            pass
+    _cache["nvml_initialized"] = False
+    _cache.pop("nvml_handle", None)
 
 
 def _nvml_stats():
@@ -238,7 +304,7 @@ def _nvml_stats():
         return values
     except Exception as exc:
         logger.debug("NVML unavailable: %s", exc)
-        _cache["nvml_initialized"] = False
+        shutdown_nvml(pynvml)
         return {}
 
 
@@ -268,13 +334,42 @@ def _rate(counter_name, value, now):
     return round(max(0.0, value - old_value) / elapsed, 1) if elapsed > 0 else 0.0
 
 
+def _process_identity(process):
+    create_time_fn = getattr(process, "create_time", None)
+    if callable(create_time_fn):
+        try:
+            return (process.pid, create_time_fn())
+        except Exception:
+            pass
+    return (process.pid, None)
+
+
 def _update_process_stats(psutil, now):
     """Amortize expensive Windows per-process CPU queries across sender cycles."""
     global _cached_process_stats, _process_handles, _process_stats_by_pid
     global _process_stats_cursor, _process_list_checked_at
-    if not _process_handles or now - _process_list_checked_at >= PROCESS_LIST_REFRESH_INTERVAL:
+    if (
+        not _process_handles
+        or _process_list_checked_at is None
+        or now - _process_list_checked_at >= PROCESS_LIST_REFRESH_INTERVAL
+    ):
         try:
-            _process_handles = list(psutil.process_iter(["name"]))
+            existing_by_key = {
+                _process_identity(proc): proc for proc in _process_handles
+            }
+            refreshed = []
+            for process in psutil.process_iter(["name"]):
+                if getattr(process, "pid", None) == 0:
+                    continue
+                identity = _process_identity(process)
+                retained = existing_by_key.get(identity)
+                if retained is not None:
+                    if hasattr(retained, "info") and hasattr(process, "info"):
+                        retained.info = process.info
+                    refreshed.append(retained)
+                else:
+                    refreshed.append(process)
+            _process_handles = refreshed
             live_pids = {process.pid for process in _process_handles}
             _process_stats_by_pid = {
                 pid: stats for pid, stats in _process_stats_by_pid.items() if pid in live_pids
@@ -346,7 +441,7 @@ def get_system_stats():
     except Exception:
         disk_data = {"read_bytes_per_sec": None, "write_bytes_per_sec": None}
     _update_process_stats(psutil, now)
-    if now - _last_temperature_check >= TEMPERATURE_UPDATE_INTERVAL:
+    if _last_temperature_check is None or now - _last_temperature_check >= TEMPERATURE_UPDATE_INTERVAL:
         _last_temperature_check = now
         _cached_temperature = _temperature_from_psutil(psutil)
     try:
@@ -358,55 +453,96 @@ def get_system_stats():
             "top_processes": _cached_process_stats}
 
 
-async def _get_system_media_info():
-    try:
-        from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as MediaManager
-        sessions = await MediaManager.request_async()
-        current = sessions.get_current_session()
-        if not current:
-            return {"title": "", "artist": "", "album": "", "source": "", "state": "stopped", "position_s": None, "duration_s": None}
-        info = await current.try_get_media_properties_async()
-        playback = current.get_playback_info()
-        status = int(playback.playback_status)
-        state = {4: "playing", 3: "paused", 5: "stopped"}.get(status, "unknown")
-        timeline = current.get_timeline_properties()
-        position = getattr(timeline, "position", None)
-        duration = getattr(timeline, "end_time", None)
-        position_s = position.total_seconds() if position else None
-        duration_s = duration.total_seconds() if duration else None
-        source_id = str(getattr(current, "source_app_user_model_id", "") or "")
-        source = source_id.split("!")[-1].split(".")[-1] if source_id else "Media"
-        artwork_bytes, artwork_id = await _read_media_thumbnail(getattr(info, "thumbnail", None))
-        return {"title": normalize_display_text(info.title), "artist": normalize_display_text(info.artist),
-                "album": normalize_display_text(info.album_title), "source": normalize_display_text(source), "state": state,
-                "position_s": round(position_s, 1) if position_s is not None else None,
-                "duration_s": round(duration_s, 1) if duration_s is not None and duration_s > 0 else None,
-                "artwork_id": artwork_id, "_artwork_bytes": artwork_bytes}
-    except Exception as exc:
-        logger.debug("Media info unavailable: %s", exc)
-        return {"title": "", "artist": "", "album": "", "source": "", "state": "stopped", "position_s": None, "duration_s": None}
+def _empty_media_info():
+    return {
+        "title": "",
+        "artist": "",
+        "album": "",
+        "source": "",
+        "state": "stopped",
+        "position_s": None,
+        "duration_s": None,
+    }
 
 
-async def _read_media_thumbnail(thumbnail):
+def _map_playback_status(status):
+    return {
+        0: "none",
+        1: "stopped",
+        2: "stopped",
+        3: "stopped",
+        4: "playing",
+        5: "paused",
+    }.get(int(status), "unknown")
+
+
+def _sanitize_media_timeline(position_s, duration_s):
+    clean_duration = None
+    if duration_s is not None and 0 < duration_s <= 604800:
+        clean_duration = round(float(duration_s), 1)
+    clean_position = None
+    if position_s is not None and 0 <= position_s <= 604800:
+        bounded = min(float(position_s), clean_duration) if clean_duration is not None else float(position_s)
+        clean_position = round(bounded, 1)
+    return clean_position, clean_duration
+
+
+def _await_winrt_op(op, async_status_enum, timeout=WINRT_OP_TIMEOUT_S):
+    """Wait synchronously with timeout on a WinRT IAsyncOperation without asyncio hang."""
+    wait_fn = getattr(op, "wait", None)
+    if callable(wait_fn):
+        status = wait_fn(timeout)
+        if status != async_status_enum.COMPLETED:
+            for cleanup in (getattr(op, "cancel", None), getattr(op, "close", None)):
+                if callable(cleanup):
+                    try:
+                        cleanup()
+                    except Exception:
+                        pass
+            raise TimeoutError(f"WinRT async operation timed out (status={status})")
+        try:
+            return op.get_results()
+        finally:
+            close_fn = getattr(op, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+    return op.get()
+
+
+def _read_media_thumbnail_sync(thumbnail, data_reader_cls, async_status_enum):
     """Return a bounded JPEG and stable ID from a Windows SMTC thumbnail."""
     if thumbnail is None:
         return None, None
+    stream = None
     try:
-        stream = await thumbnail.open_read_async()
-        size = min(int(stream.size), 2 * 1024 * 1024)
-        if size <= 0:
+        stream = _await_winrt_op(thumbnail.open_read_async(), async_status_enum)
+        if stream is None:
             return None, None
-        from winrt.windows.storage.streams import DataReader
-        reader = DataReader(stream)
-        await reader.load_async(size)
-        data = bytearray(size)
-        reader.read_bytes(data)
-        reader.close()
-        stream.close()
+        size = int(stream.size)
+        if size <= 0 or size > 2 * 1024 * 1024:
+            return None, None
+        with data_reader_cls(stream) as reader:
+            loaded = int(_await_winrt_op(reader.load_async(size), async_status_enum))
+            if loaded <= 0:
+                return None, None
+            data = bytearray(loaded)
+            reader.read_bytes(data)
+            detach = getattr(reader, "detach_stream", None)
+            if callable(detach):
+                detach()
         return prepare_artwork(bytes(data))
     except Exception as exc:
         logger.debug("Media artwork unavailable: %s", exc)
         return None, None
+    finally:
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
 
 
 def prepare_artwork(data):
@@ -422,29 +558,248 @@ def prepare_artwork(data):
     return encoded, hashlib.sha256(encoded).hexdigest()[:20]
 
 
-def _run_media_query():
-    loop = asyncio.new_event_loop()
+def _smtc_worker_loop():
+    global _last_media_data
     try:
-        asyncio.set_event_loop(loop)
-        return loop.run_until_complete(_get_system_media_info())
+        import winrt.runtime as winrt_rt
+        from winrt.windows.foundation import AsyncStatus
+        from winrt.windows.media.control import (
+            GlobalSystemMediaTransportControlsSessionManager as MediaManager,
+        )
+        from winrt.windows.storage.streams import DataReader
+    except Exception as exc:
+        logger.debug("WinRT media APIs unavailable: %s", exc)
+        return
+
+    session_dirty = threading.Event()
+    props_dirty = threading.Event()
+    playback_dirty = threading.Event()
+
+    def _on_manager_change(*_args):
+        session_dirty.set()
+        _media_wakeup_event.set()
+
+    def _on_props_change(*_args):
+        props_dirty.set()
+        _media_wakeup_event.set()
+
+    def _on_playback_change(*_args):
+        playback_dirty.set()
+        _media_wakeup_event.set()
+
+    manager = None
+    manager_tokens = []
+    current_session = None
+    session_tokens = []
+    cached_track_key = None
+    cached_normalized = None
+    cached_artwork = (None, None)
+
+    def _clear_session():
+        nonlocal current_session, session_tokens, cached_track_key, cached_normalized, cached_artwork
+        if current_session is not None:
+            for remove_name, token in session_tokens:
+                try:
+                    getattr(current_session, remove_name)(token)
+                except Exception:
+                    pass
+        session_tokens = []
+        current_session = None
+        cached_track_key = None
+        cached_normalized = None
+        cached_artwork = (None, None)
+
+    def _clear_manager():
+        nonlocal manager, manager_tokens
+        _clear_session()
+        if manager is not None:
+            for remove_name, token in manager_tokens:
+                try:
+                    getattr(manager, remove_name)(token)
+                except Exception:
+                    pass
+        manager_tokens = []
+        manager = None
+
+    def _ensure_manager():
+        nonlocal manager, manager_tokens
+        if manager is not None:
+            return manager
+        manager = _await_winrt_op(MediaManager.request_async(), AsyncStatus)
+        if manager is not None:
+            try:
+                manager_tokens = [
+                    ("remove_current_session_changed", manager.add_current_session_changed(_on_manager_change)),
+                    ("remove_sessions_changed", manager.add_sessions_changed(_on_manager_change)),
+                ]
+            except Exception:
+                manager_tokens = []
+            session_dirty.set()
+        return manager
+
+    def _refresh_session():
+        nonlocal current_session, session_tokens
+        mgr = _ensure_manager()
+        if mgr is None:
+            _clear_session()
+            return None
+        next_session = mgr.get_current_session()
+        if next_session is None:
+            _clear_session()
+            return None
+        if current_session is None or getattr(current_session, "source_app_user_model_id", None) != getattr(
+            next_session, "source_app_user_model_id", None
+        ) or session_dirty.is_set():
+            _clear_session()
+            current_session = next_session
+            try:
+                session_tokens = [
+                    ("remove_media_properties_changed", current_session.add_media_properties_changed(_on_props_change)),
+                    ("remove_playback_info_changed", current_session.add_playback_info_changed(_on_playback_change)),
+                    ("remove_timeline_properties_changed", current_session.add_timeline_properties_changed(_on_playback_change)),
+                ]
+            except Exception:
+                session_tokens = []
+            props_dirty.set()
+            playback_dirty.set()
+        session_dirty.clear()
+        return current_session
+
+    def _poll_snapshot():
+        nonlocal cached_track_key, cached_normalized, cached_artwork
+        sess = _refresh_session() if (manager is None or session_dirty.is_set() or current_session is None) else current_session
+        if sess is None:
+            return _empty_media_info()
+
+        source_id = str(getattr(sess, "source_app_user_model_id", "") or "")
+        source_raw = source_id.split("!")[-1].split(".")[-1] if source_id else "Media"
+
+        if props_dirty.is_set() or cached_normalized is None:
+            props_dirty.clear()
+            info = _await_winrt_op(sess.try_get_media_properties_async(), AsyncStatus)
+            if info is not None:
+                raw_title = getattr(info, "title", "") or ""
+                raw_artist = getattr(info, "artist", "") or ""
+                raw_album = getattr(info, "album_title", "") or ""
+                track_key = (source_id, raw_title, raw_artist, raw_album)
+                if track_key != cached_track_key:
+                    cached_track_key = track_key
+                    cached_normalized = (
+                        normalize_display_text(raw_title),
+                        normalize_display_text(raw_artist),
+                        normalize_display_text(raw_album),
+                        normalize_display_text(source_raw),
+                    )
+                cached_artwork = _read_media_thumbnail_sync(
+                    getattr(info, "thumbnail", None), DataReader, AsyncStatus
+                )
+            elif cached_normalized is None:
+                cached_normalized = ("", "", "", normalize_display_text(source_raw))
+                cached_artwork = (None, None)
+
+        playback_dirty.clear()
+        playback = sess.get_playback_info()
+        status_val = getattr(playback, "playback_status", None) if playback is not None else None
+        state = _map_playback_status(status_val) if status_val is not None else "unknown"
+
+        timeline = sess.get_timeline_properties()
+        position = getattr(timeline, "position", None) if timeline is not None else None
+        duration = getattr(timeline, "end_time", None) if timeline is not None else None
+        pos_raw = position.total_seconds() if position is not None else None
+        dur_raw = duration.total_seconds() if duration is not None else None
+        position_s, duration_s = _sanitize_media_timeline(pos_raw, dur_raw)
+
+        title, artist, album, source = cached_normalized or ("", "", "", normalize_display_text(source_raw))
+        artwork_bytes, artwork_id = cached_artwork
+        return {
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "source": source,
+            "state": state,
+            "position_s": position_s,
+            "duration_s": duration_s,
+            "artwork_id": artwork_id,
+            "_artwork_bytes": artwork_bytes,
+        }
+
+    def _run_command(command):
+        sess = _refresh_session() if (manager is None or session_dirty.is_set() or current_session is None) else current_session
+        if sess is None:
+            return False
+        methods = {
+            "previous": "try_skip_previous_async",
+            "play-pause": "try_toggle_play_pause_async",
+            "next": "try_skip_next_async",
+        }
+        method = getattr(sess, methods[command])
+        result = _await_winrt_op(method(), AsyncStatus)
+        playback_dirty.set()
+        return bool(result) if result is not None else True
+
+    winrt_rt.init_apartment(winrt_rt.ApartmentType.MULTI_THREADED)
+    try:
+        while not _media_stop_event.is_set():
+            while not _media_cmd_queue.empty():
+                command, done_event, result_box = _media_cmd_queue.get_nowait()
+                try:
+                    result_box["ok"] = _run_command(command)
+                except Exception as exc:
+                    logger.warning("Media command %s failed: %s", command, exc)
+                    result_box["ok"] = False
+                    _clear_manager()
+                finally:
+                    done_event.set()
+
+            try:
+                snapshot = _poll_snapshot()
+                with _media_lock:
+                    _last_media_data = snapshot
+            except Exception as exc:
+                logger.debug("Media info unavailable: %s", exc)
+                _clear_manager()
+                with _media_lock:
+                    _last_media_data = _empty_media_info()
+
+            _media_wakeup_event.wait(timeout=MUSIC_UPDATE_INTERVAL)
+            _media_wakeup_event.clear()
     finally:
-        loop.close()
+        while not _media_cmd_queue.empty():
+            _, done_event, result_box = _media_cmd_queue.get_nowait()
+            result_box["ok"] = False
+            done_event.set()
+        _clear_manager()
+        del manager, current_session, manager_tokens, session_tokens
+        gc.collect()
+        winrt_rt.uninit_apartment()
+
+
+def _ensure_media_worker():
+    global _media_thread
+    with _media_lock:
+        if _media_thread is not None and _media_thread.is_alive():
+            return
+        _media_stop_event.clear()
+        _media_wakeup_event.clear()
+        _media_thread = threading.Thread(target=_smtc_worker_loop, name="smtc-worker", daemon=True)
+        _media_thread.start()
+
+
+def stop_media_worker():
+    global _media_thread
+    _media_stop_event.set()
+    _media_wakeup_event.set()
+    thread = _media_thread
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=3.0)
+    _media_thread = None
 
 
 def get_media_info():
-    global _media_future
-    if _media_future is None:
-        _media_future = _media_executor.submit(_run_media_query)
-        return None
-    if not _media_future.done():
-        return None
-    try:
-        return _media_future.result()
-    except Exception as exc:
-        logger.debug("Media query failed: %s", exc)
-    finally:
-        _media_future = None
-    return None
+    _ensure_media_worker()
+    _media_wakeup_event.set()
+    with _media_lock:
+        return dict(_last_media_data) if _last_media_data else None
 
 
 def _weather_code_description(code):
@@ -486,6 +841,8 @@ def get_weather():
     global _weather_coordinates
     try:
         location = str(_weather_settings.get("location") or "").strip()
+        if not location:
+            return {}
         if _weather_coordinates is None or _weather_coordinates.get("query") != location:
             resolved = _resolve_weather_location(location)
             resolved["query"] = location
@@ -529,25 +886,28 @@ def get_weather():
 
 
 def _media_command(command):
-    async def invoke():
-        from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as MediaManager
-        sessions = await MediaManager.request_async()
-        current = sessions.get_current_session()
-        if not current:
-            return False
-        methods = {"previous": "try_skip_previous_async", "play-pause": "try_toggle_play_pause_async", "next": "try_skip_next_async"}
-        method = getattr(current, methods[command])
-        result = await method()
-        return bool(result) if result is not None else True
-    loop = asyncio.new_event_loop()
-    try:
-        asyncio.set_event_loop(loop)
-        return loop.run_until_complete(invoke())
-    except Exception as exc:
-        logger.warning("Media command %s failed: %s", command, exc)
+    global _media_cmd_last_at
+    if command not in {"previous", "play-pause", "next"}:
         return False
-    finally:
-        loop.close()
+    now = time.monotonic()
+    with _media_lock:
+        if now - _media_cmd_last_at < MEDIA_COMMAND_DEBOUNCE_S:
+            return True
+        _media_cmd_last_at = now
+    _ensure_media_worker()
+    done_event = threading.Event()
+    result_box = {"ok": False}
+    _media_cmd_queue.put((command, done_event, result_box))
+    _media_wakeup_event.set()
+    if not done_event.wait(timeout=WINRT_OP_TIMEOUT_S + 0.5):
+        logger.warning("Media command %s timed out", command)
+        return False
+    return bool(result_box.get("ok"))
+
+
+class _CommandHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 class _CommandHandler(BaseHTTPRequestHandler):
@@ -587,12 +947,13 @@ def start_command_listener():
         logger.warning("Media command listener disabled: no token configured in settings")
         return None
     try:
-        _command_server = ThreadingHTTPServer((COMMAND_BIND, COMMAND_PORT), _CommandHandler)
+        _command_server = _CommandHTTPServer((COMMAND_BIND, COMMAND_PORT), _CommandHandler)
         thread = threading.Thread(target=_command_server.serve_forever, name="media-command", daemon=True)
         thread.start()
         logger.info("Media command listener on %s:%d", COMMAND_BIND, COMMAND_PORT)
         return _command_server
     except Exception as exc:
+        _command_server = None
         logger.warning("Could not start media command listener: %s", exc)
         return None
 
@@ -600,15 +961,16 @@ def start_command_listener():
 def _local_sender_address():
     global _sender_address_checked_at, _cached_sender_address
     now = time.monotonic()
-    if now - _sender_address_checked_at < SENDER_ADDRESS_REFRESH_INTERVAL:
+    if (
+        _sender_address_checked_at is not None
+        and now - _sender_address_checked_at < SENDER_ADDRESS_REFRESH_INTERVAL
+    ):
         return _cached_sender_address
     _sender_address_checked_at = now
     try:
-        import socket
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.connect((ESP32_IP, 1))
-        _cached_sender_address = sock.getsockname()[0]
-        sock.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((ESP32_IP, 1))
+            _cached_sender_address = sock.getsockname()[0]
         return _cached_sender_address
     except Exception:
         _cached_sender_address = None
@@ -617,31 +979,49 @@ def _local_sender_address():
 
 def _close_serial():
     global _serial_transport
-    if _serial_transport is not None:
-        _serial_transport.close()
-    _serial_transport = None
+    with _transport_lock:
+        transport = _serial_transport
+        _serial_transport = None
+    if transport is not None:
+        try:
+            transport.close()
+        except Exception:
+            pass
 
 
-def _connect_usb(force=False):
-    """Connect/probe USB, with a short retry interval for preferred mode."""
+def _should_probe_serial_port():
+    if SERIAL_PORT.lower() != "auto":
+        return True
+    known = getattr(device_transport, "known_serial_ports", None)
+    if callable(known):
+        return bool(known())
+    return True
+
+
+def _connect_usb_sync(force=False):
+    """Synchronously connect/probe USB, with a short retry interval."""
     global _serial_transport, _active_transport, _usb_retry_after
     if CONNECTION_MODE == "wifi_only":
         return None
-    if _serial_transport is not None and _serial_transport.connected:
-        return _serial_transport
-    now = time.monotonic()
-    if not force and now < _usb_retry_after:
+    with _transport_lock:
+        if _serial_transport is not None and _serial_transport.connected:
+            return _serial_transport
+        now = time.monotonic()
+        if not force and now < _usb_retry_after:
+            return None
+        _usb_retry_after = now + 5.0
+    if not force and not _should_probe_serial_port():
         return None
-    _usb_retry_after = now + 5.0
     _close_serial()
     try:
         transport = device_transport.SerialTransport(TELEMETRY_TOKEN, SERIAL_PORT).connect()
         transport.configure(CONNECTION_MODE)
-        _serial_transport = transport
-        if _active_transport != "usb":
-            logger.info("Using USB telemetry on %s", transport.port)
-            _reset_transport_cache()
-        _active_transport = "usb"
+        with _transport_lock:
+            _serial_transport = transport
+            if _active_transport != "usb":
+                logger.info("Using USB telemetry on %s", transport.port)
+                _reset_transport_cache()
+            _active_transport = "usb"
         return transport
     except Exception as exc:
         logger.debug("USB connection unavailable: %s", exc)
@@ -650,17 +1030,60 @@ def _connect_usb(force=False):
         return None
 
 
+def _connect_usb(force=False):
+    """Return active USB transport without stalling Wi-Fi fallback in preferred mode."""
+    global _usb_probe_future, _usb_retry_after
+    if CONNECTION_MODE == "wifi_only":
+        return None
+    with _transport_lock:
+        if _serial_transport is not None and _serial_transport.connected:
+            return _serial_transport
+    if force or CONNECTION_MODE == "usb_only":
+        return _connect_usb_sync(force=force)
+    # In usb_preferred fallback, probe USB in the background so Wi-Fi telemetry never stalls.
+    if _usb_probe_future is not None:
+        if not _usb_probe_future.done():
+            return None
+        try:
+            result = _usb_probe_future.result()
+        except Exception:
+            result = None
+        finally:
+            _usb_probe_future = None
+        if result is not None:
+            return result
+    now = time.monotonic()
+    if now < _usb_retry_after:
+        return None
+    if not _should_probe_serial_port():
+        _usb_retry_after = now + 5.0
+        return None
+    _usb_retry_after = now + 5.0
+    _usb_probe_future = _usb_probe_executor.submit(_connect_usb_sync, True)
+    return None
+
+
 def _enable_wifi_over_attached_usb():
     """Recover a CYD persisted in USB-only mode before using Wi-Fi."""
     if CONNECTION_MODE != "wifi_only":
-        return
+        return False
+    if SERIAL_PORT.lower() == "auto" and not device_transport.known_serial_ports():
+        return False
+    transport = None
     try:
         transport = device_transport.SerialTransport(TELEMETRY_TOKEN, SERIAL_PORT, timeout=1.0).connect()
         transport.configure("wifi_only")
         logger.info("Applied Wi-Fi-only mode over attached USB on %s", transport.port)
-        transport.close()
+        return True
     except Exception as exc:
         logger.debug("No attached USB mode-control channel: %s", exc)
+        return False
+    finally:
+        if transport is not None:
+            try:
+                transport.close()
+            except Exception:
+                pass
 
 
 def _reset_transport_cache():
@@ -668,7 +1091,7 @@ def _reset_transport_cache():
     global _display_config_hash, _last_artwork_id
     _device_capabilities = set()
     _device_artwork_id = None
-    _capabilities_checked_at = 0
+    _capabilities_checked_at = None
     _display_config_hash = None
     _last_artwork_id = None
 
@@ -678,20 +1101,21 @@ def _select_wifi_after_usb_failure(exc):
     logger.warning("USB transfer failed: %s", exc)
     _close_serial()
     if CONNECTION_MODE == "usb_preferred":
-        if _active_transport != "wifi":
-            logger.info("Falling back to Wi-Fi telemetry for %s", ESP32_IP)
-            _reset_transport_cache()
-        _active_transport = "wifi"
+        with _transport_lock:
+            if _active_transport != "wifi":
+                logger.info("Falling back to Wi-Fi telemetry for %s", ESP32_IP)
+                _reset_transport_cache()
+            _active_transport = "wifi"
 
 
 def refresh_device_capabilities(force=False):
     """Discover optional firmware features without making protocol v2 mandatory."""
     global _device_capabilities, _device_artwork_id, _capabilities_checked_at
     now = time.monotonic()
-    if not force and now - _capabilities_checked_at < 60:
+    if not force and _capabilities_checked_at is not None and now - _capabilities_checked_at < 60:
         return _device_capabilities
     _capabilities_checked_at = now
-    usb = _connect_usb(force=force)
+    usb = _connect_usb(force=False)
     if usb is not None:
         try:
             status = usb.status()
@@ -702,7 +1126,7 @@ def refresh_device_capabilities(force=False):
             _select_wifi_after_usb_failure(exc)
             if CONNECTION_MODE == "usb_only":
                 return _device_capabilities
-    if requests is None:
+    if CONNECTION_MODE == "usb_only" or requests is None:
         return _device_capabilities
     try:
         response = session.get(f"http://{ESP32_IP}/status", timeout=TELEMETRY_TIMEOUT)
@@ -712,6 +1136,7 @@ def refresh_device_capabilities(force=False):
         _device_artwork_id = status.get("cached_artwork_id") or None
     except Exception as exc:
         logger.debug("Capability discovery unavailable: %s", exc)
+        _capabilities_checked_at = None
     return _device_capabilities
 
 
@@ -725,7 +1150,7 @@ def push_display_config(force=False):
     digest = hashlib.sha256(encoded).hexdigest()
     if not force and digest == _display_config_hash:
         return True
-    if _active_transport == "usb" and _serial_transport is not None:
+    if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_display_config(payload)
             _display_config_hash = digest
@@ -734,6 +1159,8 @@ def push_display_config(force=False):
             _select_wifi_after_usb_failure(exc)
             if CONNECTION_MODE == "usb_only":
                 return False
+    if CONNECTION_MODE == "usb_only" or requests is None:
+        return False
     headers = {"Content-Type": "application/json"}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
@@ -763,7 +1190,7 @@ def send_artwork(media):
         return False
     if artwork_id == _last_artwork_id and artwork_id == _device_artwork_id:
         return True
-    if _active_transport == "usb" and _serial_transport is not None:
+    if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_artwork(artwork_id, artwork)
             _last_artwork_id = artwork_id
@@ -774,6 +1201,8 @@ def send_artwork(media):
             _select_wifi_after_usb_failure(exc)
             if CONNECTION_MODE == "usb_only":
                 return False
+    if CONNECTION_MODE == "usb_only" or requests is None:
+        return False
     headers = {"Content-Type": "image/jpeg", "X-Artwork-ID": artwork_id}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
@@ -796,7 +1225,7 @@ def send_artwork(media):
 
 def build_telemetry(system, gpu, media, weather=None):
     """Build the v2 wire object; optional values remain JSON null."""
-    http_commands = COMMAND_TOKEN and _active_transport != "usb"
+    http_commands = bool(COMMAND_TOKEN and _command_server is not None and _active_transport != "usb")
     sender = {"hostname": os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "Windows PC",
               "uptime_s": round(time.monotonic() - _started_at, 1), "media_command_port": COMMAND_PORT if http_commands else None,
               "media_command_host": _local_sender_address() if http_commands else None,
@@ -875,7 +1304,33 @@ def send_telemetry(payload):
         return False
 
 
+def _poll_weather_async(now):
+    global _weather_future, _last_weather_check, _last_weather_data, _weather_retry_after
+    if not _weather_settings.get("enabled", False):
+        return
+    if _weather_future is not None:
+        if not _weather_future.done():
+            return
+        try:
+            result = _weather_future.result()
+        except Exception:
+            result = {}
+        finally:
+            _weather_future = None
+        if result:
+            _last_weather_data = result
+            _last_weather_check = now
+        else:
+            _weather_retry_after = now + WEATHER_RETRY_BACKOFF_S
+        return
+    weather_interval = max(300, int(_weather_settings.get("refresh_minutes", DEFAULT_WEATHER_REFRESH_MINUTES)) * 60)
+    if (_last_weather_check is None or now - _last_weather_check >= weather_interval) and now >= _weather_retry_after:
+        _weather_future = _weather_executor.submit(get_weather)
+
+
 def main():
+    global _command_server, _last_media_check, _last_media_data
+    configure_logging()
     logger.info("CYD v%d telemetry sender started (%s, IP %s, port %s)", TELEMETRY_VERSION, CONNECTION_MODE, ESP32_IP, SERIAL_PORT)
     if _weather_settings.get("enabled", False):
         logger.info("Weather enabled for %s", _weather_settings.get("location", ""))
@@ -884,50 +1339,50 @@ def main():
     if CONNECTION_MODE != "usb_only":
         start_command_listener()
     if CONNECTION_MODE == "wifi_only":
-        _enable_wifi_over_attached_usb()
+        if _enable_wifi_over_attached_usb():
+            time.sleep(0.3)
     else:
         _connect_usb(force=True)
     refresh_device_capabilities(force=True)
-    push_display_config(force=True)
-    global _last_media_check, _last_media_data, _last_weather_check, _last_weather_data
+    push_display_config(force=False)
     try:
         while True:
             system = get_system_stats()
             gpu = get_gpu_stats()
             now = time.monotonic()
-            if now - _last_media_check >= MUSIC_UPDATE_INTERVAL:
+            if _last_media_check is None or now - _last_media_check >= MUSIC_UPDATE_INTERVAL:
                 _last_media_check = now
                 media = get_media_info()
                 if media is not None:
                     _last_media_data = media
                     send_artwork(_last_media_data)
-            weather_interval = max(300, int(_weather_settings.get("refresh_minutes", DEFAULT_WEATHER_REFRESH_MINUTES)) * 60)
-            if now - _last_weather_check >= weather_interval:
-                _last_weather_check = now
-                result = get_weather()
-                if result:
-                    _last_weather_data = result
-            payload = build_telemetry(system, gpu, _last_media_data or {
-                "title": "", "artist": "", "album": "", "source": "", "state": "stopped",
-                "position_s": None, "duration_s": None,
-            }, _last_weather_data)
+            _poll_weather_async(now)
+            payload = build_telemetry(system, gpu, _last_media_data or _empty_media_info(), _last_weather_data)
             send_telemetry(payload)
             push_display_config()
             time.sleep(UPDATE_INTERVAL)
     except KeyboardInterrupt:
         logger.info("Sender stopped")
     finally:
+        stop_media_worker()
         _close_serial()
+        shutdown_nvml()
         if _command_server is not None:
-            _command_server.shutdown()
-        try:
-            _media_executor.shutdown(wait=False, cancel_futures=True)
-        except TypeError:  # Python 3.8 compatibility
-            _media_executor.shutdown(wait=False)
+            try:
+                _command_server.shutdown()
+            finally:
+                _command_server.server_close()
+            _command_server = None
+        for executor in (_weather_executor, _usb_probe_executor):
+            try:
+                executor.shutdown(wait=False, cancel_futures=True)
+            except TypeError:  # Python 3.8 compatibility
+                executor.shutdown(wait=False)
 
 
 def self_test():
     """Exercise imports that must survive PyInstaller lazy-loading."""
+    configure_logging(console=True)
     import psutil  # noqa: F401
     import GPUtil  # noqa: F401
     import pynvml  # noqa: F401

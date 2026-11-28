@@ -17,8 +17,17 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 PLATFORMIO_ENV = "cyd-2432s028"
 PLATFORMIO_OTA_ENV = "cyd-2432s028-ota"
 PYTHON_EXECUTABLE = sys.executable
-WARSAW_OFFSETS = (3600, 3600)
+WARSAW_OFFSETS = (3600, 0)
 WARSAW_TIMEZONE = config_manager.WARSAW_TIMEZONE
+
+
+def _safe_int(value, default):
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def firmware_build_command():
@@ -32,17 +41,19 @@ def firmware_usb_upload_command(port="auto"):
     return command
 
 
-def firmware_ota_upload_command(ip_address):
-    return [
+def firmware_ota_upload_command(ip_address, auth_token=""):
+    command = [
         "platformio",
         "run",
         "-e",
         PLATFORMIO_OTA_ENV,
         "-t",
         "upload",
-        "--upload-port",
-        ip_address,
     ]
+    if auth_token:
+        command.append(f"--upload-flags=--auth={auth_token}")
+    command.extend(["--upload-port", ip_address])
+    return command
 
 
 def sender_run_command():
@@ -72,13 +83,18 @@ class PcControlPanel(ctk.CTk):
         self.resizable(True, True)
         self.command_queue = queue.Queue()
         self.sender_process = None
+        self.command_process = None
         self.running_command = False
         self.command_success_callback = None
         self.restart_sender_after_command = False
+        self._suppress_sender_restart = False
+        self._closing = False
 
         self.settings = config_manager.load_settings()
         self._build_ui()
         self._load_fields()
+        if hasattr(self, "protocol"):
+            self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll_command_queue)
 
     def _build_ui(self):
@@ -96,6 +112,8 @@ class PcControlPanel(ctk.CTk):
         self.gmt_offset_var = ctk.StringVar()
         self.daylight_offset_var = ctk.StringVar()
         self.ip_var = ctk.StringVar()
+        self.telemetry_token_var = ctk.StringVar()
+        self.media_token_var = ctk.StringVar()
         self.connection_mode_var = ctk.StringVar(value="Wi-Fi only")
         self.serial_port_var = ctk.StringVar(value="auto")
         self.weather_enabled_var = ctk.BooleanVar(value=False)
@@ -172,6 +190,28 @@ class PcControlPanel(ctk.CTk):
         )
         daylight_entry = ctk.CTkEntry(config_frame, textvariable=self.daylight_offset_var)
         daylight_entry.grid(row=8, column=1, padx=8, pady=6, sticky="ew")
+        ctk.CTkLabel(config_frame, text="Security tokens").grid(
+            row=9, column=0, padx=8, pady=6, sticky="w"
+        )
+        token_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
+        token_frame.grid(row=9, column=1, padx=8, pady=6, sticky="ew")
+        token_frame.grid_columnconfigure(0, weight=1)
+        token_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkEntry(
+            token_frame,
+            textvariable=self.telemetry_token_var,
+            placeholder_text="Telemetry token",
+            show="*",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="ew")
+        ctk.CTkEntry(
+            token_frame,
+            textvariable=self.media_token_var,
+            placeholder_text="Media control token",
+            show="*",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="ew")
+        ctk.CTkButton(token_frame, text="Generate tokens", width=116, command=self._generate_tokens).grid(
+            row=0, column=2
+        )
         weather_frame = ctk.CTkFrame(self)
         weather_frame.grid(row=1, column=0, padx=12, pady=8, sticky="ew")
         weather_frame.grid_columnconfigure(1, weight=1)
@@ -254,6 +294,7 @@ class PcControlPanel(ctk.CTk):
         wifi = self.settings.get("wifi", {})
         time_settings = self.settings.get("time", {})
         esp32 = self.settings.get("esp32", {})
+        security = self.settings.get("security", {}) or {}
         weather = self.settings.get("weather", {})
         display = self.settings.get("display", {})
         connection = self.settings.get("connection", {})
@@ -268,9 +309,13 @@ class PcControlPanel(ctk.CTk):
         self.ssid_var.set(wifi.get("ssid", ""))
         self.password_var.set(wifi.get("password", ""))
         self.ntp_var.set(time_settings.get("ntp_server", "pool.ntp.org"))
-        self.gmt_offset_var.set(str(time_settings.get("gmt_offset_sec", 3600)))
-        self.daylight_offset_var.set(str(time_settings.get("daylight_offset_sec", 0)))
+        gmt_offset = _safe_int(time_settings.get("gmt_offset_sec", 3600), 3600)
+        daylight_offset = _safe_int(time_settings.get("daylight_offset_sec", 0), 0)
+        self.gmt_offset_var.set(str(gmt_offset))
+        self.daylight_offset_var.set(str(daylight_offset))
         self.ip_var.set(esp32.get("ip", config_manager.DEFAULT_ESP32_IP))
+        self.telemetry_token_var.set(security.get("telemetry_token", ""))
+        self.media_token_var.set(security.get("media_control_token", ""))
         self.weather_enabled_var.set(bool(weather.get("enabled", False)))
         self.weather_location_var.set(str(weather.get("location", "Warsaw, Poland")))
         self.weather_units_var.set(weather.get("units", "celsius"))
@@ -289,14 +334,20 @@ class PcControlPanel(ctk.CTk):
         self.sleep_enabled_var.set(bool(sleep.get("enabled", False)))
         self.sleep_start_var.set(str(sleep.get("start", "23:00")))
         self.sleep_end_var.set(str(sleep.get("end", "07:00")))
-        if time_settings.get("timezone") == WARSAW_TIMEZONE or (
-            int(time_settings.get("gmt_offset_sec", 3600)),
-            int(time_settings.get("daylight_offset_sec", 0)),
-        ) == WARSAW_OFFSETS:
+        if time_settings.get("timezone") == WARSAW_TIMEZONE or (gmt_offset, daylight_offset) == WARSAW_OFFSETS:
             self.timezone_var.set("Warsaw")
         else:
             self.timezone_var.set("Manual")
         self._connection_changed(self.connection_mode_var.get())
+
+    def _generate_tokens(self):
+        telemetry = config_manager._new_token()
+        media = config_manager._new_token()
+        while media == telemetry:
+            media = config_manager._new_token()
+        self.telemetry_token_var.set(telemetry)
+        self.media_token_var.set(media)
+        self.status_var.set("Generated new security tokens")
 
     def _refresh_serial_ports(self):
         selected = self.serial_port_var.get() or "auto"
@@ -366,17 +417,35 @@ class PcControlPanel(ctk.CTk):
                 "end": self.sleep_end_var.get().strip(),
             },
         }
-        # Preserve security/protocol settings configured by config_manager.py.
+        telemetry_token = self.telemetry_token_var.get().strip()
+        media_token = self.media_token_var.get().strip()
+        if not telemetry_token:
+            telemetry_token = config_manager._new_token()
+            self.telemetry_token_var.set(telemetry_token)
+        if not media_token:
+            media_token = config_manager._new_token()
+            while media_token == telemetry_token:
+                media_token = config_manager._new_token()
+            self.media_token_var.set(media_token)
+        settings["security"] = {
+            "telemetry_token": telemetry_token,
+            "media_control_token": media_token,
+        }
         return settings
 
     def save_config(self):
         try:
-            self.settings = self._settings_from_fields()
-            config_manager.save_settings(self.settings)
+            candidate = self._settings_from_fields()
+            config_manager.save_settings(candidate)
+            self.settings = candidate
             self._append_output("Saved config/settings.json and src/config.local.h")
             self.status_var.set("Config saved")
+            sender = getattr(self, "sender_process", None)
+            if sender and sender.poll() is None and not getattr(self, "_suppress_sender_restart", False):
+                self.stop_sender()
+                self.run_sender()
             return True
-        except (ValueError, OSError) as error:
+        except (ValueError, TypeError, OSError) as error:
             self.status_var.set("Configuration is invalid")
             self._append_output(f"Config error: {error}")
             return False
@@ -402,41 +471,79 @@ class PcControlPanel(ctk.CTk):
             self.run_sender()
 
     def upload_ota(self):
+        if self.running_command:
+            self.status_var.set("A command is already running")
+            return
+        if not self.save_config():
+            return
+        ip = ((self.settings.get("esp32", {}) or {}).get("ip") or "").strip() or config_manager.DEFAULT_ESP32_IP
+        auth_token = ((self.settings.get("security", {}) or {}).get("telemetry_token") or "")
         self._run_command(
-            firmware_ota_upload_command(self.ip_var.get().strip()),
+            firmware_ota_upload_command(ip, auth_token=auth_token),
             "Uploading firmware over OTA",
+            save_config=False,
         )
 
     def run_sender(self):
-        if not self.save_config():
-            return
-        if self.sender_process and self.sender_process.poll() is None:
+        self._suppress_sender_restart = True
+        try:
+            if not self.save_config():
+                return
+        finally:
+            self._suppress_sender_restart = False
+        sender = getattr(self, "sender_process", None)
+        if sender and sender.poll() is None:
             self.status_var.set("Sender is already running")
             return
         self.sender_process = subprocess.Popen(
             sender_run_command(),
             cwd=PROJECT_ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.status_var.set("Sender running")
         self._append_output("Started send_stats.py")
 
     def stop_sender(self):
-        if not self.sender_process or self.sender_process.poll() is not None:
+        sender = getattr(self, "sender_process", None)
+        if not sender or sender.poll() is not None:
+            self.sender_process = None
             self.status_var.set("Sender is not running")
             return
-        self.sender_process.terminate()
         try:
-            self.sender_process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.sender_process.kill()
-            self.sender_process.wait(timeout=2)
-        self.sender_process = None
+            sender.terminate()
+            try:
+                sender.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                sender.kill()
+                sender.wait(timeout=2)
+        finally:
+            if sender.stdout:
+                try:
+                    sender.stdout.close()
+                except Exception:
+                    pass
+            self.sender_process = None
         self.status_var.set("Sender stopped")
         self._append_output("Stopped send_stats.py")
+
+    def _on_close(self):
+        self._closing = True
+        sender = getattr(self, "sender_process", None)
+        if sender and sender.poll() is None:
+            self.stop_sender()
+        cmd = getattr(self, "command_process", None)
+        if cmd and cmd.poll() is None:
+            try:
+                cmd.terminate()
+                cmd.wait(timeout=2)
+            except Exception:
+                try:
+                    cmd.kill()
+                except Exception:
+                    pass
+        self.destroy()
 
     def build_sender_exe(self):
         self._run_command(
@@ -460,21 +567,28 @@ class PcControlPanel(ctk.CTk):
         self.running_command = True
         self._set_command_buttons("disabled")
         self.status_var.set("Checking device")
-        threading.Thread(target=self._diagnostics_worker, daemon=True).start()
+        connection = self.settings.get("connection", {}) or {}
+        security = self.settings.get("security", {}) or {}
+        esp32 = self.settings.get("esp32", {}) or {}
+        mode = connection.get("mode", "wifi_only")
+        token = security.get("telemetry_token", "")
+        serial_port = connection.get("serial_port", "auto")
+        ip_address = (esp32.get("ip") or "").strip() or config_manager.DEFAULT_ESP32_IP
+        threading.Thread(
+            target=self._diagnostics_worker,
+            args=(mode, token, serial_port, ip_address),
+            daemon=True,
+        ).start()
 
-    def _diagnostics_worker(self):
+    def _diagnostics_worker(self, mode, token, serial_port, ip_address):
         try:
-            mode = (self.settings.get("connection", {}) or {}).get("mode", "wifi_only")
             if mode != "wifi_only":
+                usb = None
                 try:
-                    usb = device_transport.SerialTransport(
-                        (self.settings.get("security", {}) or {}).get("telemetry_token", ""),
-                        (self.settings.get("connection", {}) or {}).get("serial_port", "auto"),
-                    ).connect()
+                    usb = device_transport.SerialTransport(token, serial_port).connect()
                     usb.configure(mode)
                     payload = usb.status()
                     payload["active_transport"] = "usb"
-                    usb.close()
                     self.command_queue.put(("output", json.dumps(payload, indent=2)))
                     self.command_queue.put(("done", 0))
                     return
@@ -482,14 +596,17 @@ class PcControlPanel(ctk.CTk):
                     if mode == "usb_only":
                         raise
                     self.command_queue.put(("output", f"USB unavailable, checking Wi-Fi: {exc}"))
-            addresses = [self.ip_var.get().strip(), "cyd-pc-stats.local"]
+                finally:
+                    if usb is not None:
+                        usb.close()
+            addresses = [ip_address, "cyd-pc-stats.local"]
             payload = None
             last_error = None
             for address in dict.fromkeys(value for value in addresses if value):
                 try:
                     with urllib.request.urlopen(f"http://{address}/status", timeout=3) as response:
                         payload = json.loads(response.read().decode("utf-8"))
-                    if address != self.ip_var.get().strip() and payload.get("ip"):
+                    if address != ip_address and payload.get("ip"):
                         self.command_queue.put(("output", f"Discovered device at {payload['ip']}"))
                     break
                 except Exception as exc:
@@ -520,6 +637,7 @@ class PcControlPanel(ctk.CTk):
         thread.start()
 
     def _command_worker(self, command):
+        process = None
         try:
             process = subprocess.Popen(
                 command,
@@ -528,12 +646,20 @@ class PcControlPanel(ctk.CTk):
                 stderr=subprocess.STDOUT,
                 text=True,
             )
+            self.command_process = process
             for line in process.stdout or []:
                 self.command_queue.put(("output", line.rstrip()))
             return_code = process.wait()
             self.command_queue.put(("done", return_code))
         except Exception as exc:
             self.command_queue.put(("error", str(exc)))
+        finally:
+            self.command_process = None
+            if process is not None and process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except Exception:
+                    pass
 
     def _poll_command_queue(self):
         try:

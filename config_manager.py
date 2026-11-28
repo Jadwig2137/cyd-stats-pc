@@ -1,13 +1,18 @@
-import json
 import argparse
 import getpass
+import ipaddress
+import json
+import os
+import re
 import secrets
 import sys
+import tempfile
 from pathlib import Path
 
 
 _SOURCE_ROOT = Path(__file__).resolve().parent
 _EXECUTABLE_ROOT = Path(sys.executable).resolve().parent
+_BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", _SOURCE_ROOT))
 if getattr(sys, "frozen", False):
     # A one-file PyInstaller app extracts modules to a temporary directory.
     # Prefer the executable directory, falling back to the project directory
@@ -19,6 +24,10 @@ else:
     PROJECT_ROOT = _SOURCE_ROOT
 SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.json"
 EXAMPLE_SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.example.json"
+if getattr(sys, "frozen", False) and not EXAMPLE_SETTINGS_PATH.exists():
+    _BUNDLED_EXAMPLE = _BUNDLE_ROOT / "config" / "settings.example.json"
+    if _BUNDLED_EXAMPLE.exists():
+        EXAMPLE_SETTINGS_PATH = _BUNDLED_EXAMPLE
 FIRMWARE_HEADER_PATH = PROJECT_ROOT / "src" / "config.local.h"
 DEFAULT_ESP32_IP = "192.168.1.22"
 PROTOCOL_VERSION = 2
@@ -103,9 +112,30 @@ def load_settings(settings_path=SETTINGS_PATH, example_path=EXAMPLE_SETTINGS_PAT
     if source_path.exists():
         with source_path.open("r", encoding="utf-8") as settings_file:
             loaded = json.load(settings_file)
+        if not isinstance(loaded, dict):
+            raise ValueError(f"Settings file {source_path} must contain a JSON object")
         settings = _deep_merge(settings, loaded)
 
     return settings
+
+
+def _write_text_atomic(path, content):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def save_settings(
@@ -116,17 +146,10 @@ def save_settings(
     settings_path = Path(settings_path)
     firmware_header_path = Path(firmware_header_path)
     validate_settings(settings)
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
-    firmware_header_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with settings_path.open("w", encoding="utf-8") as settings_file:
-        json.dump(settings, settings_file, indent=2)
-        settings_file.write("\n")
-
-    firmware_header_path.write_text(
-        generate_firmware_header(settings),
-        encoding="utf-8",
-    )
+    serialized_settings = json.dumps(settings, indent=2) + "\n"
+    firmware_header = generate_firmware_header(settings)
+    _write_text_atomic(settings_path, serialized_settings)
+    _write_text_atomic(firmware_header_path, firmware_header)
 
 
 def get_esp32_ip(settings_path=SETTINGS_PATH):
@@ -174,18 +197,54 @@ def generate_firmware_header(settings):
     )
 
 
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def _require_dict(mapping, key):
+    value = mapping.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{key} must be an object")
+    return value
+
+
+def _require_int(value, field_name):
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be an integer")
+    try:
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be an integer") from exc
+
+
+def _valid_host_or_ip(value):
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return bool(_HOSTNAME_RE.match(value))
+
+
 def validate_settings(settings):
     """Validate the local settings before writing secrets to generated files.
 
     Empty values are intentional in settings.example.json, but a real local
     configuration must contain credentials and separate request tokens.
     """
-    wifi = settings.get("wifi", {})
-    security = settings.get("security", {})
-    protocol = settings.get("protocol", {})
-    weather = settings.get("weather", {}) or {}
-    display = settings.get("display", {}) or {}
-    connection = settings.get("connection", {}) or {}
+    if not isinstance(settings, dict):
+        raise ValueError("settings must be a JSON object")
+    wifi = _require_dict(settings, "wifi")
+    time_settings = _require_dict(settings, "time")
+    esp32 = _require_dict(settings, "esp32")
+    security = _require_dict(settings, "security")
+    protocol = _require_dict(settings, "protocol")
+    weather = _require_dict(settings, "weather")
+    display = _require_dict(settings, "display")
+    connection = _require_dict(settings, "connection")
+    media = _require_dict(settings, "media")
 
     mode = str(connection.get("mode", "wifi_only"))
     if mode not in CONNECTION_MODES:
@@ -193,11 +252,30 @@ def validate_settings(settings):
     serial_port = str(connection.get("serial_port", "auto")).strip()
     if mode != "wifi_only" and not serial_port:
         raise ValueError("connection.serial_port must be auto or a COM port")
+
+    ip_value = str(esp32.get("ip", DEFAULT_ESP32_IP) or "").strip()
     if mode != "usb_only":
+        if not ip_value or not _valid_host_or_ip(ip_value):
+            raise ValueError("esp32.ip must be a valid IP address or hostname")
         if not str(wifi.get("ssid", "")).strip():
             raise ValueError("wifi.ssid must be configured")
         if not str(wifi.get("password", "")):
             raise ValueError("wifi.password must be configured")
+    elif ip_value and not _valid_host_or_ip(ip_value):
+        raise ValueError("esp32.ip must be a valid IP address or hostname")
+
+    ntp_server = str(time_settings.get("ntp_server", "pool.ntp.org") or "").strip()
+    if not ntp_server or any(ch.isspace() for ch in ntp_server):
+        raise ValueError("time.ntp_server must be a valid host without whitespace")
+    timezone_rule = str(time_settings.get("timezone", WARSAW_TIMEZONE) or "")
+    if "\n" in timezone_rule or "\r" in timezone_rule:
+        raise ValueError("time.timezone must not contain line breaks")
+    gmt_offset = _require_int(time_settings.get("gmt_offset_sec", 3600), "time.gmt_offset_sec")
+    if gmt_offset < -43200 or gmt_offset > 50400:
+        raise ValueError("time.gmt_offset_sec must be between -43200 and 50400")
+    daylight_offset = _require_int(time_settings.get("daylight_offset_sec", 0), "time.daylight_offset_sec")
+    if daylight_offset < -7200 or daylight_offset > 7200:
+        raise ValueError("time.daylight_offset_sec must be between -7200 and 7200")
 
     tokens = []
     for key in ("telemetry_token", "media_control_token"):
@@ -210,16 +288,26 @@ def validate_settings(settings):
     if tokens[0] == tokens[1]:
         raise ValueError("telemetry and media-control tokens must be different")
 
-    if int(protocol.get("version", PROTOCOL_VERSION)) != PROTOCOL_VERSION:
+    if _require_int(protocol.get("version", PROTOCOL_VERSION), "protocol.version") != PROTOCOL_VERSION:
         raise ValueError(f"protocol.version must be {PROTOCOL_VERSION}")
-    if int(protocol.get("stale_after_ms", 5000)) <= 0:
+    if _require_int(protocol.get("stale_after_ms", 5000), "protocol.stale_after_ms") <= 0:
         raise ValueError("protocol.stale_after_ms must be positive")
-    if len(str(weather.get("location", "")).strip()) < 2:
+    weather_location = str(weather.get("location", "")).strip()
+    if bool(weather.get("enabled", False)) and len(weather_location) < 2:
         raise ValueError("weather.location must contain a city or postal code")
     if weather.get("units", "celsius") not in {"celsius", "fahrenheit"}:
         raise ValueError("weather.units must be celsius or fahrenheit")
-    if int(weather.get("refresh_minutes", 10)) < 5:
+    if _require_int(weather.get("refresh_minutes", 10), "weather.refresh_minutes") < 5:
         raise ValueError("weather.refresh_minutes must be at least 5")
+
+    if "command_port" in media and media["command_port"] is not None:
+        command_port = _require_int(media["command_port"], "media.command_port")
+        if command_port < 1 or command_port > 65535:
+            raise ValueError("media.command_port must be between 1 and 65535")
+    if "command_bind" in media and media["command_bind"] is not None:
+        command_bind = str(media["command_bind"]).strip()
+        if not command_bind or any(ch.isspace() for ch in command_bind):
+            raise ValueError("media.command_bind must be a valid bind address")
 
     if display.get("theme", "cyberpunk") not in THEMES:
         raise ValueError("display.theme must be cyberpunk, dark_neon, or monochrome")
@@ -227,16 +315,26 @@ def validate_settings(settings):
         raise ValueError("display.layout must be balanced, performance, or media")
     if display.get("brightness_mode", "auto") not in BRIGHTNESS_MODES:
         raise ValueError("display.brightness_mode must be auto or manual")
+    alerts = display.get("alert_thresholds")
+    if alerts is not None and not isinstance(alerts, dict):
+        raise ValueError("display.alert_thresholds must be an object")
+    alerts = alerts or {}
     for key, minimum, maximum in (
         ("cpu_percent", 1, 100),
         ("gpu_percent", 1, 100),
         ("gpu_temperature_c", 1, 120),
         ("memory_percent", 1, 100),
     ):
-        value = int((display.get("alert_thresholds", {}) or {}).get(key, default_settings()["display"]["alert_thresholds"][key]))
+        value = _require_int(
+            alerts.get(key, default_settings()["display"]["alert_thresholds"][key]),
+            f"display.alert_thresholds.{key}",
+        )
         if value < minimum or value > maximum:
             raise ValueError(f"display.alert_thresholds.{key} must be between {minimum} and {maximum}")
-    sleep = display.get("sleep", {}) or {}
+    sleep = display.get("sleep")
+    if sleep is not None and not isinstance(sleep, dict):
+        raise ValueError("display.sleep must be an object")
+    sleep = sleep or {}
     for key in ("start", "end"):
         value = str(sleep.get(key, ""))
         if not re_time(value):
@@ -245,15 +343,23 @@ def validate_settings(settings):
 
 def re_time(value):
     """Return True when value is a valid 24-hour HH:MM time."""
-    try:
-        hour, minute = str(value).split(":", 1)
-        return len(hour) == 2 and len(minute) == 2 and 0 <= int(hour) <= 23 and 0 <= int(minute) <= 59
-    except (TypeError, ValueError):
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
         return False
+    hour, minute = value[:2], value[3:]
+    if not (hour.isascii() and hour.isdigit() and minute.isascii() and minute.isdigit()):
+        return False
+    return 0 <= int(hour) <= 23 and 0 <= int(minute) <= 59
 
 
 def _cpp_string(value):
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    escaped = (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
     return f'"{escaped}"'
 
 
@@ -296,6 +402,9 @@ def configure_interactively():
             token = _new_token()
             print(f"Generated new {label} token.")
         security[key] = token
+    while security["media_control_token"] == security["telemetry_token"]:
+        security["media_control_token"] = _new_token()
+        print("Regenerated distinct media control token.")
 
     save_settings(settings)
     print(f"Saved settings: {SETTINGS_PATH}")
