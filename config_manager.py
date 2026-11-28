@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import hashlib
 import ipaddress
 import json
 import os
@@ -8,6 +9,7 @@ import secrets
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 
 _SOURCE_ROOT = Path(__file__).resolve().parent
@@ -29,6 +31,7 @@ if getattr(sys, "frozen", False) and not EXAMPLE_SETTINGS_PATH.exists():
     if _BUNDLED_EXAMPLE.exists():
         EXAMPLE_SETTINGS_PATH = _BUNDLED_EXAMPLE
 FIRMWARE_HEADER_PATH = PROJECT_ROOT / "src" / "config.local.h"
+DISPLAY_SYNC_PATH = SETTINGS_PATH.parent / ".display_sync.json"
 DEFAULT_ESP32_IP = "192.168.1.22"
 PROTOCOL_VERSION = 2
 MIN_TOKEN_LENGTH = 16
@@ -64,12 +67,17 @@ def default_settings():
             "units": "celsius",
             "refresh_minutes": 10,
         },
+        "sensors": {
+            "lhm_enabled": True,
+            "lhm_url": "http://localhost:8085/data.json",
+        },
         "display": {
             "theme": "cyberpunk",
             "layout": "balanced",
             "animations": True,
             "reduced_motion": False,
             "brightness_mode": "auto",
+            "manual_brightness": 70,
             "alert_thresholds": {
                 "cpu_percent": 90,
                 "gpu_percent": 90,
@@ -157,6 +165,39 @@ def get_esp32_ip(settings_path=SETTINGS_PATH):
     return settings.get("esp32", {}).get("ip") or DEFAULT_ESP32_IP
 
 
+def display_sync_path(settings_path=SETTINGS_PATH):
+    return Path(settings_path).parent / ".display_sync.json"
+
+
+def display_config_digest(display_settings):
+    payload = {"version": PROTOCOL_VERSION, **(display_settings or {})}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def load_display_sync(sync_path=None):
+    path = Path(sync_path) if sync_path is not None else DISPLAY_SYNC_PATH
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            digest = data.get("digest")
+            return str(digest) if isinstance(digest, str) and digest else None
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def save_display_sync(digest, sync_path=None):
+    path = Path(sync_path) if sync_path is not None else DISPLAY_SYNC_PATH
+    try:
+        _write_text_atomic(path, json.dumps({"digest": str(digest)}) + "\n")
+        return True
+    except OSError:
+        return False
+
+
 def generate_firmware_header(settings):
     wifi = settings.get("wifi", {})
     time_settings = settings.get("time", {})
@@ -242,6 +283,7 @@ def validate_settings(settings):
     security = _require_dict(settings, "security")
     protocol = _require_dict(settings, "protocol")
     weather = _require_dict(settings, "weather")
+    sensors = _require_dict(settings, "sensors")
     display = _require_dict(settings, "display")
     connection = _require_dict(settings, "connection")
     media = _require_dict(settings, "media")
@@ -300,6 +342,12 @@ def validate_settings(settings):
     if _require_int(weather.get("refresh_minutes", 10), "weather.refresh_minutes") < 5:
         raise ValueError("weather.refresh_minutes must be at least 5")
 
+    lhm_url = str(sensors.get("lhm_url", "http://localhost:8085/data.json") or "").strip()
+    if lhm_url:
+        parsed_lhm = urlparse(lhm_url)
+        if parsed_lhm.scheme not in {"http", "https"} or not parsed_lhm.netloc:
+            raise ValueError("sensors.lhm_url must be a valid http or https URL")
+
     if "command_port" in media and media["command_port"] is not None:
         command_port = _require_int(media["command_port"], "media.command_port")
         if command_port < 1 or command_port > 65535:
@@ -315,6 +363,13 @@ def validate_settings(settings):
         raise ValueError("display.layout must be balanced, performance, or media")
     if display.get("brightness_mode", "auto") not in BRIGHTNESS_MODES:
         raise ValueError("display.brightness_mode must be auto or manual")
+    manual_brightness = _require_int(display.get("manual_brightness", 70), "display.manual_brightness")
+    if manual_brightness < 20 or manual_brightness > 100:
+        raise ValueError("display.manual_brightness must be between 20 and 100")
+    if "trend_seconds" in display and display["trend_seconds"] is not None:
+        trend_seconds = _require_int(display["trend_seconds"], "display.trend_seconds")
+        if trend_seconds not in {60, 300}:
+            raise ValueError("display.trend_seconds must be 60 or 300")
     alerts = display.get("alert_thresholds")
     if alerts is not None and not isinstance(alerts, dict):
         raise ValueError("display.alert_thresholds must be an object")

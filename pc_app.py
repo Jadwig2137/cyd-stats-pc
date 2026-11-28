@@ -99,7 +99,7 @@ class PcControlPanel(ctk.CTk):
 
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(6, weight=1)
+        self.grid_rowconfigure(7, weight=1)
 
         config_frame = ctk.CTkFrame(self)
         config_frame.grid(row=0, column=0, padx=12, pady=(12, 8), sticky="ew")
@@ -120,11 +120,14 @@ class PcControlPanel(ctk.CTk):
         self.weather_location_var = ctk.StringVar()
         self.weather_units_var = ctk.StringVar(value="celsius")
         self.weather_refresh_var = ctk.StringVar()
+        self.lhm_enabled_var = ctk.BooleanVar(value=True)
+        self.lhm_url_var = ctk.StringVar(value="http://localhost:8085/data.json")
         self.theme_var = ctk.StringVar(value="cyberpunk")
         self.layout_var = ctk.StringVar(value="balanced")
         self.animations_var = ctk.BooleanVar(value=True)
         self.reduced_motion_var = ctk.BooleanVar(value=False)
         self.brightness_mode_var = ctk.StringVar(value="auto")
+        self.manual_brightness_var = ctk.StringVar(value="70")
         self.cpu_alert_var = ctk.StringVar(value="90")
         self.gpu_alert_var = ctk.StringVar(value="90")
         self.temp_alert_var = ctk.StringVar(value="75")
@@ -242,20 +245,33 @@ class PcControlPanel(ctk.CTk):
         ctk.CTkCheckBox(display_frame, text="Reduced motion", variable=self.reduced_motion_var).grid(row=1, column=1, padx=8, pady=4, sticky="w")
         ctk.CTkLabel(display_frame, text="Brightness").grid(row=1, column=2, padx=8, pady=4, sticky="w")
         ctk.CTkOptionMenu(display_frame, variable=self.brightness_mode_var, values=sorted(config_manager.BRIGHTNESS_MODES)).grid(row=1, column=3, padx=8, pady=4, sticky="ew")
+        ctk.CTkLabel(display_frame, text="Manual brightness %").grid(row=2, column=0, padx=8, pady=4, sticky="w")
+        ctk.CTkEntry(display_frame, textvariable=self.manual_brightness_var, width=80).grid(row=2, column=1, padx=8, pady=4, sticky="w")
         alert_fields = [
             ("CPU alert %", self.cpu_alert_var), ("GPU alert %", self.gpu_alert_var),
             ("GPU temp C", self.temp_alert_var), ("Memory alert %", self.memory_alert_var),
         ]
         for column, (label, variable) in enumerate(alert_fields):
-            ctk.CTkLabel(display_frame, text=label).grid(row=2, column=column, padx=8, pady=(5, 0), sticky="w")
-            ctk.CTkEntry(display_frame, textvariable=variable, width=80).grid(row=3, column=column, padx=8, pady=(0, 5), sticky="ew")
-        ctk.CTkCheckBox(display_frame, text="Scheduled sleep", variable=self.sleep_enabled_var).grid(row=4, column=0, padx=8, pady=4, sticky="w")
-        ctk.CTkEntry(display_frame, textvariable=self.sleep_start_var, width=90).grid(row=4, column=1, padx=8, pady=4, sticky="w")
-        ctk.CTkLabel(display_frame, text="to").grid(row=4, column=2, padx=8, pady=4)
-        ctk.CTkEntry(display_frame, textvariable=self.sleep_end_var, width=90).grid(row=4, column=3, padx=8, pady=4, sticky="w")
+            ctk.CTkLabel(display_frame, text=label).grid(row=3, column=column, padx=8, pady=(5, 0), sticky="w")
+            ctk.CTkEntry(display_frame, textvariable=variable, width=80).grid(row=4, column=column, padx=8, pady=(0, 5), sticky="ew")
+        ctk.CTkCheckBox(display_frame, text="Scheduled sleep", variable=self.sleep_enabled_var).grid(row=5, column=0, padx=8, pady=4, sticky="w")
+        ctk.CTkEntry(display_frame, textvariable=self.sleep_start_var, width=90).grid(row=5, column=1, padx=8, pady=4, sticky="w")
+        ctk.CTkLabel(display_frame, text="to").grid(row=5, column=2, padx=8, pady=4)
+        ctk.CTkEntry(display_frame, textvariable=self.sleep_end_var, width=90).grid(row=5, column=3, padx=8, pady=4, sticky="w")
+
+        sensors_frame = ctk.CTkFrame(self)
+        sensors_frame.grid(row=3, column=0, padx=12, pady=6, sticky="ew")
+        sensors_frame.grid_columnconfigure(2, weight=1)
+        ctk.CTkCheckBox(sensors_frame, text="Enable LHM", variable=self.lhm_enabled_var).grid(
+            row=0, column=0, padx=8, pady=6, sticky="w"
+        )
+        ctk.CTkLabel(sensors_frame, text="LHM URL").grid(row=0, column=1, padx=(8, 4), pady=6, sticky="w")
+        ctk.CTkEntry(sensors_frame, textvariable=self.lhm_url_var).grid(
+            row=0, column=2, padx=8, pady=6, sticky="ew"
+        )
 
         button_frame = ctk.CTkFrame(self)
-        button_frame.grid(row=3, column=0, padx=12, pady=8, sticky="ew")
+        button_frame.grid(row=4, column=0, padx=12, pady=8, sticky="ew")
         for column in range(4):
             button_frame.grid_columnconfigure(column, weight=1)
 
@@ -269,6 +285,7 @@ class PcControlPanel(ctk.CTk):
             ("Stop sender", self.stop_sender),
             ("Build sender EXE", self.build_sender_exe),
             ("Check device", self.check_device),
+            ("Sync from CYD", self.sync_from_cyd),
         ]
         for index, (label, command) in enumerate(buttons):
             button = ctk.CTkButton(button_frame, text=label, command=command)
@@ -284,11 +301,11 @@ class PcControlPanel(ctk.CTk):
 
         self.status_var = ctk.StringVar(value="Ready")
         ctk.CTkLabel(self, textvariable=self.status_var, anchor="w").grid(
-            row=4, column=0, padx=12, pady=(4, 0), sticky="ew"
+            row=5, column=0, padx=12, pady=(4, 0), sticky="ew"
         )
 
         self.output_box = ctk.CTkTextbox(self, wrap="word")
-        self.output_box.grid(row=6, column=0, padx=12, pady=(8, 12), sticky="nsew")
+        self.output_box.grid(row=7, column=0, padx=12, pady=(8, 12), sticky="nsew")
 
     def _load_fields(self):
         wifi = self.settings.get("wifi", {})
@@ -296,6 +313,7 @@ class PcControlPanel(ctk.CTk):
         esp32 = self.settings.get("esp32", {})
         security = self.settings.get("security", {}) or {}
         weather = self.settings.get("weather", {})
+        sensors = self.settings.get("sensors", {}) or {}
         display = self.settings.get("display", {})
         connection = self.settings.get("connection", {})
         labels = {
@@ -320,11 +338,17 @@ class PcControlPanel(ctk.CTk):
         self.weather_location_var.set(str(weather.get("location", "Warsaw, Poland")))
         self.weather_units_var.set(weather.get("units", "celsius"))
         self.weather_refresh_var.set(str(weather.get("refresh_minutes", 10)))
+        if hasattr(self, "lhm_enabled_var"):
+            self.lhm_enabled_var.set(bool(sensors.get("lhm_enabled", True)))
+        if hasattr(self, "lhm_url_var"):
+            self.lhm_url_var.set(str(sensors.get("lhm_url", "http://localhost:8085/data.json")))
         self.theme_var.set(display.get("theme", "cyberpunk"))
         self.layout_var.set(display.get("layout", "balanced"))
         self.animations_var.set(bool(display.get("animations", True)))
         self.reduced_motion_var.set(bool(display.get("reduced_motion", False)))
         self.brightness_mode_var.set(display.get("brightness_mode", "auto"))
+        if hasattr(self, "manual_brightness_var"):
+            self.manual_brightness_var.set(str(_safe_int(display.get("manual_brightness", 70), 70)))
         alerts = display.get("alert_thresholds", {})
         self.cpu_alert_var.set(str(alerts.get("cpu_percent", 90)))
         self.gpu_alert_var.set(str(alerts.get("gpu_percent", 90)))
@@ -399,12 +423,24 @@ class PcControlPanel(ctk.CTk):
             "units": self.weather_units_var.get(),
             "refresh_minutes": int(self.weather_refresh_var.get().strip()),
         }
-        settings["display"] = {
+        previous_sensors = (self.settings.get("sensors", {}) or {})
+        settings["sensors"] = {
+            "lhm_enabled": bool(self.lhm_enabled_var.get()) if hasattr(self, "lhm_enabled_var") else bool(previous_sensors.get("lhm_enabled", True)),
+            "lhm_url": self.lhm_url_var.get().strip() if hasattr(self, "lhm_url_var") else str(previous_sensors.get("lhm_url", "http://localhost:8085/data.json")),
+        }
+        previous_display = (self.settings.get("display", {}) or {})
+        manual_brightness = (
+            int(self.manual_brightness_var.get().strip())
+            if hasattr(self, "manual_brightness_var")
+            else _safe_int(previous_display.get("manual_brightness", 70), 70)
+        )
+        display_payload = {
             "theme": self.theme_var.get(),
             "layout": self.layout_var.get(),
             "animations": bool(self.animations_var.get()),
             "reduced_motion": bool(self.reduced_motion_var.get()),
             "brightness_mode": self.brightness_mode_var.get(),
+            "manual_brightness": manual_brightness,
             "alert_thresholds": {
                 "cpu_percent": int(self.cpu_alert_var.get()),
                 "gpu_percent": int(self.gpu_alert_var.get()),
@@ -417,6 +453,9 @@ class PcControlPanel(ctk.CTk):
                 "end": self.sleep_end_var.get().strip(),
             },
         }
+        if "trend_seconds" in previous_display:
+            display_payload["trend_seconds"] = previous_display["trend_seconds"]
+        settings["display"] = display_payload
         telemetry_token = self.telemetry_token_var.get().strip()
         media_token = self.media_token_var.get().strip()
         if not telemetry_token:
@@ -558,6 +597,38 @@ class PcControlPanel(ctk.CTk):
         os.startfile(output_dir)
         self._append_output(f"Opened {output_dir}")
 
+    def _fetch_device_status(self, mode, token, serial_port, ip_address):
+        if mode != "wifi_only":
+            usb = None
+            try:
+                usb = device_transport.SerialTransport(token, serial_port).connect()
+                usb.configure(mode)
+                payload = usb.status()
+                payload["active_transport"] = "usb"
+                return payload
+            except Exception as exc:
+                if mode == "usb_only":
+                    raise
+                self.command_queue.put(("output", f"USB unavailable, checking Wi-Fi: {exc}"))
+            finally:
+                if usb is not None:
+                    usb.close()
+        addresses = [ip_address, "cyd-pc-stats.local"]
+        payload = None
+        last_error = None
+        for address in dict.fromkeys(value for value in addresses if value):
+            try:
+                with urllib.request.urlopen(f"http://{address}/status", timeout=3) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                if address != ip_address and payload.get("ip"):
+                    self.command_queue.put(("output", f"Discovered device at {payload['ip']}"))
+                break
+            except Exception as exc:
+                last_error = exc
+        if payload is None:
+            raise last_error or RuntimeError("device not found")
+        return payload
+
     def check_device(self):
         if self.running_command:
             self.status_var.set("A command is already running")
@@ -582,41 +653,69 @@ class PcControlPanel(ctk.CTk):
 
     def _diagnostics_worker(self, mode, token, serial_port, ip_address):
         try:
-            if mode != "wifi_only":
-                usb = None
-                try:
-                    usb = device_transport.SerialTransport(token, serial_port).connect()
-                    usb.configure(mode)
-                    payload = usb.status()
-                    payload["active_transport"] = "usb"
-                    self.command_queue.put(("output", json.dumps(payload, indent=2)))
-                    self.command_queue.put(("done", 0))
-                    return
-                except Exception as exc:
-                    if mode == "usb_only":
-                        raise
-                    self.command_queue.put(("output", f"USB unavailable, checking Wi-Fi: {exc}"))
-                finally:
-                    if usb is not None:
-                        usb.close()
-            addresses = [ip_address, "cyd-pc-stats.local"]
-            payload = None
-            last_error = None
-            for address in dict.fromkeys(value for value in addresses if value):
-                try:
-                    with urllib.request.urlopen(f"http://{address}/status", timeout=3) as response:
-                        payload = json.loads(response.read().decode("utf-8"))
-                    if address != ip_address and payload.get("ip"):
-                        self.command_queue.put(("output", f"Discovered device at {payload['ip']}"))
-                    break
-                except Exception as exc:
-                    last_error = exc
-            if payload is None:
-                raise last_error or RuntimeError("device not found")
+            payload = self._fetch_device_status(mode, token, serial_port, ip_address)
             self.command_queue.put(("output", json.dumps(payload, indent=2)))
             self.command_queue.put(("done", 0))
         except Exception as exc:
             self.command_queue.put(("error", f"Device check failed: {exc}"))
+
+    def sync_from_cyd(self):
+        if self.running_command:
+            self.status_var.set("A command is already running")
+            return
+        self.running_command = True
+        self._set_command_buttons("disabled")
+        self.status_var.set("Syncing display config from CYD")
+        connection = self.settings.get("connection", {}) or {}
+        security = self.settings.get("security", {}) or {}
+        esp32 = self.settings.get("esp32", {}) or {}
+        mode = connection.get("mode", "wifi_only")
+        token = security.get("telemetry_token", "")
+        serial_port = connection.get("serial_port", "auto")
+        ip_address = (esp32.get("ip") or "").strip() or config_manager.DEFAULT_ESP32_IP
+        threading.Thread(
+            target=self._sync_from_cyd_worker,
+            args=(mode, token, serial_port, ip_address),
+            daemon=True,
+        ).start()
+
+    def _sync_from_cyd_worker(self, mode, token, serial_port, ip_address):
+        try:
+            payload = self._fetch_device_status(mode, token, serial_port, ip_address)
+            device_display = payload.get("display")
+            if not isinstance(device_display, dict):
+                raise RuntimeError("device /status does not include display settings")
+            self.command_queue.put(("sync_display", device_display))
+            self.command_queue.put(("done", 0))
+        except Exception as exc:
+            self.command_queue.put(("error", f"Sync from CYD failed: {exc}"))
+
+    def _apply_synced_display(self, device_display):
+        merged = dict(self.settings)
+        current_display = dict((merged.get("display") or {}))
+        for key in (
+            "theme",
+            "layout",
+            "animations",
+            "reduced_motion",
+            "brightness_mode",
+            "manual_brightness",
+            "trend_seconds",
+            "alert_thresholds",
+            "sleep",
+        ):
+            if key in device_display:
+                current_display[key] = device_display[key]
+        merged["display"] = current_display
+        config_manager.save_settings(merged)
+        self.settings = merged
+        config_manager.save_display_sync(config_manager.display_config_digest(current_display))
+        self._load_fields()
+        self._append_output("Synced display settings from CYD to config/settings.json")
+        sender = getattr(self, "sender_process", None)
+        if sender and sender.poll() is None:
+            self.stop_sender()
+            self.run_sender()
 
     def _run_command(self, command, status, on_success=None, save_config=True):
         if self.running_command:
@@ -667,6 +766,11 @@ class PcControlPanel(ctk.CTk):
                 message_type, payload = self.command_queue.get_nowait()
                 if message_type == "output":
                     self._append_output(payload)
+                elif message_type == "sync_display":
+                    try:
+                        self._apply_synced_display(payload)
+                    except (ValueError, TypeError, OSError) as exc:
+                        self._append_output(f"Sync apply error: {exc}")
                 elif message_type == "done":
                     self.running_command = False
                     self._set_command_buttons("normal")

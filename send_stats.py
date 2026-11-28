@@ -35,8 +35,6 @@ import device_transport
 
 UPDATE_INTERVAL = 1.0
 MUSIC_UPDATE_INTERVAL = 2.0
-PROCESS_LIST_REFRESH_INTERVAL = 10.0
-PROCESS_STATS_BATCH_SIZE = 24
 TEMPERATURE_UPDATE_INTERVAL = 10.0
 SENDER_ADDRESS_REFRESH_INTERVAL = 60.0
 TELEMETRY_VERSION = 2
@@ -46,6 +44,12 @@ DEFAULT_WEATHER_REFRESH_MINUTES = 10
 WEATHER_RETRY_BACKOFF_S = 60.0
 WINRT_OP_TIMEOUT_S = 2.0
 MEDIA_COMMAND_DEBOUNCE_S = 0.15
+LHM_CACHE_TTL_S = 1.0
+LHM_FAILURE_BACKOFF_S = 15.0
+GPUTIL_COOLDOWN_S = 30.0
+MDNS_HOST = "cyd-pc-stats.local"
+HTTP_FALLBACK_FAILURES = 3
+PRIMARY_HOST_RECHECK_S = 60.0
 
 RUNTIME_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 LOG_FILE = os.path.join(RUNTIME_DIR, "esp32_stats.log")
@@ -93,6 +97,7 @@ ESP32_IP = (SETTINGS.get("esp32", {}).get("ip") or config_manager.DEFAULT_ESP32_
 _security = SETTINGS.get("security", {}) or {}
 _media_settings = SETTINGS.get("media", {}) or {}
 _weather_settings = SETTINGS.get("weather", {}) or {}
+_sensors_settings = SETTINGS.get("sensors", {}) or {}
 _display_settings = SETTINGS.get("display", {}) or {}
 _connection_settings = SETTINGS.get("connection", {}) or {}
 CONNECTION_MODE = str(_connection_settings.get("mode") or "wifi_only")
@@ -101,6 +106,8 @@ COMMAND_TOKEN = str(_security.get("media_control_token") or "")
 TELEMETRY_TOKEN = str(_security.get("telemetry_token") or "")
 COMMAND_BIND = str(_media_settings.get("command_bind") or "0.0.0.0")
 COMMAND_PORT = int(_media_settings.get("command_port") or DEFAULT_COMMAND_PORT)
+LHM_ENABLED = bool(_sensors_settings.get("lhm_enabled", True))
+LHM_URL = str(_sensors_settings.get("lhm_url", "http://localhost:8085/data.json") or "").strip()
 
 if requests is not None:
     session = requests.Session()
@@ -134,19 +141,19 @@ _started_at = time.monotonic()
 _last_weather_check = None
 _last_weather_data = {}
 _weather_coordinates = None
-_cached_process_stats = []
-_process_handles = []
-_process_stats_by_pid = {}
-_process_stats_cursor = 0
-_process_list_checked_at = None
 _last_temperature_check = None
 _cached_temperature = None
+_lhm_cache = {"at": None, "retry_after": 0.0, "data": {}}
+_gputil_retry_after = 0.0
 _transport_lock = threading.RLock()
 _serial_transport = None
 _active_transport = "wifi" if CONNECTION_MODE == "wifi_only" else None
 _usb_retry_after = 0.0
 _usb_probe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="usb-probe")
 _usb_probe_future = None
+_active_http_host = ESP32_IP
+_http_failures = 0
+_primary_host_retry_at = 0.0
 _sender_address_checked_at = None
 _cached_sender_address = None
 _device_capabilities = set()
@@ -308,18 +315,322 @@ def _nvml_stats():
         return {}
 
 
+_LHM_VALUE_RE = re.compile(r"^\s*([-+]?\d+(?:[.,]\d+)?)\s*(.*)$")
+
+
+def _parse_lhm_number(text):
+    if text is None:
+        return None
+    if isinstance(text, (int, float)) and not isinstance(text, bool):
+        return float(text)
+    match = _LHM_VALUE_RE.match(str(text))
+    if not match:
+        return None
+    try:
+        return float(match.group(1).replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _parse_lhm_bytes(text):
+    if text is None:
+        return None
+    if isinstance(text, (int, float)) and not isinstance(text, bool):
+        return int(text)
+    match = _LHM_VALUE_RE.match(str(text))
+    if not match:
+        return None
+    try:
+        value = float(match.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    unit = match.group(2).strip().lower()
+    if unit.startswith(("gib", "gb")):
+        return int(value * 1024 * 1024 * 1024)
+    if unit.startswith(("mib", "mb")):
+        return int(value * 1024 * 1024)
+    if unit.startswith(("kib", "kb")):
+        return int(value * 1024)
+    if unit.startswith("b"):
+        return int(value)
+    return int(value * 1024 * 1024)
+
+
+def _classify_lhm_hardware(text="", image_url="", sensor_id="", hw_type=""):
+    combined = f"{text} {image_url} {sensor_id} {hw_type}".lower()
+    if any(token in combined for token in ("gpu", "nvidia", "geforce", "rtx", "gtx", "radeon", "ati.png", "amd.png")):
+        if "cpu" not in combined and "ryzen" not in combined and "core i" not in combined:
+            return "gpu"
+    if any(token in combined for token in ("/gpu", "gpuamd", "gpunvidia", "gpuintel", "nvidia", "geforce", "rtx", "gtx", "radeon")):
+        return "gpu"
+    if any(token in combined for token in ("/cpu", "cpu.png", "ryzen", "intel core", "xeon", "epyc", "threadripper", "processor")):
+        return "cpu"
+    if "cpu" in hw_type.lower():
+        return "cpu"
+    return None
+
+
+def _pick_cpu_temp(sensors):
+    preferred = []
+    fallback = []
+    for name, value in sensors:
+        if value is None or value <= -40 or value >= 150:
+            continue
+        low = name.lower()
+        if "distance" in low or "tjmax" in low:
+            continue
+        if any(key in low for key in ("package", "tctl", "tdie", "core max")):
+            preferred.append(value)
+        elif any(key in low for key in ("core", "ccd", "cpu")):
+            fallback.append(value)
+    if preferred:
+        return round(max(preferred), 1)
+    if fallback:
+        return round(max(fallback), 1)
+    return None
+
+
+def _collect_lhm_gpu_metrics(gpu_sensors):
+    usage = None
+    temp_core = None
+    temp_alt = None
+    vram_used = None
+    vram_total = None
+    fan_percent = None
+    power_watts = None
+    for category, name, value_str, num_val, byte_val in gpu_sensors:
+        cat = category.lower()
+        low = name.lower()
+        val_low = str(value_str or "").lower()
+        if ("control" in cat or "fan" in cat or "fan" in low) and num_val is not None:
+            if "gpu fan" in low or "fan" in low:
+                if "%" in val_low or "control" in cat:
+                    fan_percent = round(num_val, 1)
+        elif "load" in cat and num_val is not None:
+            if "gpu core" in low or low == "core":
+                usage = round(num_val, 1)
+            elif usage is None and ("d3d 3d" in low or "gpu" in low):
+                usage = round(num_val, 1)
+        elif ("temperature" in cat or "°c" in val_low or val_low.endswith(" c")) and num_val is not None:
+            if "gpu core" in low or low in {"core", "gpu", "gpu temperature"}:
+                temp_core = round(num_val, 1)
+            elif temp_alt is None and ("hot spot" in low or "edge" in low or "gpu" in low):
+                temp_alt = round(num_val, 1)
+        elif ("data" in cat or "mb" in val_low or "gb" in val_low or "mib" in val_low or "gib" in val_low) and byte_val is not None:
+            if "gpu memory used" in low or "dedicated memory used" in low or "vram used" in low:
+                vram_used = byte_val
+            elif "gpu memory total" in low or "vram total" in low:
+                vram_total = byte_val
+        elif ("power" in cat or val_low.endswith(" w")) and num_val is not None:
+            if any(key in low for key in ("gpu package", "gpu power", "gpu total", "gpu chip", "gpu board", "gpu")):
+                if power_watts is None or "package" in low or "total" in low:
+                    power_watts = round(num_val, 1)
+    gpu_temp = temp_core if temp_core is not None else temp_alt
+    data = {
+        "usage_percent": usage,
+        "temperature_c": gpu_temp,
+        "vram_used_bytes": vram_used,
+        "vram_total_bytes": vram_total,
+        "fan_percent": fan_percent,
+        "power_watts": power_watts,
+    }
+    return data if any(v is not None for v in data.values()) else {}
+
+
+def _parse_lhm_http_tree(tree):
+    if not isinstance(tree, dict):
+        return {}
+    cpu_temps = []
+    gpu_sensors = []
+
+    def walk(node, hw_kind=None, category=""):
+        if not isinstance(node, dict):
+            return
+        text = str(node.get("Text") or "")
+        image_url = str(node.get("ImageURL") or "")
+        sensor_id = str(node.get("SensorId") or "")
+        node_type = str(node.get("Type") or "")
+        value = node.get("Value")
+        children = node.get("Children") or []
+
+        detected_hw = _classify_lhm_hardware(text=text, image_url=image_url, sensor_id=sensor_id)
+        next_hw = detected_hw or hw_kind
+
+        next_cat = category
+        text_low = text.lower()
+        if node_type:
+            next_cat = node_type
+        elif children and text_low in {"temperatures", "load", "power", "fans", "controls", "data", "smalldata"}:
+            next_cat = text
+
+        if not children and value is not None:
+            num_val = _parse_lhm_number(value)
+            if next_hw == "cpu":
+                val_low = str(value).lower()
+                if "temperature" in next_cat.lower() or "/temperature/" in sensor_id.lower() or "°c" in val_low:
+                    cpu_temps.append((text, num_val))
+            elif next_hw == "gpu":
+                gpu_sensors.append((next_cat, text, value, num_val, _parse_lhm_bytes(value)))
+
+        for child in children:
+            walk(child, next_hw, next_cat)
+
+    walk(tree)
+    result = {}
+    cpu_temp = _pick_cpu_temp(cpu_temps)
+    if cpu_temp is not None:
+        result["cpu"] = {"temperature_c": cpu_temp}
+    gpu_data = _collect_lhm_gpu_metrics(gpu_sensors)
+    if gpu_data:
+        result["gpu"] = gpu_data
+    return result
+
+
+def _read_lhm_http():
+    if requests is None or not LHM_URL:
+        return None
+    try:
+        response = session.get(LHM_URL, timeout=(0.4, 0.8))
+        response.raise_for_status()
+        return _parse_lhm_http_tree(response.json())
+    except Exception as exc:
+        logger.debug("LHM HTTP unavailable: %s", exc)
+        return None
+
+
+def _read_lhm_wmi():
+    if sys.platform != "win32":
+        return None
+    try:
+        import pythoncom
+        import win32com.client
+    except Exception:
+        return None
+    initialized = False
+    try:
+        pythoncom.CoInitialize()
+        initialized = True
+        locator = win32com.client.Dispatch("WbemScripting.SWbemLocator")
+        services = None
+        for namespace in (r"root\LibreHardwareMonitor", r"root\OpenHardwareMonitor"):
+            try:
+                services = locator.ConnectServer(".", namespace)
+                break
+            except Exception:
+                continue
+        if services is None:
+            return None
+        hw_kinds = {}
+        for hw in services.ExecQuery("SELECT Identifier, Name, HardwareType FROM Hardware"):
+            ident = str(getattr(hw, "Identifier", "") or "")
+            name = str(getattr(hw, "Name", "") or "")
+            hw_type = str(getattr(hw, "HardwareType", "") or "")
+            kind = _classify_lhm_hardware(text=name, sensor_id=ident, hw_type=hw_type)
+            if ident and kind:
+                hw_kinds[ident] = kind
+        cpu_temps = []
+        gpu_sensors = []
+        for sensor in services.ExecQuery("SELECT Name, Parent, SensorType, Value FROM Sensor"):
+            parent = str(getattr(sensor, "Parent", "") or "")
+            kind = hw_kinds.get(parent) or _classify_lhm_hardware(sensor_id=parent)
+            if not kind:
+                continue
+            name = str(getattr(sensor, "Name", "") or "")
+            sensor_type = str(getattr(sensor, "SensorType", "") or "")
+            raw_val = getattr(sensor, "Value", None)
+            num_val = _parse_lhm_number(raw_val)
+            if num_val is None:
+                continue
+            if kind == "cpu" and sensor_type.lower() == "temperature":
+                cpu_temps.append((name, num_val))
+            elif kind == "gpu":
+                st_low = sensor_type.lower()
+                byte_val = int(num_val * 1024 * 1024) if st_low == "smalldata" else (
+                    int(num_val * 1024 * 1024 * 1024) if st_low == "data" else None
+                )
+                unit_hint = "%" if st_low in {"load", "control"} else (
+                    "°C" if st_low == "temperature" else ("W" if st_low == "power" else "")
+                )
+                gpu_sensors.append((sensor_type, name, f"{num_val} {unit_hint}".strip(), num_val, byte_val))
+        result = {}
+        cpu_temp = _pick_cpu_temp(cpu_temps)
+        if cpu_temp is not None:
+            result["cpu"] = {"temperature_c": cpu_temp}
+        gpu_data = _collect_lhm_gpu_metrics(gpu_sensors)
+        if gpu_data:
+            result["gpu"] = gpu_data
+        return result
+    except Exception as exc:
+        logger.debug("LHM WMI unavailable: %s", exc)
+        return None
+    finally:
+        services = None
+        locator = None
+        if initialized:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+
+
+def get_lhm_stats(force=False):
+    """Fetch CPU/GPU sensors from LibreHardwareMonitor HTTP or WMI with backoff."""
+    if not LHM_ENABLED:
+        return {}
+    now = time.monotonic()
+    cached_at = _lhm_cache.get("at")
+    if not force:
+        if cached_at is not None and now - cached_at < LHM_CACHE_TTL_S:
+            return _lhm_cache.get("data") or {}
+        if now < _lhm_cache.get("retry_after", 0.0):
+            return {}
+    data = _read_lhm_http()
+    if not data:
+        data = _read_lhm_wmi()
+    if data:
+        _lhm_cache["at"] = now
+        _lhm_cache["retry_after"] = 0.0
+        _lhm_cache["data"] = data
+        return data
+    _lhm_cache["at"] = None
+    _lhm_cache["retry_after"] = now + LHM_FAILURE_BACKOFF_S
+    _lhm_cache["data"] = {}
+    return {}
+
+
 def get_gpu_stats():
-    stats = _nvml_stats()
-    if stats:
-        return stats
-    gputil = _optional_import("GPUtil")
-    if gputil is not None:
-        try:
-            gpu = gputil.getGPUs()[0]
-            return {"usage_percent": round(float(gpu.load) * 100, 1), "temperature_c": float(gpu.temperature),
-                    "vram_used_bytes": None, "vram_total_bytes": None, "fan_percent": None, "power_watts": None}
-        except Exception as exc:
-            logger.debug("GPUtil unavailable: %s", exc)
+    global _gputil_retry_after
+    nvml = _nvml_stats()
+    if nvml:
+        if any(nvml.get(key) is None for key in ("fan_percent", "power_watts", "vram_used_bytes", "vram_total_bytes")):
+            lhm_gpu = get_lhm_stats().get("gpu") or {}
+            for key, value in lhm_gpu.items():
+                if nvml.get(key) is None and value is not None:
+                    nvml[key] = value
+        return nvml
+    lhm_gpu = get_lhm_stats().get("gpu") or {}
+    if lhm_gpu:
+        return {
+            "usage_percent": lhm_gpu.get("usage_percent"),
+            "temperature_c": lhm_gpu.get("temperature_c"),
+            "vram_used_bytes": lhm_gpu.get("vram_used_bytes"),
+            "vram_total_bytes": lhm_gpu.get("vram_total_bytes"),
+            "fan_percent": lhm_gpu.get("fan_percent"),
+            "power_watts": lhm_gpu.get("power_watts"),
+        }
+    now = time.monotonic()
+    if now >= _gputil_retry_after:
+        gputil = _optional_import("GPUtil")
+        if gputil is not None:
+            try:
+                gpus = gputil.getGPUs()
+                if gpus:
+                    gpu = gpus[0]
+                    return {"usage_percent": round(float(gpu.load) * 100, 1), "temperature_c": float(gpu.temperature),
+                            "vram_used_bytes": None, "vram_total_bytes": None, "fan_percent": None, "power_watts": None}
+            except Exception as exc:
+                logger.debug("GPUtil unavailable: %s", exc)
+        _gputil_retry_after = now + GPUTIL_COOLDOWN_S
     return {"usage_percent": None, "temperature_c": None, "vram_used_bytes": None,
             "vram_total_bytes": None, "fan_percent": None, "power_watts": None}
 
@@ -334,92 +645,12 @@ def _rate(counter_name, value, now):
     return round(max(0.0, value - old_value) / elapsed, 1) if elapsed > 0 else 0.0
 
 
-def _process_identity(process):
-    create_time_fn = getattr(process, "create_time", None)
-    if callable(create_time_fn):
-        try:
-            return (process.pid, create_time_fn())
-        except Exception:
-            pass
-    return (process.pid, None)
-
-
-def _update_process_stats(psutil, now):
-    """Amortize expensive Windows per-process CPU queries across sender cycles."""
-    global _cached_process_stats, _process_handles, _process_stats_by_pid
-    global _process_stats_cursor, _process_list_checked_at
-    if (
-        not _process_handles
-        or _process_list_checked_at is None
-        or now - _process_list_checked_at >= PROCESS_LIST_REFRESH_INTERVAL
-    ):
-        try:
-            existing_by_key = {
-                _process_identity(proc): proc for proc in _process_handles
-            }
-            refreshed = []
-            for process in psutil.process_iter(["name"]):
-                if getattr(process, "pid", None) == 0:
-                    continue
-                identity = _process_identity(process)
-                retained = existing_by_key.get(identity)
-                if retained is not None:
-                    if hasattr(retained, "info") and hasattr(process, "info"):
-                        retained.info = process.info
-                    refreshed.append(retained)
-                else:
-                    refreshed.append(process)
-            _process_handles = refreshed
-            live_pids = {process.pid for process in _process_handles}
-            _process_stats_by_pid = {
-                pid: stats for pid, stats in _process_stats_by_pid.items() if pid in live_pids
-            }
-            _process_stats_cursor %= max(1, len(_process_handles))
-            _process_list_checked_at = now
-        except Exception as exc:
-            logger.debug("Process list unavailable: %s", exc)
-            return _cached_process_stats
-
-    if not _process_handles:
-        _cached_process_stats = []
-        return _cached_process_stats
-
-    count = min(PROCESS_STATS_BATCH_SIZE, len(_process_handles))
-    for offset in range(count):
-        process = _process_handles[(_process_stats_cursor + offset) % len(_process_handles)]
-        try:
-            _process_stats_by_pid[process.pid] = {
-                "process": process,
-                "name": process.info.get("name") or "?",
-                "cpu_percent": round(float(process.cpu_percent(interval=None) or 0), 1),
-            }
-        except Exception:
-            _process_stats_by_pid.pop(process.pid, None)
-    _process_stats_cursor = (_process_stats_cursor + count) % len(_process_handles)
-
-    top = sorted(
-        _process_stats_by_pid.values(), key=lambda item: item["cpu_percent"], reverse=True
-    )[:5]
-    result = []
-    for item in top:
-        try:
-            memory_bytes = int(item["process"].memory_info().rss or 0)
-        except Exception:
-            memory_bytes = 0
-        result.append({
-            "name": item["name"],
-            "cpu_percent": item["cpu_percent"],
-            "memory_bytes": memory_bytes,
-        })
-    _cached_process_stats = result
-    return _cached_process_stats
-
-
 def get_system_stats():
     global _last_temperature_check, _cached_temperature
     psutil = _optional_import("psutil")
     if psutil is None:
-        return {"cpu": {"usage_percent": None, "temperature_c": None}, "memory": {}, "network": {},
+        lhm_cpu_temp = (get_lhm_stats().get("cpu") or {}).get("temperature_c")
+        return {"cpu": {"usage_percent": None, "temperature_c": lhm_cpu_temp}, "memory": {}, "network": {},
                 "disk": {}, "uptime_s": None, "top_processes": []}
     now = time.monotonic()
     try:
@@ -440,8 +671,11 @@ def get_system_stats():
                      "write_bytes_per_sec": _rate("disk_write", disk.write_bytes, now)}
     except Exception:
         disk_data = {"read_bytes_per_sec": None, "write_bytes_per_sec": None}
-    _update_process_stats(psutil, now)
-    if _last_temperature_check is None or now - _last_temperature_check >= TEMPERATURE_UPDATE_INTERVAL:
+    lhm_cpu_temp = (get_lhm_stats().get("cpu") or {}).get("temperature_c")
+    if lhm_cpu_temp is not None:
+        _cached_temperature = lhm_cpu_temp
+        _last_temperature_check = now
+    elif _last_temperature_check is None or now - _last_temperature_check >= TEMPERATURE_UPDATE_INTERVAL:
         _last_temperature_check = now
         _cached_temperature = _temperature_from_psutil(psutil)
     try:
@@ -450,7 +684,7 @@ def get_system_stats():
         uptime = None
     return {"cpu": {"usage_percent": get_cpu_usage(), "temperature_c": _cached_temperature},
             "memory": memory_data, "network": network, "disk": disk_data, "uptime_s": round(uptime, 1) if uptime is not None else None,
-            "top_processes": _cached_process_stats}
+            "top_processes": []}
 
 
 def _empty_media_info():
@@ -958,6 +1192,36 @@ def start_command_listener():
         return None
 
 
+def _current_http_host():
+    if _active_http_host != ESP32_IP and time.monotonic() >= _primary_host_retry_at:
+        return ESP32_IP
+    return _active_http_host
+
+
+def _record_http_success(host):
+    global _active_http_host, _http_failures, _primary_host_retry_at
+    if _active_http_host != host:
+        logger.info("Using HTTP host %s for CYD", host)
+    _active_http_host = host
+    _http_failures = 0
+    _primary_host_retry_at = 0.0
+
+
+def _record_http_failure(host):
+    global _active_http_host, _http_failures, _primary_host_retry_at
+    now = time.monotonic()
+    if host == ESP32_IP:
+        if ESP32_IP.lower() != MDNS_HOST:
+            _http_failures += 1
+            if _http_failures >= HTTP_FALLBACK_FAILURES or _active_http_host == MDNS_HOST:
+                if _active_http_host != MDNS_HOST:
+                    logger.info("Falling back to mDNS host %s after %d HTTP failures", MDNS_HOST, _http_failures)
+                _active_http_host = MDNS_HOST
+                _primary_host_retry_at = now + PRIMARY_HOST_RECHECK_S
+    elif host == MDNS_HOST and _active_http_host == MDNS_HOST:
+        _primary_host_retry_at = now + PRIMARY_HOST_RECHECK_S
+
+
 def _local_sender_address():
     global _sender_address_checked_at, _cached_sender_address
     now = time.monotonic()
@@ -967,9 +1231,10 @@ def _local_sender_address():
     ):
         return _cached_sender_address
     _sender_address_checked_at = now
+    target_host = _current_http_host()
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect((ESP32_IP, 1))
+            sock.connect((target_host, 1))
             _cached_sender_address = sock.getsockname()[0]
         return _cached_sender_address
     except Exception:
@@ -1128,14 +1393,17 @@ def refresh_device_capabilities(force=False):
                 return _device_capabilities
     if CONNECTION_MODE == "usb_only" or requests is None:
         return _device_capabilities
+    host = _current_http_host()
     try:
-        response = session.get(f"http://{ESP32_IP}/status", timeout=TELEMETRY_TIMEOUT)
+        response = session.get(f"http://{host}/status", timeout=TELEMETRY_TIMEOUT)
         response.raise_for_status()
         status = response.json()
         _device_capabilities = set(status.get("capabilities") or [])
         _device_artwork_id = status.get("cached_artwork_id") or None
+        _record_http_success(host)
     except Exception as exc:
         logger.debug("Capability discovery unavailable: %s", exc)
+        _record_http_failure(host)
         _capabilities_checked_at = None
     return _device_capabilities
 
@@ -1147,13 +1415,18 @@ def push_display_config(force=False):
         return False
     payload = {"version": TELEMETRY_VERSION, **_display_settings}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    digest = hashlib.sha256(encoded).hexdigest()
+    digest = config_manager.display_config_digest(_display_settings)
+    if not force and _display_config_hash is None:
+        persisted = config_manager.load_display_sync()
+        if persisted:
+            _display_config_hash = persisted
     if not force and digest == _display_config_hash:
         return True
     if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_display_config(payload)
             _display_config_hash = digest
+            config_manager.save_display_sync(digest)
             return True
         except Exception as exc:
             _select_wifi_after_usb_failure(exc)
@@ -1161,21 +1434,25 @@ def push_display_config(force=False):
                 return False
     if CONNECTION_MODE == "usb_only" or requests is None:
         return False
+    host = _current_http_host()
     headers = {"Content-Type": "application/json"}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
     try:
         response = session.put(
-            f"http://{ESP32_IP}/api/v2/display/config",
+            f"http://{host}/api/v2/display/config",
             data=encoded,
             headers=headers,
             timeout=TELEMETRY_TIMEOUT,
         )
         response.raise_for_status()
         _display_config_hash = digest
+        config_manager.save_display_sync(digest)
+        _record_http_success(host)
         return True
     except Exception as exc:
         logger.debug("Display configuration push failed: %s", exc)
+        _record_http_failure(host)
         return False
 
 
@@ -1203,12 +1480,13 @@ def send_artwork(media):
                 return False
     if CONNECTION_MODE == "usb_only" or requests is None:
         return False
+    host = _current_http_host()
     headers = {"Content-Type": "image/jpeg", "X-Artwork-ID": artwork_id}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
     try:
         response = session.post(
-            f"http://{ESP32_IP}/api/v2/media/artwork",
+            f"http://{host}/api/v2/media/artwork",
             data=artwork,
             headers=headers,
             timeout=(1.5, 6.0),
@@ -1216,10 +1494,12 @@ def send_artwork(media):
         response.raise_for_status()
         _last_artwork_id = artwork_id
         _device_artwork_id = artwork_id
+        _record_http_success(host)
         logger.info("Artwork cached by device: %s (%d bytes)", artwork_id[:8], len(artwork))
         return True
     except Exception as exc:
         logger.debug("Artwork send failed: %s", exc)
+        _record_http_failure(host)
         return False
 
 
@@ -1249,7 +1529,7 @@ def build_telemetry(system, gpu, media, weather=None):
         "network_tx_bytes_per_sec": network.get("send_bytes_per_sec"),
         "disk_read_bytes_per_sec": disk.get("read_bytes_per_sec"),
         "disk_write_bytes_per_sec": disk.get("write_bytes_per_sec"),
-        "top_processes": system.get("top_processes", []),
+        "top_processes": [],
     }
     gpu_wire = {
         "utilization_percent": gpu.get("usage_percent"),
@@ -1292,15 +1572,18 @@ def send_telemetry(payload):
             _select_wifi_after_usb_failure(exc)
     if CONNECTION_MODE == "usb_only":
         return False
+    host = _current_http_host()
     headers = {"Content-Type": "application/json"}
     if TELEMETRY_TOKEN:
         headers["Authorization"] = "Bearer " + TELEMETRY_TOKEN
     try:
-        response = session.post(f"http://{ESP32_IP}/api/v2/telemetry", json=payload, headers=headers, timeout=TELEMETRY_TIMEOUT)
+        response = session.post(f"http://{host}/api/v2/telemetry", json=payload, headers=headers, timeout=TELEMETRY_TIMEOUT)
         response.raise_for_status()
+        _record_http_success(host)
         return True
     except Exception as exc:
-        logger.warning("Telemetry send failed: %s", exc)
+        logger.warning("Telemetry send failed (%s): %s", host, exc)
+        _record_http_failure(host)
         return False
 
 

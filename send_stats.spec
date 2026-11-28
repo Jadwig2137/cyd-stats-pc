@@ -20,6 +20,10 @@ hiddenimports = [
     "winrt.windows.media",
     "winrt.windows.media.control",
     "winrt.windows.storage.streams",
+    "win32com",
+    "win32com.client",
+    "pythoncom",
+    "pywintypes",
 ]
 hiddenimports += collect_submodules("winrt")
 datas = collect_data_files("pykakasi") + [("config/settings.example.json", "config")]

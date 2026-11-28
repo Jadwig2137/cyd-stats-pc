@@ -22,12 +22,17 @@
     "units": "celsius",
     "refresh_minutes": 10
   },
+  "sensors": {
+    "lhm_enabled": true,
+    "lhm_url": "http://localhost:8085/data.json"
+  },
   "display": {
     "theme": "cyberpunk",
     "layout": "balanced",
     "animations": true,
     "reduced_motion": false,
     "brightness_mode": "auto",
+    "manual_brightness": 70,
     "alert_thresholds": {
       "cpu_percent": 90,
       "gpu_percent": 90,
