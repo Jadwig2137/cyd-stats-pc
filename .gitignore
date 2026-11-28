@@ -25,4 +25,5 @@ Thumbs.db
 
 # Local/generated files
 config/settings.json
+config/.display_sync.json
 src/config.local.h

@@ -1,6 +1,6 @@
 # CYD PC Stats v3.0
 
-CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, network and disk activity, weather, current media, album artwork, and historical trends.
+CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, temperatures, VRAM usage, network and disk activity, weather, current media, album artwork, and historical trends.
 
 The firmware and Windows sender use protocol v2. Newer features are capability-gated, so older v2 firmware can ignore optional media and display fields.
 
@@ -10,14 +10,16 @@ The firmware and Windows sender use protocol v2. Newer features are capability-g
 - Roboto Condensed smooth fonts embedded in firmware flash
 - Cyberpunk, Dark Neon, and Monochrome themes
 - Balanced, Performance, and Media home layouts
-- CPU, GPU, GPU temperature, memory, network, and disk telemetry
-- 60- or 300-second graphs with alert threshold markers
-- Windows SMTC media information, controls, progress, and 112×112 artwork
+- CPU (+ CPU temperature), GPU (+ GPU temperature), VRAM (`used / total`), memory, network, and disk telemetry
+- Optional LibreHardwareMonitor / OpenHardwareMonitor integration (HTTP `data.json` or WMI) for CPU temperature and NVIDIA/AMD/Intel GPU metrics
+- 60- or 300-second graphs with alert threshold markers, including a dual-trace CPU/GPU temperature graph
+- Windows SMTC media information, dynamic `PLAY`/`PAUSE` controls, progress, and 112×112 artwork
 - Automatic Japanese media-title romanization to Latin letters
 - Optional Open-Meteo weather data
-- Automatic or manual brightness, scheduled sleep, and telemetry timeout
+- Automatic or stepped manual brightness (`20%`–`100%`), scheduled sleep, and telemetry timeout
+- Non-clobbering display sync (`config/.display_sync.json`) plus **Sync from CYD** in the control panel
 - USB and OTA firmware updates
-- Selectable Wi-Fi, USB, or USB-preferred telemetry transport
+- Selectable Wi-Fi, USB, or USB-preferred telemetry transport with automatic `cyd-pc-stats.local` mDNS fallback
 - Windows control panel plus a standalone packaged sender
 
 Page navigation is immediate; there is no slide transition. The animation option controls short telemetry-value smoothing and alert pulses. Reduced Motion disables those effects.
@@ -42,17 +44,17 @@ The bottom bar always provides large Home, Trends, Media, and Settings touch tar
 
 Shows the most important PC readings at a glance. Choose one of three layouts:
 
-- **Balanced** combines telemetry, network/disk activity, weather, and media.
-- **Performance** gives the four main hardware readings more space.
-- **Media** prioritizes the current track and artwork while retaining compact stats.
+- **Balanced** combines CPU (+ CPU temp), GPU (+ GPU temp), VRAM (`used / total`), memory, network/disk activity, weather, and media.
+- **Performance** gives the four main hardware readings (CPU, GPU, VRAM, Memory) more space.
+- **Media** prioritizes the current track and artwork while retaining compact CPU, GPU, VRAM, and Memory cards.
 
 ### Trends
 
-Tap the upper part of the page to switch between 60- and 300-second windows. Tap the graph area to switch between hardware graphs and network/disk graphs.
+Tap the upper part of the page to switch between 60- and 300-second windows. Tap the graph area to switch between hardware graphs (CPU %, GPU %, dual CPU/GPU temperature, Memory %) and network/disk graphs.
 
 ### Media
 
-Shows album artwork, title, artist, album, playback state, and progress. Previous, play/pause, and next commands are sent back to the Windows sender.
+Shows album artwork, title, artist, album, playback state, and progress. Previous, dynamic `PLAY`/`PAUSE`, and next commands are sent back to the Windows sender.
 
 Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. This is pronunciation-oriented romanization, not translation.
 
@@ -60,11 +62,11 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** theme, home layout, value smoothing, reduced motion, brightness mode, and trend window
+- **Display:** theme, home layout, value smoothing, reduced motion, brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`), and trend window (`60`/`300` seconds)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
-- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`)
+- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode)
 
-Changes made on the device are stored in ESP32 NVS. When the PC sender starts, it pushes the display section from `config/settings.json` to capable firmware, so the PC configuration becomes authoritative again.
+Changes made on the device are stored in ESP32 NVS. To preserve touchscreen edits across sender restarts, `send_stats.py` tracks the last pushed `display` configuration digest in `config/.display_sync.json` and only re-pushes `display` when `config/settings.json` changes. Use **Sync from CYD** in `pc_app.py` to pull on-device display settings back into `config/settings.json`.
 
 ## First-time setup
 
@@ -76,7 +78,7 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install platformio
 ```
 
-If `.venv` was moved or its base Python interpreter was removed, recreate it with `py -m venv --clear .venv` before running the `pip install` commands above.
+If `.venv` was moved or its base Python interpreter was removed, recreate it with `py -m venv --clear .venv` before running the `pip install` commands above. (`requirements.txt` includes `pywin32` on Windows for optional LibreHardwareMonitor/OpenHardwareMonitor WMI fallback.)
 
 Create the local configuration:
 
@@ -97,20 +99,29 @@ The connection choices are:
 - **USB only** sends all live data over the COM port and turns the CYD Wi-Fi radio off. USB firmware upload remains available, but OTA and `/status` are unavailable.
 - **USB preferred, Wi-Fi backup** uses USB whenever the framed serial handshake succeeds, falls back to Wi-Fi after an unplug or transfer failure, and switches back automatically after reconnection.
 
-The app detects common CH340, CH9102, and CP210x bridges. Leave the port at **auto**, or select a specific `COM` port if more than one CYD-like adapter is connected. Existing configurations without a connection section continue in Wi-Fi-only mode.
+The app detects common CH340, CH9102, and CP210x bridges. Leave the port at **auto**, or select a specific `COM` port if more than one CYD-like adapter is connected. Existing configurations without a connection section continue in Wi-Fi-only mode. If Wi-Fi telemetry fails 3 consecutive times against `esp32.ip`, the sender falls back to `cyd-pc-stats.local` (mDNS) and periodically rechecks the primary IP.
 
 The default Warsaw/Poland time rule is `CET-1CEST,M3.5.0,M10.5.0/3`, which handles daylight-saving changes automatically. Weather is optional and uses a human-readable location such as `Warsaw, Poland`.
 
-An example display section is:
+### Sensors (LibreHardwareMonitor / OpenHardwareMonitor)
+
+Windows does not expose CPU temperatures through `psutil`, and NVML only covers NVIDIA GPUs. When `sensors.lhm_enabled` is `true` (default), `send_stats.py` reads CPU temperature and vendor-agnostic GPU metrics (NVIDIA, AMD, Intel) from LibreHardwareMonitor/OpenHardwareMonitor's HTTP web server (`sensors.lhm_url`, default `http://localhost:8085/data.json`) and falls back to WMI (`root\LibreHardwareMonitor` / `root\OpenHardwareMonitor`) with a 15-second failure backoff when unavailable. Per-process CPU/RSS `top_processes` polling is disabled (`"top_processes": []` is kept in telemetry for wire compatibility).
+
+An example sensors and display section is:
 
 ```json
 {
+  "sensors": {
+    "lhm_enabled": true,
+    "lhm_url": "http://localhost:8085/data.json"
+  },
   "display": {
     "theme": "cyberpunk",
     "layout": "balanced",
     "animations": true,
     "reduced_motion": false,
     "brightness_mode": "auto",
+    "manual_brightness": 70,
     "alert_thresholds": {
       "cpu_percent": 90,
       "gpu_percent": 90,
@@ -159,7 +170,7 @@ Build the standalone Windows executable with:
 
 The result is `dist\send_stats.exe`. Source changes do not affect this executable until it is rebuilt. Runtime messages are written to rotating `esp32_stats.log` files beside the launched sender.
 
-The executable includes the Japanese romanization dictionaries; keep the generated EXE intact rather than copying files out of its temporary runtime directory.
+The executable includes the Japanese romanization dictionaries and `config/settings.example.json`; keep the generated EXE intact rather than copying files out of its temporary runtime directory.
 
 ## Build and upload firmware
 
@@ -197,14 +208,14 @@ $env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
 The firmware exposes these local-network endpoints:
 
 - `GET /` — basic HTML device version summary
-- `GET /status` — firmware, capabilities, IP, RSSI, heap, display, and artwork-decoder diagnostics without secrets
+- `GET /status` — firmware, capabilities, IP, RSSI, heap, display config (`display` object), and artwork-decoder/performance diagnostics without secrets
 - `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
 - `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
 - `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
 
-The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters. Existing v2 senders can ignore this object and remain compatible with v3 firmware.
+The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3 firmware.
 
 The sender checks `/status` before using optional endpoints. Artwork is obtained from Windows SMTC, cropped to 112×112, JPEG-encoded, hashed, and sent only when its hash changes or the device cache is missing it.
 
@@ -230,7 +241,7 @@ A successful source build does not prove physical display behavior. With the sen
 .\.venv\Scripts\python.exe scripts\device_acceptance.py
 ```
 
-Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls, both trend windows, brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
+Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls (`PLAY`/`PAUSE`), both trend windows, stepped manual brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
 
 For USB hardware acceptance, first select a USB-capable mode and save it in `pc_app.py`, then run:
 
@@ -238,7 +249,7 @@ For USB hardware acceptance, first select a USB-capable mode and save it in `pc_
 .\.venv\Scripts\python.exe scripts\usb_acceptance.py
 ```
 
-After that passes, run the normal sender and verify touchscreen Previous, Play/Pause, and Next. For **USB preferred**, unplug USB while the CYD remains powered to verify Wi-Fi fallback, then reconnect it and confirm the log returns to USB. For **USB only**, `/status` should be unreachable and the Device page should report `USB  usb_only` once telemetry arrives (`RECONNECTING  usb_only` before the first frame).
+After that passes, run the normal sender and verify touchscreen Previous, Play/Pause, and Next. For **USB preferred**, unplug USB while the CYD remains powered to verify Wi-Fi fallback, then reconnect it and confirm the log returns to USB. For **USB only**, `/status` should be unreachable and the Device page should report `USB  usb_only` once telemetry arrives (`RECONNECTING  usb_only` before the first frame) and `KB // OTA OFF`.
 
 Current build and device evidence is recorded in [docs/verification.md](docs/verification.md).
 

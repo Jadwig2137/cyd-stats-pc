@@ -2,6 +2,7 @@ import importlib.util
 import io
 import logging
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest import mock
 
 from PIL import Image
 
+import config_manager
 import send_stats
 
 
@@ -67,14 +69,12 @@ class SenderProtocolTests(unittest.TestCase):
             def close(self):
                 return None
 
-        # Zero-size stream must still be closed
         zero_stream = mock.Mock(size=0)
         thumb = mock.Mock()
         thumb.open_read_async.return_value = FakeOp(zero_stream)
         self.assertEqual(send_stats._read_media_thumbnail_sync(thumb, mock.Mock(), async_status), (None, None))
         zero_stream.close.assert_called_once()
 
-        # >2MB thumbnail is rejected without creating DataReader or truncating
         big_stream = mock.Mock(size=2 * 1024 * 1024 + 1)
         thumb.open_read_async.return_value = FakeOp(big_stream)
         reader_cls = mock.Mock()
@@ -82,7 +82,6 @@ class SenderProtocolTests(unittest.TestCase):
         reader_cls.assert_not_called()
         big_stream.close.assert_called_once()
 
-        # Exceptions during load_async still close both DataReader and stream
         err_stream = mock.Mock(size=64)
         thumb.open_read_async.return_value = FakeOp(err_stream)
         reader_instance = mock.MagicMock()
@@ -137,6 +136,32 @@ class SenderProtocolTests(unittest.TestCase):
             self.assertFalse(send_stats.send_telemetry({"version": 2}))
         fake_session.post.assert_not_called()
 
+    def test_mdns_fallback_switches_after_three_failures_and_rechecks_primary(self):
+        fake_session = mock.Mock()
+        fake_session.post.side_effect = OSError("unreachable")
+        with mock.patch.object(send_stats, "ESP32_IP", "192.168.1.22"), mock.patch.object(
+            send_stats, "_active_http_host", "192.168.1.22"
+        ), mock.patch.object(send_stats, "_http_failures", 0), mock.patch.object(
+            send_stats, "_primary_host_retry_at", 0.0
+        ), mock.patch.object(send_stats, "CONNECTION_MODE", "wifi_only"), mock.patch.object(
+            send_stats, "session", fake_session
+        ), mock.patch.object(
+            send_stats.time, "monotonic", return_value=100.0
+        ):
+            for _ in range(3):
+                self.assertFalse(send_stats.send_telemetry({"version": 2}))
+            self.assertEqual(send_stats._current_http_host(), send_stats.MDNS_HOST)
+
+            with mock.patch.object(send_stats.time, "monotonic", return_value=161.0):
+                self.assertEqual(send_stats._current_http_host(), "192.168.1.22")
+                ok_resp = mock.Mock()
+                ok_resp.raise_for_status.return_value = None
+                fake_session.post.side_effect = None
+                fake_session.post.return_value = ok_resp
+                self.assertTrue(send_stats.send_telemetry({"version": 2}))
+            self.assertEqual(send_stats._active_http_host, "192.168.1.22")
+            self.assertEqual(send_stats._http_failures, 0)
+
     def test_artwork_is_resized_bounded_jpeg_with_stable_hash(self):
         source = io.BytesIO()
         Image.new("RGB", (640, 480), (230, 20, 90)).save(source, format="PNG")
@@ -175,7 +200,7 @@ class SenderProtocolTests(unittest.TestCase):
             self.assertEqual(send_stats._local_sender_address(), "192.168.1.10")
         fake_sock.__exit__.assert_called_once()
 
-    def test_capability_negotiation_gates_optional_endpoints(self):
+    def test_capability_negotiation_and_non_clobbering_display_sync(self):
         class Response:
             def raise_for_status(self):
                 return None
@@ -195,35 +220,59 @@ class SenderProtocolTests(unittest.TestCase):
                 return Response()
 
         fake = Session()
-        with mock.patch.object(send_stats, "session", fake), mock.patch.object(
-            send_stats, "requests", object()
-        ), mock.patch.object(send_stats, "CONNECTION_MODE", "wifi_only"), mock.patch.object(
-            send_stats, "_connect_usb", return_value=None
-        ), mock.patch.object(
-            send_stats, "_active_transport", "wifi"
-        ), mock.patch.object(send_stats, "_serial_transport", None), mock.patch.object(
-            send_stats, "_device_capabilities", set()
-        ), mock.patch.object(
-            send_stats, "_capabilities_checked_at", None
-        ), mock.patch.object(
-            send_stats, "_display_config_hash", None
-        ):
-            self.assertIn("media_artwork", send_stats.refresh_device_capabilities(force=True))
-            self.assertTrue(send_stats.push_display_config(force=True))
-            self.assertTrue(send_stats.push_display_config())
-            self.assertEqual(fake.puts, 1)
+        display_cfg = dict(config_manager.default_settings()["display"])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sync_file = Path(tmpdir) / ".display_sync.json"
+            with mock.patch.object(config_manager, "DISPLAY_SYNC_PATH", sync_file), mock.patch.object(
+                send_stats, "_display_settings", display_cfg
+            ), mock.patch.object(send_stats, "session", fake), mock.patch.object(
+                send_stats, "requests", object()
+            ), mock.patch.object(send_stats, "CONNECTION_MODE", "wifi_only"), mock.patch.object(
+                send_stats, "_connect_usb", return_value=None
+            ), mock.patch.object(
+                send_stats, "_active_transport", "wifi"
+            ), mock.patch.object(send_stats, "_serial_transport", None), mock.patch.object(
+                send_stats, "_device_capabilities", set()
+            ), mock.patch.object(
+                send_stats, "_capabilities_checked_at", None
+            ), mock.patch.object(
+                send_stats, "_display_config_hash", None
+            ):
+                self.assertIn("media_artwork", send_stats.refresh_device_capabilities(force=True))
+                self.assertTrue(send_stats.push_display_config(force=True))
+                self.assertEqual(fake.puts, 1)
+                self.assertTrue(sync_file.exists())
+
+                # Simulate sender restart (_display_config_hash reset to None): skips push
+                send_stats._display_config_hash = None
+                self.assertTrue(send_stats.push_display_config(force=False))
+                self.assertEqual(fake.puts, 1)
+
+                # Changing display settings triggers push and updates sync file
+                changed = dict(display_cfg, theme="monochrome")
+                with mock.patch.object(send_stats, "_display_settings", changed):
+                    self.assertTrue(send_stats.push_display_config(force=False))
+                self.assertEqual(fake.puts, 2)
+                self.assertEqual(
+                    config_manager.load_display_sync(sync_file),
+                    config_manager.display_config_digest(changed),
+                )
 
     def test_push_display_config_uses_usb_transport_when_connected(self):
         usb = mock.Mock(connected=True)
         usb.status.return_value = {"capabilities": ["display_config"]}
-        with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_only"), mock.patch.object(
-            send_stats, "_connect_usb", return_value=usb
-        ), mock.patch.object(send_stats, "_active_transport", "usb"), mock.patch.object(
-            send_stats, "_serial_transport", usb
-        ), mock.patch.object(send_stats, "_device_capabilities", set()), mock.patch.object(
-            send_stats, "_capabilities_checked_at", None
-        ), mock.patch.object(send_stats, "_display_config_hash", None):
-            self.assertTrue(send_stats.push_display_config(force=True))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sync_file = Path(tmpdir) / ".display_sync.json"
+            with mock.patch.object(config_manager, "DISPLAY_SYNC_PATH", sync_file), mock.patch.object(
+                send_stats, "CONNECTION_MODE", "usb_only"
+            ), mock.patch.object(
+                send_stats, "_connect_usb", return_value=usb
+            ), mock.patch.object(send_stats, "_active_transport", "usb"), mock.patch.object(
+                send_stats, "_serial_transport", usb
+            ), mock.patch.object(send_stats, "_device_capabilities", set()), mock.patch.object(
+                send_stats, "_capabilities_checked_at", None
+            ), mock.patch.object(send_stats, "_display_config_hash", None):
+                self.assertTrue(send_stats.push_display_config(force=True))
         usb.send_display_config.assert_called_once()
 
     def test_artwork_is_resent_when_device_cache_was_lost(self):

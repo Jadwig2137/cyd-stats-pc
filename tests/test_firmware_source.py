@@ -10,6 +10,15 @@ class FirmwareSourceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = (ROOT / "src" / "main.ino").read_text(encoding="utf-8")
         cls.scheduler_source = (ROOT / "src" / "render_scheduler.h").read_text(encoding="utf-8")
+        cls.platformio_source = (ROOT / "platformio.ini").read_text(encoding="utf-8")
+
+    def test_platformio_trims_irremote_to_nec(self):
+        self.assertIn("-D_IR_ENABLE_DEFAULT_=false", self.platformio_source)
+        self.assertIn("-DSEND_NEC=true", self.platformio_source)
+
+    def test_top_processes_dropped_from_telemetry_struct_and_parser(self):
+        self.assertNotIn("topProcesses", self.source)
+        self.assertNotIn('system["top_processes"]', self.source)
 
     def test_http_server_state_cannot_skip_late_wifi_startup(self):
         self.assertIn("bool serverStarted = false;", self.source)
@@ -68,6 +77,31 @@ class FirmwareSourceTests(unittest.TestCase):
             "uint32_t averageRenderMs()",
         ):
             self.assertIn(symbol, self.scheduler_source)
+
+    def test_vram_cards_cpu_gpu_temp_and_dual_temp_trends(self):
+        self.assertIn("String formatMemoryGb(uint64_t bytes)", self.source)
+        self.assertIn('drawMetricCard(163, 33, 75, 52, "VRAM", vramValueLabel(), vramPercent()', self.source)
+        self.assertIn("tempRightLabel(displayed.cpuTemp)", self.source)
+        self.assertIn("tempRightLabel(displayed.gpuTemp)", self.source)
+        self.assertIn("displayed.cpuTemp = approach(", self.source)
+        self.assertIn("cpuTempHistory[HISTORY_SIZE]", self.source)
+        self.assertIn("cpuTempHistory[historyHead] = stats.cpuTemp;", self.source)
+        self.assertIn("void drawDualTempGraph(int y)", self.source)
+        self.assertIn("drawDualTempGraph(120);", self.source)
+
+    def test_manual_brightness_dynamic_play_pause_ota_off_and_status_display(self):
+        self.assertIn("uint8_t manualBrightness = 70;", self.source)
+        self.assertIn('"manualBright"', self.source)
+        self.assertIn('doc["manual_brightness"]', self.source)
+        self.assertIn('doc["trend_seconds"]', self.source)
+        self.assertIn('"MANUAL " + String(displayConfig.manualBrightness) + "%"', self.source)
+        self.assertIn('media.playing ? "PAUSE" : "PLAY"', self.source)
+        self.assertIn("{ drawMediaDetails(); drawMediaControls(); }", self.source)
+        self.assertIn('" KB // OTA OFF" : " KB // OTA READY"', self.source)
+        self.assertIn('doc.createNestedObject("display")', self.source)
+        self.assertIn('display["manual_brightness"] = displayConfig.manualBrightness;', self.source)
+        self.assertIn('display["trend_seconds"] = displayConfig.trendSeconds;', self.source)
+        self.assertIn("DynamicJsonDocument doc(3072);", self.source)
 
     def test_status_exposes_additive_performance_diagnostics(self):
         self.assertIn('doc.createNestedObject("performance")', self.source)

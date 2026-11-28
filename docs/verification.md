@@ -1,6 +1,19 @@
 # Verification snapshot
 
-## Latest host & firmware build verification (2026-11-28)
+## Phase 2 host, firmware & EXE verification (2026-11-28)
+
+Verified on 2026-11-28 via `.\scripts\verify.ps1` and `.\dist\send_stats.exe --self-test` using Python 3.14.8, PlatformIO Core 6.2.0, Espressif32 7.0.1, Arduino-ESP32 2.0.17, TFT_eSPI 2.5.43, ElegantOTA 3.1.7, ArduinoJson 6.21.6, IRremoteESP8266 2.9.0, and TJpg_Decoder 1.1.0:
+
+- `py_compile` passed for `config_manager.py`, `device_transport.py`, `pc_app.py`, `send_stats.py`, `scripts\device_acceptance.py`, `scripts\usb_acceptance.py`, and `tools\generate_fonts.py`.
+- Host unit tests: **87 tests passed** (`unittest discover -s tests -p "test_*.py" -v`, `0.512s`, `OK`), adding Phase 2 coverage for trimmed NEC-only `IRremoteESP8266`, `top_processes` removal, VRAM & CPU/GPU temp Home cards + dual-temp Trends, stepped manual brightness, dynamic `PLAY`/`PAUSE`, `OTA OFF`, `/status` `display` export, LHM HTTP/WMI parsing + 15 s backoff + NVML/LHM merge + `GPUtil` 30 s cooldown, non-clobbering `.display_sync.json` sync, `Sync from CYD`, and `cyd-pc-stats.local` mDNS fallback.
+- Firmware build (`cyd-2432s028`): **SUCCESS** (`9.27s`).
+  - RAM: 67,312 / 327,680 bytes (20.5%).
+  - Application flash: 1,350,433 / 1,966,080 bytes (68.7%).
+  - `.pio/build/cyd-2432s028/firmware.bin`: 1,357,008 bytes; SHA-256 `F1D7670D75CF9CCA07CA7D76464A8DB78C974C95530DEF17711019ABD3D9A9E9`.
+- Packaged sender (`dist\send_stats.exe`): `38,362,191` bytes; SHA-256 `D4F2819DDEA2CBD5BF2A6A11F79F7A9D84C8C22E42B9BF5A1B6F35D7F45DDB51`; `.\dist\send_stats.exe --self-test` exited `0`.
+- Pending after Phase 2 edits: physical CYD flashing + `scripts\device_acceptance.py` / `scripts\usb_acceptance.py` and live Windows `NPSMSvc`/SMTC + LHM hardware soak verification.
+
+## Phase 1 host & firmware build verification (2026-11-28)
 
 Verified on 2026-11-28 via `.\scripts\verify.ps1` using Python 3.14.8 (fallback because `.venv` points to an absent interpreter), PlatformIO Core 6.2.0, Espressif32 7.0.1, Arduino-ESP32 2.0.17, TFT_eSPI 2.5.43, ElegantOTA 3.1.7, ArduinoJson 6.21.6, IRremoteESP8266 2.9.0, and TJpg_Decoder 1.1.0:
 

@@ -1,8 +1,10 @@
 import json
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 if "customtkinter" not in sys.modules:
@@ -57,11 +59,14 @@ def _build_headless_panel(settings=None):
     panel.weather_location_var = FakeVar("Warsaw, Poland")
     panel.weather_units_var = FakeVar("celsius")
     panel.weather_refresh_var = FakeVar("10")
+    panel.lhm_enabled_var = FakeVar(True)
+    panel.lhm_url_var = FakeVar("http://localhost:8085/data.json")
     panel.theme_var = FakeVar("cyberpunk")
     panel.layout_var = FakeVar("balanced")
     panel.animations_var = FakeVar(True)
     panel.reduced_motion_var = FakeVar(False)
     panel.brightness_mode_var = FakeVar("auto")
+    panel.manual_brightness_var = FakeVar("70")
     panel.cpu_alert_var = FakeVar("90")
     panel.gpu_alert_var = FakeVar("90")
     panel.temp_alert_var = FakeVar("75")
@@ -111,10 +116,12 @@ class PcAppCommandTests(unittest.TestCase):
         self.assertEqual(pc_app.sender_run_command()[-1], "send_stats.py")
         self.assertIn("PyInstaller", pc_app.sender_exe_build_command())
 
-    def test_load_fields_handles_bad_offsets_and_tokens(self):
+    def test_load_fields_handles_bad_ints_tokens_lhm_and_manual_brightness(self):
         settings = config_manager.default_settings()
         settings["time"]["gmt_offset_sec"] = True
         settings["time"]["daylight_offset_sec"] = "not-an-int"
+        settings["sensors"] = {"lhm_enabled": False, "lhm_url": "http://127.0.0.1:9000/data.json"}
+        settings["display"]["manual_brightness"] = 40
         settings["security"] = {
             "telemetry_token": "tok-1234567890123456",
             "media_control_token": "med-1234567890123456",
@@ -124,14 +131,22 @@ class PcAppCommandTests(unittest.TestCase):
             panel._load_fields()
         self.assertEqual(panel.gmt_offset_var.get(), "3600")
         self.assertEqual(panel.daylight_offset_var.get(), "0")
+        self.assertEqual(panel.lhm_enabled_var.get(), False)
+        self.assertEqual(panel.lhm_url_var.get(), "http://127.0.0.1:9000/data.json")
+        self.assertEqual(panel.manual_brightness_var.get(), "40")
         self.assertEqual(panel.telemetry_token_var.get(), "tok-1234567890123456")
         self.assertEqual(panel.media_token_var.get(), "med-1234567890123456")
 
-    def test_settings_from_fields_auto_generates_distinct_tokens_when_blank(self):
+    def test_settings_from_fields_reads_lhm_manual_brightness_and_auto_tokens(self):
         panel = _build_headless_panel()
+        panel.lhm_enabled_var.set(False)
+        panel.lhm_url_var.set("http://localhost:8086/data.json")
+        panel.manual_brightness_var.set("80")
         panel.telemetry_token_var.set("")
         panel.media_token_var.set("")
         result = panel._settings_from_fields()
+        self.assertEqual(result["sensors"], {"lhm_enabled": False, "lhm_url": "http://localhost:8086/data.json"})
+        self.assertEqual(result["display"]["manual_brightness"], 80)
         tel = result["security"]["telemetry_token"]
         med = result["security"]["media_control_token"]
         self.assertGreaterEqual(len(tel), config_manager.MIN_TOKEN_LENGTH)
@@ -187,6 +202,77 @@ class PcAppCommandTests(unittest.TestCase):
         msg_type, payload = panel.command_queue.get_nowait()
         self.assertEqual(msg_type, "error")
         self.assertIn("timeout", payload)
+
+    def test_sync_from_cyd_worker_and_apply_synced_display(self):
+        settings = config_manager.default_settings()
+        settings["wifi"] = {"ssid": "HomeWiFi", "password": "secret-password"}
+        settings["security"] = {
+            "telemetry_token": "telemetry-token-12345",
+            "media_control_token": "media-control-token-12345",
+        }
+        panel = _build_headless_panel(settings)
+        device_display = {
+            "theme": "monochrome",
+            "layout": "media",
+            "animations": False,
+            "reduced_motion": True,
+            "brightness_mode": "manual",
+            "manual_brightness": 60,
+            "trend_seconds": 60,
+            "alert_thresholds": {"cpu_percent": 85, "gpu_percent": 80, "gpu_temperature_c": 70, "memory_percent": 88},
+            "sleep": {"enabled": True, "start": "22:30", "end": "06:30"},
+        }
+
+        with mock.patch.object(panel, "_fetch_device_status", return_value={"display": device_display}):
+            panel._sync_from_cyd_worker("wifi_only", "tok", "auto", "192.168.1.22")
+        self.assertEqual(panel.command_queue.get_nowait(), ("sync_display", device_display))
+        self.assertEqual(panel.command_queue.get_nowait(), ("done", 0))
+
+        with mock.patch.object(panel, "_fetch_device_status", return_value={"firmware": "2.5.0"}):
+            panel._sync_from_cyd_worker("wifi_only", "tok", "auto", "192.168.1.22")
+        err_type, err_msg = panel.command_queue.get_nowait()
+        self.assertEqual(err_type, "error")
+        self.assertIn("display", err_msg)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            settings_file = root / "config" / "settings.json"
+            header_file = root / "src" / "config.local.h"
+            sync_file = root / "config" / ".display_sync.json"
+            running_proc = mock.Mock()
+            running_proc.poll.return_value = None
+            running_proc.stdout = None
+            panel.sender_process = running_proc
+            restarted_proc = mock.Mock()
+            restarted_proc.poll.return_value = None
+
+            real_save = config_manager.save_settings
+
+            def _save_to_temp(candidate):
+                real_save(candidate, settings_file, header_file)
+
+            with mock.patch.object(config_manager, "SETTINGS_PATH", settings_file), mock.patch.object(
+                config_manager, "FIRMWARE_HEADER_PATH", header_file
+            ), mock.patch.object(config_manager, "DISPLAY_SYNC_PATH", sync_file), mock.patch.object(
+                pc_app.config_manager, "save_settings", side_effect=_save_to_temp
+            ), mock.patch.object(
+                pc_app.device_transport, "serial_ports", return_value=[]
+            ), mock.patch.object(
+                pc_app.subprocess, "Popen", return_value=restarted_proc
+            ):
+                panel._apply_synced_display(device_display)
+
+            saved = json.loads(settings_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["display"]["theme"], "monochrome")
+            self.assertEqual(saved["display"]["manual_brightness"], 60)
+            self.assertEqual(saved["display"]["trend_seconds"], 60)
+            self.assertEqual(panel.theme_var.get(), "monochrome")
+            self.assertEqual(panel.manual_brightness_var.get(), "60")
+            self.assertEqual(
+                config_manager.load_display_sync(sync_file),
+                config_manager.display_config_digest(saved["display"]),
+            )
+            running_proc.terminate.assert_called_once()
 
 
 if __name__ == "__main__":

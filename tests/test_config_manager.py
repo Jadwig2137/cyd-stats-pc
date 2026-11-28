@@ -53,6 +53,46 @@ class ConfigManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "display.layout"):
             config_manager.validate_settings(settings)
 
+    def test_validates_sensors_manual_brightness_and_trend_seconds(self):
+        settings = valid_settings()
+        settings["sensors"] = {"lhm_enabled": True, "lhm_url": "https://127.0.0.1:8085/data.json"}
+        settings["display"]["manual_brightness"] = 20
+        settings["display"]["trend_seconds"] = 60
+        config_manager.validate_settings(settings)
+
+        settings["sensors"]["lhm_url"] = ""
+        config_manager.validate_settings(settings)
+
+        for bad_url in ("ftp://localhost/data.json", "localhost:8085/data.json"):
+            bad = valid_settings()
+            bad["sensors"]["lhm_url"] = bad_url
+            with self.assertRaisesRegex(ValueError, "sensors.lhm_url"):
+                config_manager.validate_settings(bad)
+
+        for bad_mb in (19, 101, True):
+            bad = valid_settings()
+            bad["display"]["manual_brightness"] = bad_mb
+            with self.assertRaisesRegex(ValueError, "manual_brightness"):
+                config_manager.validate_settings(bad)
+
+        bad_ts = valid_settings()
+        bad_ts["display"]["trend_seconds"] = 120
+        with self.assertRaisesRegex(ValueError, "trend_seconds"):
+            config_manager.validate_settings(bad_ts)
+
+    def test_display_sync_digest_and_round_trip(self):
+        display = valid_settings()["display"]
+        digest1 = config_manager.display_config_digest(display)
+        digest2 = config_manager.display_config_digest({**display, "theme": "monochrome"})
+        self.assertNotEqual(digest1, digest2)
+        with tempfile.TemporaryDirectory() as directory:
+            sync_file = config_manager.display_sync_path(Path(directory) / "settings.json")
+            self.assertIsNone(config_manager.load_display_sync(sync_file))
+            self.assertTrue(config_manager.save_display_sync(digest1, sync_file))
+            self.assertEqual(config_manager.load_display_sync(sync_file), digest1)
+            sync_file.write_text("{corrupt", encoding="utf-8")
+            self.assertIsNone(config_manager.load_display_sync(sync_file))
+
     def test_rejects_bad_threshold_and_sleep_time(self):
         settings = valid_settings()
         settings["display"]["alert_thresholds"]["cpu_percent"] = 101
