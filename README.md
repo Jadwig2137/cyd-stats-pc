@@ -62,7 +62,7 @@ Settings are split into three tabs so every option fits on the screen:
 
 - **Display:** theme, home layout, value smoothing, reduced motion, brightness mode, and trend window
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
-- **Device:** scheduled sleep, start/end times, IP and Wi-Fi signal, firmware version, free memory, and OTA status
+- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`)
 
 Changes made on the device are stored in ESP32 NVS. When the PC sender starts, it pushes the display section from `config/settings.json` to capable firmware, so the PC configuration becomes authoritative again.
 
@@ -76,6 +76,8 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install platformio
 ```
 
+If `.venv` was moved or its base Python interpreter was removed, recreate it with `py -m venv --clear .venv` before running the `pip install` commands above.
+
 Create the local configuration:
 
 ```powershell
@@ -87,7 +89,7 @@ This generates two ignored files:
 - `config/settings.json` for the Windows programs
 - `src/config.local.h` for the firmware
 
-Choose a connection mode in the control panel and enter two different security tokens of at least 16 characters. Wi-Fi details and the CYD IP are required for **Wi-Fi only** and **USB preferred, Wi-Fi backup**, but optional for **USB only**. Do not commit either generated file.
+Choose a connection mode in the control panel and enter (or generate) two different security tokens of at least 16 characters. Wi-Fi details and the CYD IP are required for **Wi-Fi only** and **USB preferred, Wi-Fi backup**, but optional for **USB only**. Do not commit either generated file.
 
 The connection choices are:
 
@@ -155,13 +157,13 @@ Build the standalone Windows executable with:
 .\.venv\Scripts\python.exe -m PyInstaller --clean send_stats.spec
 ```
 
-The result is `dist\send_stats.exe`. Source changes do not affect this executable until it is rebuilt. Runtime messages are written to `esp32_stats.log` beside the launched sender.
+The result is `dist\send_stats.exe`. Source changes do not affect this executable until it is rebuilt. Runtime messages are written to rotating `esp32_stats.log` files beside the launched sender.
 
 The executable includes the Japanese romanization dictionaries; keep the generated EXE intact rather than copying files out of its temporary runtime directory.
 
 ## Build and upload firmware
 
-Run the complete host verification and firmware build:
+Run the complete host verification and firmware build (`verify.ps1` uses `.venv` when valid and falls back to `py -3.14` / `py -3` / `python`):
 
 ```powershell
 .\scripts\verify.ps1
@@ -170,7 +172,7 @@ Run the complete host verification and firmware build:
 The equivalent individual commands are:
 
 ```powershell
-.\.venv\Scripts\python.exe -m py_compile config_manager.py pc_app.py send_stats.py tools\generate_fonts.py
+.\.venv\Scripts\python.exe -m py_compile config_manager.py device_transport.py pc_app.py send_stats.py scripts\device_acceptance.py scripts\usb_acceptance.py tools\generate_fonts.py
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
 $env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
 .\.venv\Scripts\platformio.exe run -e cyd-2432s028
@@ -183,21 +185,24 @@ $env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
 .\.venv\Scripts\platformio.exe run -e cyd-2432s028 -t upload --upload-port COM7
 ```
 
-After the first USB flash, OTA upload is also available:
+After the first USB flash, OTA upload is also available. When `security.telemetry_token` is configured, both `ArduinoOTA` and `ElegantOTA` (username `admin`) require it as the OTA password (`pc_app.py` passes `--upload-flags=--auth=<telemetry_token>` automatically):
 
 ```powershell
 $env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
-.\.venv\Scripts\platformio.exe run -e cyd-2432s028-ota -t upload --upload-port 192.168.1.22
+.\.venv\Scripts\platformio.exe run -e cyd-2432s028-ota -t upload --upload-flags=--auth=YOUR_TELEMETRY_TOKEN --upload-port 192.168.1.22
 ```
 
 ## API
 
 The firmware exposes these local-network endpoints:
 
-- `POST /api/v2/telemetry` — authenticated PC, weather, and optional media telemetry
-- `PUT /api/v2/display/config` — authenticated display settings persisted in NVS
-- `POST /api/v2/media/artwork` — authenticated JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
+- `GET /` — basic HTML device version summary
 - `GET /status` — firmware, capabilities, IP, RSSI, heap, display, and artwork-decoder diagnostics without secrets
+- `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
+- `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
+- `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
+- `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
+- `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
 
 The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters. Existing v2 senders can ignore this object and remain compatible with v3 firmware.
 
@@ -233,10 +238,10 @@ For USB hardware acceptance, first select a USB-capable mode and save it in `pc_
 .\.venv\Scripts\python.exe scripts\usb_acceptance.py
 ```
 
-After that passes, run the normal sender and verify touchscreen Previous, Play/Pause, and Next. For **USB preferred**, unplug USB while the CYD remains powered to verify Wi-Fi fallback, then reconnect it and confirm the log returns to USB. For **USB only**, `/status` should be unreachable and the Device page should report USB with Wi-Fi disabled.
+After that passes, run the normal sender and verify touchscreen Previous, Play/Pause, and Next. For **USB preferred**, unplug USB while the CYD remains powered to verify Wi-Fi fallback, then reconnect it and confirm the log returns to USB. For **USB only**, `/status` should be unreachable and the Device page should report `USB  usb_only` once telemetry arrives (`RECONNECTING  usb_only` before the first frame).
 
 Current build and device evidence is recorded in [docs/verification.md](docs/verification.md).
 
 ## Security
 
-Keep the display and sender on a trusted LAN. API requests use bearer tokens but plain HTTP, not TLS; the USB session also authenticates its initial handshake with the telemetry token. Configuration files containing Wi-Fi credentials and tokens are ignored by Git and must remain private.
+Keep the display and sender on a trusted LAN. HTTP endpoints use bearer tokens (`telemetry_token` for telemetry/display/artwork/OTA; `media_control_token` for `/api/v2/media/control` and `/ir/*`) over plain HTTP rather than TLS (`/` and `/status` remain unauthenticated and expose no secrets). The USB session also authenticates its initial `HELLO` handshake with a non-empty `telemetry_token`. Configuration files containing Wi-Fi credentials and tokens are ignored by Git and must remain private.

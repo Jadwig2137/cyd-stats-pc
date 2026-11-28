@@ -1,8 +1,22 @@
 # Verification snapshot
 
+## Latest host & firmware build verification (2026-11-28)
+
+Verified on 2026-11-28 via `.\scripts\verify.ps1` using Python 3.14.8 (fallback because `.venv` points to an absent interpreter), PlatformIO Core 6.2.0, Espressif32 7.0.1, Arduino-ESP32 2.0.17, TFT_eSPI 2.5.43, ElegantOTA 3.1.7, ArduinoJson 6.21.6, IRremoteESP8266 2.9.0, and TJpg_Decoder 1.1.0:
+
+- `py_compile` passed for `config_manager.py`, `device_transport.py`, `pc_app.py`, `send_stats.py`, `scripts\device_acceptance.py`, `scripts\usb_acceptance.py`, and `tools\generate_fonts.py`.
+- Host unit tests: **77 tests passed** (`unittest discover -s tests -p "test_*.py" -v`, `0.493s`, `OK`), covering config validation/escaping/atomic save, framed USB transport resync/retry/NACKs, control panel commands/worker lifecycle, firmware source & `render_scheduler.h` guards, VLW font structure parity, SMTC status/timeline/thumbnail cleanup, process CPU sampling retention, and text normalization.
+- Firmware build (`cyd-2432s028`): **SUCCESS** (`10.41s`).
+  - RAM: 66,144 / 327,680 bytes (20.2%).
+  - Application flash: 1,372,109 / 1,966,080 bytes (69.8%).
+  - `.pio/build/cyd-2432s028/firmware.bin`: 1,378,688 bytes; SHA-256 `9CFE1DC83E58C811DE0FC64B373592A75A7DE0F33D996C6F8DFDF051F730967C`.
+- Pending after these edits: physical CYD flashing + `scripts\device_acceptance.py` / `scripts\usb_acceptance.py`, live Windows `NPSMSvc`/SMTC soak test, and rebuilding `dist\send_stats.exe` with PyInstaller (current `dist\send_stats.exe` on disk is from an earlier build).
+
+## Historical snapshot (2026-08-04)
+
 Verified on 2026-08-04 with Python 3.12.13, PlatformIO Core 6.1.19, Espressif32 7.0.1, Arduino-ESP32 2.0.17, and TFT_eSPI 2.5.43.
 
-## V3 performance refactor
+### V3 performance refactor
 
 Source verification on 2026-08-04 passed 44 host tests and the `cyd-2432s028` firmware build. The compatible v3 firmware replaces routine full-screen refreshes with page/widget dirty regions, separates the render scheduler into `src/render_scheduler.h`, and adds render, loop, heap, and serial-error diagnostics to `/status` and framed USB status responses.
 
@@ -14,7 +28,7 @@ The source guards prove that normal telemetry, graph, media-progress, clock, and
 
 After a short normal-sender run with the final artifact, live USB status was fresh and reported 1 full redraw versus 41 partial redraws, a 48 ms latest render, 62 ms average render time, 166 ms maximum render time including the boot page draw, 238,900 bytes minimum observed heap, and zero rejected or CRC-failed serial frames. The packaged sender was restored and reconnected on `COM7`. Human confirmation of visible flicker reduction and a longer heap-stability soak remain pending.
 
-## Host
+### Host (v2.5 / earlier)
 
 Current source verification for the v2.5 transport work on 2026-08-04: Python compilation passed, 40 host tests passed, and the `cyd-2432s028` firmware build succeeded. The final build used 66,072 bytes RAM (20.2%) and 1,368,249 bytes application flash (69.6%).
 
@@ -31,7 +45,7 @@ The new checks cover configuration migration and conditional Wi-Fi requirements,
 - The packaged sender includes the complete `pykakasi` data set; archive inspection found the 9,751,048-byte kanji dictionary, and the rebuilt sender restarted successfully.
 - `dist/send_stats.exe`: 21,371,128 bytes; SHA-256 `5DEEDF2269AC8F045BDA966873890C21716E8674484C3924CC202C5693B9CAE0`.
 
-## Firmware
+### Firmware (v2.4 / v2.5)
 
 - Environment: `cyd-2432s028`.
 - `platformio.ini` pins Espressif32 7.0.1 / Arduino-ESP32 2.0.17 because the binary-safe artwork endpoint uses `WebServer::raw()` and `HTTPRaw`, which are unavailable in Espressif32 6.5.0 / Arduino-ESP32 2.0.14.
@@ -39,7 +53,7 @@ The new checks cover configuration migration and conditional Wi-Fi requirements,
 - Application flash: 1,362,533 / 1,966,080 bytes (69.3%).
 - `.pio/build/cyd-2432s028/firmware.bin`: 1,369,120 bytes; SHA-256 `C2904A224E8A9685E41B46E800668B3FCBE6890639374A44601B9D7DE890F0FC`.
 
-## Physical CYD
+### Physical CYD (v2.4 / v2.5)
 
 Firmware 2.5.0 was flashed over the CH340 bridge on `COM7`; esptool verified every written region and hard-reset the ESP32. Live framed-serial acceptance then proved authentication, capability/status discovery, persisted mode changes, PC time synchronization, display configuration, telemetry, and binary JPEG artwork. The first artwork attempt exposed UART-buffer overflow; after increasing the RX buffer and adding partial-frame timeout recovery, the complete acceptance script passed and the device was restored to the saved Wi-Fi-only mode.
 

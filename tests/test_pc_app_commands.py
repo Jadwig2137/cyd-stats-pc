@@ -1,3 +1,5 @@
+import json
+import subprocess
 import sys
 import types
 import unittest
@@ -8,10 +10,78 @@ if "customtkinter" not in sys.modules:
     fake.CTk = object
     sys.modules["customtkinter"] = fake
 
+import config_manager
 import pc_app
 
 
+class FakeVar:
+    def __init__(self, value=None):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+def _build_headless_panel(settings=None):
+    panel = object.__new__(pc_app.PcControlPanel)
+    panel.settings = settings or config_manager.default_settings()
+    panel.command_queue = pc_app.queue.Queue()
+    panel.sender_process = None
+    panel.command_process = None
+    panel.running_command = False
+    panel.command_success_callback = None
+    panel.restart_sender_after_command = False
+    panel._suppress_sender_restart = False
+    panel._closing = False
+    panel.status_var = FakeVar("Ready")
+    panel.output_lines = []
+    panel._append_output = lambda text: panel.output_lines.append(text)
+    panel._set_command_buttons = lambda state: None
+    panel.destroy = mock.Mock()
+
+    panel.ssid_var = FakeVar("MyWiFi")
+    panel.password_var = FakeVar("MySecretPass")
+    panel.ntp_var = FakeVar("pool.ntp.org")
+    panel.timezone_var = FakeVar("Warsaw")
+    panel.gmt_offset_var = FakeVar("3600")
+    panel.daylight_offset_var = FakeVar("0")
+    panel.ip_var = FakeVar("192.168.1.22")
+    panel.telemetry_token_var = FakeVar("telemetry-token-12345")
+    panel.media_token_var = FakeVar("media-control-token-12345")
+    panel.connection_mode_var = FakeVar("Wi-Fi only")
+    panel.serial_port_var = FakeVar("auto")
+    panel.weather_enabled_var = FakeVar(False)
+    panel.weather_location_var = FakeVar("Warsaw, Poland")
+    panel.weather_units_var = FakeVar("celsius")
+    panel.weather_refresh_var = FakeVar("10")
+    panel.theme_var = FakeVar("cyberpunk")
+    panel.layout_var = FakeVar("balanced")
+    panel.animations_var = FakeVar(True)
+    panel.reduced_motion_var = FakeVar(False)
+    panel.brightness_mode_var = FakeVar("auto")
+    panel.cpu_alert_var = FakeVar("90")
+    panel.gpu_alert_var = FakeVar("90")
+    panel.temp_alert_var = FakeVar("75")
+    panel.memory_alert_var = FakeVar("90")
+    panel.sleep_enabled_var = FakeVar(False)
+    panel.sleep_start_var = FakeVar("23:00")
+    panel.sleep_end_var = FakeVar("07:00")
+    panel.serial_port_menu = mock.Mock()
+    panel.wifi_widgets = [mock.Mock(), mock.Mock()]
+    return panel
+
+
 class PcAppCommandTests(unittest.TestCase):
+    def test_warsaw_offsets_match_default_config(self):
+        defaults = config_manager.default_settings()["time"]
+        self.assertEqual(
+            pc_app.WARSAW_OFFSETS,
+            (defaults["gmt_offset_sec"], defaults["daylight_offset_sec"]),
+        )
+
     def test_sender_does_not_start_when_save_fails(self):
         panel = object.__new__(pc_app.PcControlPanel)
         panel.save_config = lambda: False
@@ -19,10 +89,15 @@ class PcAppCommandTests(unittest.TestCase):
             panel.run_sender()
         popen.assert_not_called()
 
-    def test_ota_command_uses_selected_ip(self):
+    def test_ota_command_uses_selected_ip_and_optional_auth_token(self):
         command = pc_app.firmware_ota_upload_command("192.168.1.55")
-        self.assertEqual(command[-1], "192.168.1.55")
+        self.assertEqual(command[-2:], ["--upload-port", "192.168.1.55"])
         self.assertIn(pc_app.PLATFORMIO_OTA_ENV, command)
+        self.assertFalse(any(arg.startswith("--upload-flags=") for arg in command))
+
+        authed = pc_app.firmware_ota_upload_command("192.168.1.55", auth_token="secret-1234567890")
+        self.assertEqual(authed[-2:], ["--upload-port", "192.168.1.55"])
+        self.assertIn("--upload-flags=--auth=secret-1234567890", authed)
 
     def test_usb_upload_command_uses_manual_port(self):
         command = pc_app.firmware_usb_upload_command("COM8")
@@ -30,6 +105,88 @@ class PcAppCommandTests(unittest.TestCase):
 
     def test_usb_upload_command_leaves_auto_detection_to_platformio(self):
         self.assertNotIn("--upload-port", pc_app.firmware_usb_upload_command("auto"))
+
+    def test_build_and_sender_commands(self):
+        self.assertEqual(pc_app.firmware_build_command(), ["platformio", "run", "-e", pc_app.PLATFORMIO_ENV])
+        self.assertEqual(pc_app.sender_run_command()[-1], "send_stats.py")
+        self.assertIn("PyInstaller", pc_app.sender_exe_build_command())
+
+    def test_load_fields_handles_bad_offsets_and_tokens(self):
+        settings = config_manager.default_settings()
+        settings["time"]["gmt_offset_sec"] = True
+        settings["time"]["daylight_offset_sec"] = "not-an-int"
+        settings["security"] = {
+            "telemetry_token": "tok-1234567890123456",
+            "media_control_token": "med-1234567890123456",
+        }
+        panel = _build_headless_panel(settings)
+        with mock.patch.object(pc_app.device_transport, "serial_ports", return_value=["COM7"]):
+            panel._load_fields()
+        self.assertEqual(panel.gmt_offset_var.get(), "3600")
+        self.assertEqual(panel.daylight_offset_var.get(), "0")
+        self.assertEqual(panel.telemetry_token_var.get(), "tok-1234567890123456")
+        self.assertEqual(panel.media_token_var.get(), "med-1234567890123456")
+
+    def test_settings_from_fields_auto_generates_distinct_tokens_when_blank(self):
+        panel = _build_headless_panel()
+        panel.telemetry_token_var.set("")
+        panel.media_token_var.set("")
+        result = panel._settings_from_fields()
+        tel = result["security"]["telemetry_token"]
+        med = result["security"]["media_control_token"]
+        self.assertGreaterEqual(len(tel), config_manager.MIN_TOKEN_LENGTH)
+        self.assertGreaterEqual(len(med), config_manager.MIN_TOKEN_LENGTH)
+        self.assertNotEqual(tel, med)
+
+    def test_save_config_does_not_mutate_settings_on_validation_failure(self):
+        original = config_manager.default_settings()
+        original["esp32"]["ip"] = "192.168.1.99"
+        panel = _build_headless_panel(original)
+        panel.ip_var.set("bad ip with spaces")
+        with mock.patch.object(pc_app.config_manager, "save_settings", side_effect=ValueError("invalid ip")):
+            ok = panel.save_config()
+        self.assertFalse(ok)
+        self.assertEqual(panel.settings["esp32"]["ip"], "192.168.1.99")
+
+    def test_save_config_restarts_running_sender_and_run_sender_uses_devnull(self):
+        panel = _build_headless_panel()
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        fake_proc.stdout = mock.Mock()
+        panel.sender_process = fake_proc
+
+        new_proc = mock.Mock()
+        new_proc.poll.return_value = None
+        with mock.patch.object(pc_app.config_manager, "save_settings"), mock.patch.object(
+            pc_app.subprocess, "Popen", return_value=new_proc
+        ) as popen:
+            self.assertTrue(panel.save_config())
+
+        fake_proc.terminate.assert_called_once()
+        fake_proc.stdout.close.assert_called_once()
+        popen.assert_called_once()
+        kwargs = popen.call_args.kwargs
+        self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+
+        panel._on_close()
+        new_proc.terminate.assert_called_once()
+        panel.destroy.assert_called_once()
+
+    def test_diagnostics_worker_closes_usb_even_when_status_fails(self):
+        panel = _build_headless_panel()
+        fake_usb = mock.Mock()
+        fake_usb.status.side_effect = RuntimeError("timeout")
+        fake_transport_cls = mock.Mock()
+        fake_transport_cls.return_value.connect.return_value = fake_usb
+
+        with mock.patch.object(pc_app.device_transport, "SerialTransport", fake_transport_cls):
+            panel._diagnostics_worker("usb_only", "tok", "COM7", "192.168.1.22")
+
+        fake_usb.close.assert_called_once()
+        msg_type, payload = panel.command_queue.get_nowait()
+        self.assertEqual(msg_type, "error")
+        self.assertIn("timeout", payload)
 
 
 if __name__ == "__main__":

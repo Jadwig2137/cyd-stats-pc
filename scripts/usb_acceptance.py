@@ -14,6 +14,15 @@ import config_manager
 import device_transport
 
 
+def expect_nack(callable_fn, label):
+    try:
+        callable_fn()
+    except device_transport.TransportError as exc:
+        print(f"PASS {label}: rejected ({exc})")
+        return
+    raise AssertionError(f"{label}: expected device rejection (NACK)")
+
+
 def main():
     settings = config_manager.load_settings()
     config_manager.validate_settings(settings)
@@ -22,9 +31,15 @@ def main():
     if mode == "wifi_only":
         raise RuntimeError("select USB only or USB preferred in pc_app.py first")
 
+    port = connection.get("serial_port", "auto")
+    expect_nack(
+        lambda: device_transport.SerialTransport("wrong-token-00000000", port, timeout=1.0).connect(),
+        "USB authentication",
+    )
+
     transport = device_transport.SerialTransport(
         settings["security"]["telemetry_token"],
-        connection.get("serial_port", "auto"),
+        port,
     ).connect()
     try:
         transport.configure(mode)
@@ -41,6 +56,16 @@ def main():
             raise AssertionError(f"device mode is {status.get('transport_mode')}, expected {mode}")
         if mode == "usb_only" and status.get("wifi_enabled"):
             raise AssertionError("Wi-Fi is still enabled in USB-only mode")
+
+        expect_nack(lambda: transport.send_telemetry({"version": 2}), "malformed USB telemetry")
+        expect_nack(
+            lambda: transport.send_display_config({"version": 2, "theme": "invalid", "layout": "balanced"}),
+            "invalid USB display config",
+        )
+        expect_nack(
+            lambda: transport.send_artwork("usb-oversized", b"\xff\xd8" + b"x" * (24 * 1024)),
+            "oversized USB artwork",
+        )
 
         transport.send_display_config({"version": 2, **settings["display"]})
         image_buffer = BytesIO()

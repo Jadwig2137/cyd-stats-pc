@@ -1,18 +1,9 @@
-import unittest
 import sys
 import types
+import unittest
+from unittest import mock
 
-media_control = types.ModuleType("winrt.windows.media.control")
-media_control.GlobalSystemMediaTransportControlsSessionManager = object
-sys.modules.setdefault("winrt", types.ModuleType("winrt"))
-sys.modules.setdefault("winrt.windows", types.ModuleType("winrt.windows"))
-sys.modules.setdefault("winrt.windows.media", types.ModuleType("winrt.windows.media"))
-sys.modules.setdefault("winrt.windows.media.control", media_control)
-
-original_platform = sys.platform
-sys.platform = "linux"
-import send_stats  # noqa: E402
-sys.platform = original_platform
+import send_stats
 
 
 class FakeKakasi:
@@ -29,8 +20,13 @@ class FakeKakasi:
 
 class TextNormalizationTests(unittest.TestCase):
     def setUp(self):
-        send_stats._romanizer = None
-        send_stats._romanizer_checked = False
+        self.addCleanup(mock.patch.object(send_stats, "_romanizer", send_stats._romanizer).stop)
+        patch_romanizer = mock.patch.object(send_stats, "_romanizer", None)
+        patch_checked = mock.patch.object(send_stats, "_romanizer_checked", False)
+        patch_romanizer.start()
+        patch_checked.start()
+        self.addCleanup(patch_checked.stop)
+        self.addCleanup(patch_romanizer.stop)
 
     def test_preserves_supported_latin_accents(self):
         self.assertEqual(
@@ -44,14 +40,34 @@ class TextNormalizationTests(unittest.TestCase):
             "Żółć gęślą jaźń",
         )
 
-    def test_romanizes_japanese_when_romanizer_is_available(self):
-        send_stats._romanizer = FakeKakasi()
-        send_stats._romanizer_checked = True
-
+    def test_collapses_control_whitespace_without_placeholders(self):
         self.assertEqual(
-            send_stats.normalize_display_text("夜に駆ける"),
-            "yo ni ka ke ru",
+            send_stats.normalize_display_text("Line 1\r\nLine\t2"),
+            "Line 1 Line 2",
         )
+
+    def test_romanizes_japanese_when_romanizer_is_available(self):
+        with mock.patch.object(send_stats, "_romanizer", FakeKakasi()), mock.patch.object(
+            send_stats, "_romanizer_checked", True
+        ):
+            self.assertEqual(
+                send_stats.normalize_display_text("夜に駆ける"),
+                "yo ni ka ke ru",
+            )
+
+    def test_romanizer_isolated_from_winrt_sys_modules(self):
+        media_control = types.ModuleType("winrt.windows.media.control")
+        media_control.GlobalSystemMediaTransportControlsSessionManager = object
+        with mock.patch.dict(
+            sys.modules,
+            {
+                "winrt": types.ModuleType("winrt"),
+                "winrt.windows": types.ModuleType("winrt.windows"),
+                "winrt.windows.media": types.ModuleType("winrt.windows.media"),
+                "winrt.windows.media.control": media_control,
+            },
+        ):
+            self.assertEqual(send_stats.normalize_display_text("Test\nTrack"), "Test Track")
 
     def test_real_dictionary_romanizes_japanese_title(self):
         converted = send_stats.normalize_display_text(

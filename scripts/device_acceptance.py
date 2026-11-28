@@ -1,6 +1,5 @@
 """Exercise authenticated CYD v2 endpoints after flashing physical hardware."""
 
-import json
 import sys
 from io import BytesIO
 from pathlib import Path
@@ -24,10 +23,16 @@ def expect(response, status, label):
 def main():
     settings = config_manager.load_settings()
     config_manager.validate_settings(settings)
+    mode = (settings.get("connection") or {}).get("mode", "wifi_only")
+    if mode == "usb_only":
+        raise RuntimeError("device_acceptance.py requires Wi-Fi; switch out of usb_only mode first")
+
     address = settings["esp32"]["ip"]
     root = f"http://{address}"
-    token = settings["security"]["telemetry_token"]
-    auth = {"Authorization": f"Bearer {token}"}
+    telemetry_token = settings["security"]["telemetry_token"]
+    media_token = settings["security"]["media_control_token"]
+    auth = {"Authorization": f"Bearer {telemetry_token}"}
+    media_auth = {"Authorization": f"Bearer {media_token}"}
 
     status = requests.get(root + "/status", timeout=3)
     expect(status, 200, "status")
@@ -42,10 +47,18 @@ def main():
         raise AssertionError(f"missing performance diagnostics: {sorted(performance_fields - set(performance))}")
 
     expect(requests.post(root + "/api/v2/telemetry", json={}, timeout=3), 401, "telemetry authentication")
+    expect(requests.put(root + "/api/v2/display/config", json={}, timeout=3), 401, "display config authentication")
+    expect(requests.post(root + "/api/v2/media/artwork", data=b"\xff\xd8", timeout=3), 401, "artwork authentication")
+    expect(requests.get(root + "/api/v2/media/control", params={"action": "play_pause"}, timeout=3), 401, "media control authentication")
+    expect(requests.get(root + "/ir/on_off", timeout=3), 401, "IR endpoint authentication")
+
     expect(requests.post(root + "/api/v2/telemetry", json={"version": 2}, headers=auth, timeout=3), 400, "malformed telemetry")
 
     invalid_config = {"version": 2, "theme": "invalid", "layout": "balanced"}
     expect(requests.put(root + "/api/v2/display/config", json=invalid_config, headers=auth, timeout=3), 400, "invalid display config")
+
+    expect(requests.get(root + "/api/v2/media/control", params={"action": "invalid"}, headers=media_auth, timeout=3), 400, "invalid media control action")
+    expect(requests.get(root + "/api/v2/media/control", params={"action": "play_pause"}, headers=media_auth, timeout=3), 202, "media control request")
 
     artwork_headers = {**auth, "Content-Type": "image/jpeg", "X-Artwork-ID": "oversized"}
     expect(requests.post(root + "/api/v2/media/artwork", data=b"\xff\xd8" + b"x" * (24 * 1024), headers=artwork_headers, timeout=3), 400, "oversized artwork")

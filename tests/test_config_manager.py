@@ -1,8 +1,10 @@
-import copy
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import config_manager
 
@@ -25,6 +27,7 @@ class ConfigManagerTests(unittest.TestCase):
         settings = valid_settings()
         settings["connection"] = {"mode": "usb_only", "serial_port": "auto"}
         settings["wifi"] = {"ssid": "", "password": ""}
+        settings["esp32"]["ip"] = ""
         config_manager.validate_settings(settings)
 
     def test_wifi_backup_requires_wifi_credentials(self):
@@ -55,12 +58,67 @@ class ConfigManagerTests(unittest.TestCase):
         settings["display"]["alert_thresholds"]["cpu_percent"] = 101
         with self.assertRaisesRegex(ValueError, "cpu_percent"):
             config_manager.validate_settings(settings)
+        for bad_time in ("7:00", "+1:00", " 1:00", "24:00", "12:60"):
+            self.assertFalse(config_manager.re_time(bad_time), bad_time)
+            settings = valid_settings()
+            settings["display"]["sleep"]["start"] = bad_time
+            with self.assertRaisesRegex(ValueError, "sleep.start"):
+                config_manager.validate_settings(settings)
+
+    def test_rejects_invalid_ip_ports_bool_ints_and_identical_tokens(self):
         settings = valid_settings()
-        settings["display"]["sleep"]["start"] = "7:00"
-        with self.assertRaisesRegex(ValueError, "sleep.start"):
+        settings["esp32"]["ip"] = "bad ip"
+        with self.assertRaisesRegex(ValueError, "esp32.ip"):
             config_manager.validate_settings(settings)
 
-    def test_save_round_trip_keeps_display_settings(self):
+        settings = valid_settings()
+        settings["connection"] = {"mode": "usb_only", "serial_port": ""}
+        with self.assertRaisesRegex(ValueError, "serial_port"):
+            config_manager.validate_settings(settings)
+
+        settings = valid_settings()
+        settings["display"]["alert_thresholds"]["cpu_percent"] = True
+        with self.assertRaisesRegex(ValueError, "integer"):
+            config_manager.validate_settings(settings)
+
+        settings = valid_settings()
+        settings["protocol"]["stale_after_ms"] = None
+        with self.assertRaisesRegex(ValueError, "integer"):
+            config_manager.validate_settings(settings)
+
+        settings = valid_settings()
+        settings["media"] = {"command_port": 70000}
+        with self.assertRaisesRegex(ValueError, "command_port"):
+            config_manager.validate_settings(settings)
+
+        settings = valid_settings()
+        settings["security"]["media_control_token"] = settings["security"]["telemetry_token"]
+        with self.assertRaisesRegex(ValueError, "different"):
+            config_manager.validate_settings(settings)
+
+    def test_load_settings_falls_back_merges_and_rejects_non_dict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = root / "settings.json"
+            example = root / "settings.example.json"
+            example.write_text(json.dumps({"esp32": {"ip": "10.0.0.5"}}), encoding="utf-8")
+
+            loaded = config_manager.load_settings(missing, example)
+            self.assertEqual(loaded["esp32"]["ip"], "10.0.0.5")
+            self.assertEqual(loaded["display"]["theme"], "cyberpunk")
+
+            missing.write_text("[1, 2, 3]", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "JSON object"):
+                config_manager.load_settings(missing, example)
+
+    def test_cpp_string_and_header_escape_special_characters(self):
+        self.assertEqual(config_manager._cpp_string('a\\b"c\n\r\t'), '"a\\\\b\\"c\\n\\r\\t"')
+        settings = valid_settings()
+        settings["wifi"]["ssid"] = 'Lab "1"\\2'
+        header = config_manager.generate_firmware_header(settings)
+        self.assertIn('const char *ssid = "Lab \\"1\\"\\\\2";', header)
+
+    def test_save_round_trip_and_atomic_write_failure_preserves_existing(self):
         settings = valid_settings()
         settings["display"]["theme"] = "monochrome"
         with tempfile.TemporaryDirectory() as directory:
@@ -74,6 +132,26 @@ class ConfigManagerTests(unittest.TestCase):
             self.assertIn("telemetryToken", header)
             self.assertIn("#define CYD_TIMEZONE_RULE", header)
             self.assertIn('#define CYD_DEFAULT_TRANSPORT_MODE "wifi_only"', header)
+
+            updated = valid_settings()
+            updated["display"]["theme"] = "dark_neon"
+            with mock.patch.object(config_manager.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    config_manager.save_settings(updated, settings_path, header_path)
+            still_saved = json.loads(settings_path.read_text(encoding="utf-8"))
+            self.assertEqual(still_saved["display"]["theme"], "monochrome")
+            leftovers = list(settings_path.parent.glob("*.tmp"))
+            self.assertEqual(leftovers, [])
+
+    def test_show_settings_redacts_secrets(self):
+        stdout = io.StringIO()
+        with mock.patch.object(config_manager, "load_settings", return_value=valid_settings()):
+            with contextlib.redirect_stdout(stdout):
+                config_manager.show_settings()
+        rendered = json.loads(stdout.getvalue())
+        self.assertEqual(rendered["wifi"]["password"], "********")
+        self.assertEqual(rendered["security"]["telemetry_token"], "********")
+        self.assertEqual(rendered["security"]["media_control_token"], "********")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,10 @@ __pycache__/
 .venv/
 
 # Logs
-esp32_stats.log
+*.log
+
+# Testing
+.pytest_cache/
 
 # IDE
 .vscode/
@@ -21,11 +24,5 @@ esp32_stats.log
 Thumbs.db
 
 # Local/generated files
-get_media.ps1
-/gui_layouts
-src/main — kopia.bak
-src/main.bak
 config/settings.json
 src/config.local.h
-tmp-write-check/
-tmp*/

@@ -1,5 +1,10 @@
+import importlib.util
 import io
+import logging
+import sys
+import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from PIL import Image
@@ -8,20 +13,104 @@ import send_stats
 
 
 class SenderProtocolTests(unittest.TestCase):
-    def test_usb_telemetry_does_not_duplicate_over_http(self):
+    def test_import_does_not_configure_file_logging_and_missing_requests_has_all_verbs(self):
+        spec = importlib.util.spec_from_file_location(
+            "send_stats_isolated_test",
+            Path(__file__).resolve().parents[1] / "send_stats.py",
+        )
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"requests": None}), mock.patch.object(
+            logging, "basicConfig"
+        ) as basic_config:
+            spec.loader.exec_module(module)
+        basic_config.assert_not_called()
+        self.assertIsNone(module.requests)
+        self.assertIsNone(module._last_weather_check)
+        self.assertIsNone(module._last_temperature_check)
+        self.assertIsNone(module._sender_address_checked_at)
+        self.assertIsNone(module._capabilities_checked_at)
+        for verb in ("get", "post", "put"):
+            with self.assertRaisesRegex(RuntimeError, "requests"):
+                getattr(module.session, verb)("http://example.invalid")
+
+    def test_smtc_playback_status_mapping_and_timeline_sanitization(self):
+        expected = {0: "none", 1: "stopped", 2: "stopped", 3: "stopped", 4: "playing", 5: "paused", 99: "unknown"}
+        for raw, label in expected.items():
+            self.assertEqual(send_stats._map_playback_status(raw), label)
+
+        self.assertEqual(send_stats._sanitize_media_timeline(120.5, 100.0), (100.0, 100.0))
+        self.assertEqual(send_stats._sanitize_media_timeline(-1.0, 0.0), (None, None))
+        self.assertEqual(send_stats._sanitize_media_timeline(700000.0, 700000.0), (None, None))
+
+    def test_await_winrt_op_cancels_and_closes_on_timeout(self):
+        async_status = types.SimpleNamespace(COMPLETED=1, STARTED=0)
+        op = mock.Mock()
+        op.wait.return_value = 0
+        with self.assertRaises(TimeoutError):
+            send_stats._await_winrt_op(op, async_status, timeout=0.1)
+        op.cancel.assert_called_once()
+        op.close.assert_called_once()
+
+    def test_read_media_thumbnail_sync_closes_stream_and_rejects_oversized(self):
+        async_status = types.SimpleNamespace(COMPLETED=1)
+
+        class FakeOp:
+            def __init__(self, result):
+                self._result = result
+
+            def wait(self, _timeout):
+                return 1
+
+            def get_results(self):
+                return self._result
+
+            def close(self):
+                return None
+
+        # Zero-size stream must still be closed
+        zero_stream = mock.Mock(size=0)
+        thumb = mock.Mock()
+        thumb.open_read_async.return_value = FakeOp(zero_stream)
+        self.assertEqual(send_stats._read_media_thumbnail_sync(thumb, mock.Mock(), async_status), (None, None))
+        zero_stream.close.assert_called_once()
+
+        # >2MB thumbnail is rejected without creating DataReader or truncating
+        big_stream = mock.Mock(size=2 * 1024 * 1024 + 1)
+        thumb.open_read_async.return_value = FakeOp(big_stream)
+        reader_cls = mock.Mock()
+        self.assertEqual(send_stats._read_media_thumbnail_sync(thumb, reader_cls, async_status), (None, None))
+        reader_cls.assert_not_called()
+        big_stream.close.assert_called_once()
+
+        # Exceptions during load_async still close both DataReader and stream
+        err_stream = mock.Mock(size=64)
+        thumb.open_read_async.return_value = FakeOp(err_stream)
+        reader_instance = mock.MagicMock()
+        reader_instance.__enter__.return_value = reader_instance
+        reader_instance.load_async.side_effect = RuntimeError("stream reset")
+        reader_cls = mock.Mock(return_value=reader_instance)
+        self.assertEqual(send_stats._read_media_thumbnail_sync(thumb, reader_cls, async_status), (None, None))
+        reader_instance.__exit__.assert_called_once()
+        err_stream.close.assert_called_once()
+
+    def test_usb_telemetry_does_not_duplicate_over_http_and_drains_commands(self):
         class Usb:
             def send_telemetry(self, payload):
                 return True
 
             def drain_commands(self):
-                return []
+                return ["next", "invalid-ignored"]
 
         fake_session = mock.Mock()
         with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_preferred"), mock.patch.object(
             send_stats, "_connect_usb", return_value=Usb()
-        ), mock.patch.object(send_stats, "session", fake_session):
+        ), mock.patch.object(send_stats, "session", fake_session), mock.patch.object(
+            send_stats.threading, "Thread"
+        ) as thread_cls:
             self.assertTrue(send_stats.send_telemetry({"version": 2}))
         fake_session.post.assert_not_called()
+        thread_cls.assert_called_once_with(target=send_stats._media_command, args=("next",), daemon=True)
+        thread_cls.return_value.start.assert_called_once()
 
     def test_usb_preferred_falls_back_to_wifi(self):
         class Usb:
@@ -59,15 +148,32 @@ class SenderProtocolTests(unittest.TestCase):
         with Image.open(io.BytesIO(first)) as image:
             self.assertEqual(image.size, (112, 112))
 
-    def test_telemetry_contains_optional_artwork_id(self):
-        payload = send_stats.build_telemetry(
-            {"cpu": {}, "memory": {}, "network": {}, "disk": {}, "uptime_s": 1},
-            {},
-            {"state": "paused", "artwork_id": "abc123"},
-        )
+    def test_telemetry_gates_http_commands_when_listener_is_not_running(self):
+        with mock.patch.object(send_stats, "COMMAND_TOKEN", "token-12345678901234"), mock.patch.object(
+            send_stats, "_command_server", None
+        ), mock.patch.object(send_stats, "_active_transport", "wifi"):
+            payload = send_stats.build_telemetry(
+                {"cpu": {}, "memory": {}, "network": {}, "disk": {}, "uptime_s": 1},
+                {},
+                {"state": "paused", "artwork_id": "abc123"},
+            )
         self.assertEqual(payload["version"], 2)
         self.assertEqual(payload["media"]["artwork_id"], "abc123")
         self.assertNotIn("_artwork_bytes", payload["media"])
+        self.assertIsNone(payload["sender"]["media_command_port"])
+        self.assertIsNone(payload["sender"]["media_command_url"])
+
+    def test_local_sender_address_runs_when_uptime_is_below_refresh_interval(self):
+        fake_sock = mock.MagicMock()
+        fake_sock.__enter__.return_value = fake_sock
+        fake_sock.getsockname.return_value = ("192.168.1.10", 12345)
+        with mock.patch.object(send_stats, "_sender_address_checked_at", None), mock.patch.object(
+            send_stats, "_cached_sender_address", None
+        ), mock.patch.object(send_stats.time, "monotonic", return_value=5.0), mock.patch.object(
+            send_stats.socket, "socket", return_value=fake_sock
+        ):
+            self.assertEqual(send_stats._local_sender_address(), "192.168.1.10")
+        fake_sock.__exit__.assert_called_once()
 
     def test_capability_negotiation_gates_optional_endpoints(self):
         class Response:
@@ -91,16 +197,34 @@ class SenderProtocolTests(unittest.TestCase):
         fake = Session()
         with mock.patch.object(send_stats, "session", fake), mock.patch.object(
             send_stats, "requests", object()
-        ), mock.patch.object(send_stats, "_connect_usb", return_value=None), mock.patch.object(
+        ), mock.patch.object(send_stats, "CONNECTION_MODE", "wifi_only"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=None
+        ), mock.patch.object(
             send_stats, "_active_transport", "wifi"
-        ), mock.patch.object(send_stats, "_serial_transport", None):
-            send_stats._device_capabilities = set()
-            send_stats._capabilities_checked_at = 0
-            send_stats._display_config_hash = None
+        ), mock.patch.object(send_stats, "_serial_transport", None), mock.patch.object(
+            send_stats, "_device_capabilities", set()
+        ), mock.patch.object(
+            send_stats, "_capabilities_checked_at", None
+        ), mock.patch.object(
+            send_stats, "_display_config_hash", None
+        ):
             self.assertIn("media_artwork", send_stats.refresh_device_capabilities(force=True))
             self.assertTrue(send_stats.push_display_config(force=True))
             self.assertTrue(send_stats.push_display_config())
             self.assertEqual(fake.puts, 1)
+
+    def test_push_display_config_uses_usb_transport_when_connected(self):
+        usb = mock.Mock(connected=True)
+        usb.status.return_value = {"capabilities": ["display_config"]}
+        with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_only"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=usb
+        ), mock.patch.object(send_stats, "_active_transport", "usb"), mock.patch.object(
+            send_stats, "_serial_transport", usb
+        ), mock.patch.object(send_stats, "_device_capabilities", set()), mock.patch.object(
+            send_stats, "_capabilities_checked_at", None
+        ), mock.patch.object(send_stats, "_display_config_hash", None):
+            self.assertTrue(send_stats.push_display_config(force=True))
+        usb.send_display_config.assert_called_once()
 
     def test_artwork_is_resent_when_device_cache_was_lost(self):
         class Response:
@@ -125,13 +249,19 @@ class SenderProtocolTests(unittest.TestCase):
         media = {"artwork_id": "same-id", "_artwork_bytes": b"\xff\xd8jpeg"}
         with mock.patch.object(send_stats, "session", fake), mock.patch.object(
             send_stats, "requests", object()
-        ), mock.patch.object(send_stats, "_connect_usb", return_value=None), mock.patch.object(
+        ), mock.patch.object(send_stats, "CONNECTION_MODE", "wifi_only"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=None
+        ), mock.patch.object(
             send_stats, "_active_transport", "wifi"
-        ), mock.patch.object(send_stats, "_serial_transport", None):
-            send_stats._device_capabilities = set()
-            send_stats._device_artwork_id = None
-            send_stats._capabilities_checked_at = 0
-            send_stats._last_artwork_id = "same-id"
+        ), mock.patch.object(send_stats, "_serial_transport", None), mock.patch.object(
+            send_stats, "_device_capabilities", set()
+        ), mock.patch.object(
+            send_stats, "_device_artwork_id", None
+        ), mock.patch.object(
+            send_stats, "_capabilities_checked_at", None
+        ), mock.patch.object(
+            send_stats, "_last_artwork_id", "same-id"
+        ):
             self.assertTrue(send_stats.send_artwork(media))
             self.assertEqual(fake.posts, 1)
             self.assertEqual(send_stats._device_artwork_id, "same-id")
