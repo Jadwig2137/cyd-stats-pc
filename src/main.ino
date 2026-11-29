@@ -1536,7 +1536,7 @@ void loop() {
   handleSerial();
   reconnectWiFi();
   if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS | (lastStatMillis == 0 ? RENDER_HOME : RENDER_NONE)); }
-  if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); }
+  if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); handleSerial(); }
   if (otaInProgress) return;
   checkTouch(); updateBacklight(); now = millis();
   bool wasTimeSynced = timeSynced;
@@ -1573,6 +1573,6 @@ void loop() {
     if (currentClock != lastRenderedClock || isStale != lastRenderedStale || mediaOverUsb != lastRenderedUsb) renderScheduler.request(RENDER_HEADER);
   }
   if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) {
-    lastDisplayUpdate = now; renderFrame(renderScheduler.take());
+    lastDisplayUpdate = now; renderFrame(renderScheduler.take()); handleSerial();
   }
 }

@@ -96,7 +96,7 @@ def automatic_serial_ports():
 class SerialTransport:
     name = "usb"
 
-    def __init__(self, token, port="auto", timeout=2.5):
+    def __init__(self, token, port="auto", timeout=4.0):
         self.token = token
         self.requested_port = port or "auto"
         self.timeout = timeout
@@ -135,6 +135,11 @@ class SerialTransport:
         for port in candidates:
             try:
                 candidate = serial.Serial(port, BAUD_RATE, timeout=0.05, write_timeout=1)
+                try:
+                    candidate.dtr = False
+                    candidate.rts = False
+                except Exception:
+                    pass
                 candidate.reset_input_buffer()
                 self.serial, self.port = candidate, port
                 self._rx_buffer.clear()

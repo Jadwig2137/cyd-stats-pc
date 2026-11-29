@@ -174,6 +174,9 @@ class DeviceTransportTests(unittest.TestCase):
             transport = device_transport.SerialTransport("tok", port="COM7", timeout=1.0).connect()
         self.assertTrue(transport.connected)
         self.assertEqual(transport.port, "COM7")
+        self.assertEqual(device_transport.SerialTransport("tok").timeout, 4.0)
+        self.assertFalse(fake_port.dtr)
+        self.assertFalse(fake_port.rts)
         self.assertEqual(fake_port.reset_calls, 1)
 
 

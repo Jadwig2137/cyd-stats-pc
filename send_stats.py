@@ -149,6 +149,8 @@ _transport_lock = threading.RLock()
 _serial_transport = None
 _active_transport = "wifi" if CONNECTION_MODE == "wifi_only" else None
 _usb_retry_after = 0.0
+_usb_consecutive_timeouts = 0
+USB_TIMEOUT_FALLBACK_THRESHOLD = 3
 _usb_probe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="usb-probe")
 _usb_probe_future = None
 _active_http_host = ESP32_IP
@@ -1283,6 +1285,7 @@ def _connect_usb_sync(force=False):
         transport.configure(CONNECTION_MODE)
         with _transport_lock:
             _serial_transport = transport
+            _usb_consecutive_timeouts = 0
             if _active_transport != "usb":
                 logger.info("Using USB telemetry on %s", transport.port)
                 _reset_transport_cache()
@@ -1362,15 +1365,43 @@ def _reset_transport_cache():
 
 
 def _select_wifi_after_usb_failure(exc):
-    global _active_transport
+    global _active_transport, _usb_retry_after, _usb_consecutive_timeouts
     logger.warning("USB transfer failed: %s", exc)
     _close_serial()
-    if CONNECTION_MODE == "usb_preferred":
-        with _transport_lock:
+    with _transport_lock:
+        _usb_consecutive_timeouts = 0
+        _usb_retry_after = time.monotonic() + 5.0
+        if CONNECTION_MODE == "usb_preferred":
             if _active_transport != "wifi":
                 logger.info("Falling back to Wi-Fi telemetry for %s", ESP32_IP)
                 _reset_transport_cache()
             _active_transport = "wifi"
+
+
+def _is_usb_timeout_error(exc):
+    return (
+        isinstance(exc, device_transport.TransportError)
+        and "timed out" in str(exc).lower()
+    )
+
+
+def _handle_usb_transfer_error(exc):
+    """Keep USB open across brief serial timeouts; return True when Wi-Fi fallback should run."""
+    global _usb_consecutive_timeouts
+    if CONNECTION_MODE == "usb_preferred" and _is_usb_timeout_error(exc):
+        with _transport_lock:
+            _usb_consecutive_timeouts += 1
+            count = _usb_consecutive_timeouts
+        if count < USB_TIMEOUT_FALLBACK_THRESHOLD:
+            logger.warning(
+                "USB transfer timed out (%d/%d); keeping USB connection open: %s",
+                count,
+                USB_TIMEOUT_FALLBACK_THRESHOLD,
+                exc,
+            )
+            return False
+    _select_wifi_after_usb_failure(exc)
+    return True
 
 
 def refresh_device_capabilities(force=False):
@@ -1384,12 +1415,13 @@ def refresh_device_capabilities(force=False):
     if usb is not None:
         try:
             status = usb.status()
+            with _transport_lock:
+                _usb_consecutive_timeouts = 0
             _device_capabilities = set(status.get("capabilities") or [])
             _device_artwork_id = status.get("cached_artwork_id") or None
             return _device_capabilities
         except Exception as exc:
-            _select_wifi_after_usb_failure(exc)
-            if CONNECTION_MODE == "usb_only":
+            if not _handle_usb_transfer_error(exc) or CONNECTION_MODE == "usb_only":
                 return _device_capabilities
     if CONNECTION_MODE == "usb_only" or requests is None:
         return _device_capabilities
@@ -1425,12 +1457,13 @@ def push_display_config(force=False):
     if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_display_config(payload)
+            with _transport_lock:
+                _usb_consecutive_timeouts = 0
             _display_config_hash = digest
             config_manager.save_display_sync(digest)
             return True
         except Exception as exc:
-            _select_wifi_after_usb_failure(exc)
-            if CONNECTION_MODE == "usb_only":
+            if not _handle_usb_transfer_error(exc) or CONNECTION_MODE == "usb_only":
                 return False
     if CONNECTION_MODE == "usb_only" or requests is None:
         return False
@@ -1470,13 +1503,14 @@ def send_artwork(media):
     if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_artwork(artwork_id, artwork)
+            with _transport_lock:
+                _usb_consecutive_timeouts = 0
             _last_artwork_id = artwork_id
             _device_artwork_id = artwork_id
             logger.info("Artwork cached over USB: %s (%d bytes)", artwork_id[:8], len(artwork))
             return True
         except Exception as exc:
-            _select_wifi_after_usb_failure(exc)
-            if CONNECTION_MODE == "usb_only":
+            if not _handle_usb_transfer_error(exc) or CONNECTION_MODE == "usb_only":
                 return False
     if CONNECTION_MODE == "usb_only" or requests is None:
         return False
@@ -1560,16 +1594,20 @@ def build_telemetry(system, gpu, media, weather=None):
 
 
 def send_telemetry(payload):
+    global _usb_consecutive_timeouts
     usb = _connect_usb()
     if usb is not None:
         try:
             result = usb.send_telemetry(payload)
+            with _transport_lock:
+                _usb_consecutive_timeouts = 0
             for command in usb.drain_commands():
                 if command in {"previous", "play-pause", "next"}:
                     threading.Thread(target=_media_command, args=(command,), daemon=True).start()
             return result
         except Exception as exc:
-            _select_wifi_after_usb_failure(exc)
+            if not _handle_usb_transfer_error(exc):
+                return False
     if CONNECTION_MODE == "usb_only":
         return False
     host = _current_http_host()

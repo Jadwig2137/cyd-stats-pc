@@ -128,6 +128,47 @@ class SenderProtocolTests(unittest.TestCase):
             self.assertTrue(send_stats.send_telemetry({"version": 2}))
         fake_session.post.assert_called_once()
 
+    def test_usb_preferred_keeps_usb_across_transient_timeouts(self):
+        class FlakyUsb:
+            def __init__(self):
+                self.fail = True
+
+            def send_telemetry(self, payload):
+                if self.fail:
+                    raise send_stats.device_transport.TransportError("serial response timed out")
+                return True
+
+            def drain_commands(self):
+                return []
+
+        usb = FlakyUsb()
+        ok_resp = mock.Mock()
+        ok_resp.raise_for_status.return_value = None
+        fake_session = mock.Mock()
+        fake_session.post.return_value = ok_resp
+
+        with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_preferred"), mock.patch.object(
+            send_stats, "_connect_usb", return_value=usb
+        ), mock.patch.object(send_stats, "_usb_consecutive_timeouts", 0), mock.patch.object(
+            send_stats, "_select_wifi_after_usb_failure"
+        ) as fallback, mock.patch.object(send_stats, "session", fake_session):
+            self.assertFalse(send_stats.send_telemetry({"version": 2}))
+            self.assertFalse(send_stats.send_telemetry({"version": 2}))
+            fallback.assert_not_called()
+            fake_session.post.assert_not_called()
+
+            usb.fail = False
+            self.assertTrue(send_stats.send_telemetry({"version": 2}))
+            self.assertEqual(send_stats._usb_consecutive_timeouts, 0)
+
+            usb.fail = True
+            self.assertFalse(send_stats.send_telemetry({"version": 2}))
+            self.assertFalse(send_stats.send_telemetry({"version": 2}))
+            fallback.assert_not_called()
+            self.assertTrue(send_stats.send_telemetry({"version": 2}))
+            fallback.assert_called_once()
+            fake_session.post.assert_called_once()
+
     def test_usb_only_never_falls_back_to_wifi(self):
         fake_session = mock.Mock()
         with mock.patch.object(send_stats, "CONNECTION_MODE", "usb_only"), mock.patch.object(
