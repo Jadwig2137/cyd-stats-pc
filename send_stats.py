@@ -1676,10 +1676,11 @@ def main():
                 media = get_media_info()
                 if media is not None:
                     _last_media_data = media
-                    send_artwork(_last_media_data)
             _poll_weather_async(now)
             payload = build_telemetry(system, gpu, _last_media_data or _empty_media_info(), _last_weather_data)
             send_telemetry(payload)
+            if _last_media_data is not None:
+                send_artwork(_last_media_data)
             push_display_config()
             time.sleep(UPDATE_INTERVAL)
     except KeyboardInterrupt:

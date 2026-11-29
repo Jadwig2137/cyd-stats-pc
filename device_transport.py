@@ -96,7 +96,7 @@ def automatic_serial_ports():
 class SerialTransport:
     name = "usb"
 
-    def __init__(self, token, port="auto", timeout=4.0):
+    def __init__(self, token, port="auto", timeout=1.5):
         self.token = token
         self.requested_port = port or "auto"
         self.timeout = timeout
@@ -152,6 +152,7 @@ class SerialTransport:
                             json.dumps({"token": self.token}, separators=(",", ":")).encode(),
                             {ACK},
                             timeout=0.7,
+                            retries=0,
                         )
                         if response_type == ACK:
                             return self
@@ -202,29 +203,40 @@ class SerialTransport:
                 self._rx_buffer.extend(chunk)
         raise TransportError("serial response timed out")
 
-    def _request(self, message_type, payload=b"", expected=(ACK,), timeout=None):
+    def _request_once(self, message_type, payload, expected, timeout):
+        sequence = self._next_sequence()
+        try:
+            self.serial.write(encode_frame(message_type, sequence, payload))
+            self.serial.flush()
+        except OSError as exc:
+            raise TransportError(f"serial write failed: {exc}") from exc
+        deadline = time.monotonic() + (timeout or self.timeout)
+        while time.monotonic() < deadline:
+            received_type, received_sequence, received_payload = self._read_frame(deadline)
+            if received_type == MEDIA_COMMAND:
+                self.commands.append(received_payload.decode("utf-8", "replace"))
+                continue
+            if received_sequence != sequence:
+                continue
+            if received_type == NACK:
+                raise TransportError(received_payload.decode("utf-8", "replace") or "device rejected frame")
+            if received_type in expected:
+                return received_type, received_payload
+        raise TransportError("serial request timed out")
+
+    def _request(self, message_type, payload=b"", expected=(ACK,), timeout=None, retries=1):
         with self._lock:
             if not self.connected:
                 raise TransportError("USB transport is disconnected")
-            sequence = self._next_sequence()
-            try:
-                self.serial.write(encode_frame(message_type, sequence, payload))
-                self.serial.flush()
-            except OSError as exc:
-                raise TransportError(f"serial write failed: {exc}") from exc
-            deadline = time.monotonic() + (timeout or self.timeout)
-            while time.monotonic() < deadline:
-                received_type, received_sequence, received_payload = self._read_frame(deadline)
-                if received_type == MEDIA_COMMAND:
-                    self.commands.append(received_payload.decode("utf-8", "replace"))
-                    continue
-                if received_sequence != sequence:
-                    continue
-                if received_type == NACK:
-                    raise TransportError(received_payload.decode("utf-8", "replace") or "device rejected frame")
-                if received_type in expected:
-                    return received_type, received_payload
-            raise TransportError("serial request timed out")
+            attempts = max(1, 1 + retries)
+            for attempt in range(attempts):
+                try:
+                    return self._request_once(message_type, payload, expected, timeout)
+                except TransportError as exc:
+                    if attempt + 1 < attempts and "timed out" in str(exc).lower():
+                        self._rx_buffer.clear()
+                        continue
+                    raise
 
     def configure(self, mode):
         if mode not in MODES:

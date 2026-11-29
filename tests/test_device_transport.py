@@ -174,10 +174,26 @@ class DeviceTransportTests(unittest.TestCase):
             transport = device_transport.SerialTransport("tok", port="COM7", timeout=1.0).connect()
         self.assertTrue(transport.connected)
         self.assertEqual(transport.port, "COM7")
-        self.assertEqual(device_transport.SerialTransport("tok").timeout, 4.0)
+        self.assertEqual(device_transport.SerialTransport("tok").timeout, 1.5)
         self.assertFalse(fake_port.dtr)
         self.assertFalse(fake_port.rts)
         self.assertEqual(fake_port.reset_calls, 1)
+
+    def test_request_retries_once_on_timeout(self):
+        transport = device_transport.SerialTransport("tok", timeout=0.05)
+        ack_seq2 = device_transport.encode_frame(device_transport.ACK, 2, b'{"ok":true}')
+        transport.serial = FakeSerialPort(rx_chunks=[])
+        with mock.patch.object(
+            transport,
+            "_read_frame",
+            side_effect=[
+                device_transport.TransportError("serial response timed out"),
+                (device_transport.ACK, 2, b'{"ok":true}'),
+            ],
+        ) as read_mock:
+            msg_type, payload = transport._request(device_transport.TELEMETRY, b"{}")
+        self.assertEqual((msg_type, payload), (device_transport.ACK, b'{"ok":true}'))
+        self.assertEqual(read_mock.call_count, 2)
 
 
 if __name__ == "__main__":
