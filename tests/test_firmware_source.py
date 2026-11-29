@@ -48,7 +48,8 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertNotIn("displayNeedsUpdate", self.source)
         self.assertNotIn("dynamicHomeUpdate", self.source)
         self.assertIn("void drawHeaderDynamic()", self.source)
-        self.assertIn("drawText(currentHeaderTitle(), 7, 5, 150", self.source)
+        self.assertIn("drawHeaderContent(currentHeaderTitle());", self.source)
+        self.assertIn("drawText(title, 8, 7, 124, FONT_BODY, colors.primary, TL_DATUM, colors.panel);", self.source)
         self.assertIn("void drawTrendsContent()", self.source)
         self.assertIn("void drawMediaProgress()", self.source)
         self.assertIn("renderScheduler.request(RENDER_TRENDS)", self.source)
@@ -80,14 +81,20 @@ class FirmwareSourceTests(unittest.TestCase):
 
     def test_vram_cards_cpu_gpu_temp_and_dual_temp_trends(self):
         self.assertIn("String formatMemoryGb(uint64_t bytes)", self.source)
-        self.assertIn('drawMetricCard(163, 33, 75, 52, "VRAM", vramValueLabel(), vramPercent()', self.source)
+        self.assertIn('drawText("VRAM", x + 7, y1 + 4, 42, FONT_SMALL', self.source)
+        self.assertIn('drawText("VRAM", 15, 117, 50, FONT_SMALL', self.source)
+        self.assertIn("vramValueLabel()", self.source)
+        self.assertIn("vramPercent()", self.source)
+        self.assertIn("vramRightLabel()", self.source)
         self.assertIn("tempRightLabel(displayed.cpuTemp)", self.source)
         self.assertIn("tempRightLabel(displayed.gpuTemp)", self.source)
         self.assertIn("displayed.cpuTemp = approach(", self.source)
         self.assertIn("cpuTempHistory[HISTORY_SIZE]", self.source)
         self.assertIn("cpuTempHistory[historyHead] = stats.cpuTemp;", self.source)
         self.assertIn("void drawDualTempGraph(int y)", self.source)
-        self.assertIn("drawDualTempGraph(120);", self.source)
+        self.assertIn("drawDualTempGraph(133);", self.source)
+        self.assertIn('"C " + number(latestCpu) + "C"', self.source)
+        self.assertIn('"G " + number(latestGpu) + "C"', self.source)
 
     def test_manual_brightness_dynamic_play_pause_ota_off_and_status_display(self):
         self.assertIn("uint8_t manualBrightness = 70;", self.source)
@@ -124,8 +131,10 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
     def test_transparent_dynamic_text_regions_are_cleared(self):
-        self.assertIn("tft.fillRect(0, 161, 320, 54, colors.background);", self.source)
-        self.assertIn("tft.fillRect(121, 32, 194, 114, colors.background);", self.source)
+        self.assertIn("tft.fillRect(0, 0, 320, 27, colors.panel);", self.source)
+        self.assertIn("tft.fillRect(0, 28, 320, 176, colors.background);", self.source)
+        self.assertIn("tft.fillRect(133, 117, 172, 24, colors.panel);", self.source)
+        self.assertIn("tft.fillRect(0, y - 1, 320, 34, colors.background);", self.source)
 
     def test_jpeg_rendering_has_byte_swap_diagnostics_and_fallback(self):
         self.assertIn("TJpgDec.setSwapBytes(true);", self.source)
@@ -166,19 +175,58 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (otaInProgress) return;", self.source)
         self.assertIn("if (!hasBearerToken(configuredMediaControlToken()))", self.source)
 
-    def test_settings_expose_display_alert_and_device_sections(self):
+    def test_settings_expose_display_alert_and_device_sections_and_partial_redraw(self):
         for label in (
             '"DISPLAY"', '"ALERTS"', '"DEVICE"', '"REDUCED MOTION"',
             '"CPU ALERT"', '"GPU TEMP ALERT"', '"SLEEP START"',
-            '"MEMORY / UPDATE"',
+            '"MEMORY / UPDATE"', '"ALERT STYLE"', '"STEADY + TAG"',
+            '"ON (WAIT TIME)"',
         ):
             self.assertIn(label, self.source)
+        self.assertIn("void drawSettingsContent()", self.source)
+        self.assertIn("else if (currentPage == 3 && (dirty & RENDER_SETTINGS)) drawSettingsContent();", self.source)
+        self.assertIn("if (wasStale || prevUsb != mediaOverUsb) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);", self.source)
         self.assertIn("settingsSection = constrain(x / 106, 0, 2)", self.source)
         self.assertIn("displayConfig.sleepStart = addMinutes", self.source)
 
     def test_media_home_uses_native_artwork_size(self):
-        self.assertIn("drawArtwork(6, 34, 112)", self.source)
-        self.assertIn('drawMetricCard(5, 150, 75, 58, "CPU"', self.source)
+        self.assertIn("drawArtwork(8, 34, 112)", self.source)
+        self.assertIn('drawCompactBay(8, 152, 71, 48, "CPU"', self.source)
+        self.assertIn('String memRight = stats.memoryTotal > 0 ? ("/" + formatMemoryGb(stats.memoryTotal)) : "";', self.source)
+
+    def test_precision_instrument_palettes_and_steady_alerts(self):
+        for hex_val in (
+            "0x0862", "0x373F", "0xFB2F",
+            "0x0841", "0x3FB2", "0xFB0E",
+            "0xF7BD", "0xE73B", "0x1082",
+        ):
+            self.assertIn(hex_val, self.source)
+        self.assertNotIn("blinkState", self.source)
+        self.assertNotIn("lastBlinkMillis", self.source)
+        self.assertIn('"! CPU ALERT"', self.source)
+        self.assertIn('"! GPU ALERT"', self.source)
+        self.assertIn('"! MEM ALERT"', self.source)
+        self.assertIn("bool gpuTempAlertActive()", self.source)
+        self.assertIn("void drawTempLabel(", self.source)
+
+    def test_clamped_touch_bounds_and_header_guard(self):
+        self.assertIn("constrain(map(rawY, 300, 3800, 0, 319), 0, 319)", self.source)
+        self.assertIn("constrain(map(rawX, 300, 3800, 0, 239), 0, 239)", self.source)
+        self.assertIn("if (y < 28) return;", self.source)
+        self.assertIn("if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }", self.source)
+
+    def test_boot_wait_offline_stale_and_freeze_states(self):
+        for token in (
+            '"BOOT WAIT"', '"WAITING FOR TELEMETRY"', '"Link Ready"',
+            '"COLLECTING SAMPLES"', '"! OFFLINE"', '"! TELEMETRY STALE ("',
+            '"Check send_stats.exe or USB/Wi-Fi link"', '"LAST CPU"', '"LAST SENDER"',
+            '"WEATHER // OFF"', '"MEDIA // IDLE"', '"NO ART"', '"No active track"',
+        ):
+            self.assertIn(token, self.source)
+        self.assertIn("if (lastStatMillis == 0 || stale()) return;", self.source)
+        self.assertIn("if (!isStale) {", self.source)
+        self.assertIn("!stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs()", self.source)
+        self.assertIn("if (isStale != lastRenderedStale)", self.source)
 
 
 if __name__ == "__main__":

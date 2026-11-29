@@ -155,14 +155,16 @@ uint16_t lastJpegWidth = 0, lastJpegHeight = 0, lastJpegBlocks = 0;
 String mediaCommandHost, mediaCommandPath = "/media/command";
 uint16_t mediaCommandPort = 8765;
 
-unsigned long lastStatMillis = 0, lastHistoryMillis = 0, lastBlinkMillis = 0;
+unsigned long lastStatMillis = 0, lastHistoryMillis = 0, lastStaleAgeRefresh = 0;
 unsigned long lastClockUpdate = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
 unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
 unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0;
-bool timeSynced = false, backlightOff = false, blinkState = false;
+bool timeSynced = false, backlightOff = false;
 bool otaInProgress = false;
 bool telemetryAnimationActive = false;
-bool lastRenderedStale = true;
+bool lastRenderedStale = true, lastRenderedBoot = true, lastRenderedUsb = false;
+enum HomeViewState : uint8_t { HOME_VIEW_NONE, HOME_VIEW_BOOT, HOME_VIEW_STALE, HOME_VIEW_BALANCED, HOME_VIEW_PERFORMANCE, HOME_VIEW_MEDIA };
+HomeViewState lastRenderedHomeState = HOME_VIEW_NONE;
 String lastSender = "-", lastRenderedClock;
 uint8_t currentPage = 0, trendGroup = 0, settingsSection = 0;
 int currentBrightness = 255, lastLdrRaw = 0, lastTargetBrightness = 255;
@@ -176,10 +178,16 @@ const char *configuredTelemetryToken() { return telemetryToken ? telemetryToken 
 const char *configuredMediaControlToken() { return mediaControlToken ? mediaControlToken : ""; }
 const char *configuredDefaultTransportMode() { return CYD_DEFAULT_TRANSPORT_MODE; }
 
+bool isMonochrome() { return displayConfig.theme == THEME_MONOCHROME; }
+
 Theme theme() {
-  if (displayConfig.theme == THEME_DARK_NEON) return {TFT_BLACK, 0x1082, 0x2104, TFT_CYAN, TFT_ORANGE, TFT_MAGENTA, TFT_WHITE, 0xBDF7, TFT_GREEN, TFT_YELLOW, TFT_RED, 0x3186};
-  if (displayConfig.theme == THEME_MONOCHROME) return {TFT_BLACK, 0x18E3, 0x2945, TFT_WHITE, 0xC618, 0x7BEF, TFT_WHITE, 0x8410, TFT_WHITE, 0xC618, TFT_WHITE, 0x3186};
-  return {0x080D, 0x108E, 0x18F1, 0x07FF, 0xF81F, 0x781F, TFT_WHITE, 0xA514, 0x07E0, 0xFFE0, 0xF800, 0x30B4};
+  if (displayConfig.theme == THEME_DARK_NEON) {
+    return {0x0841, 0x10A3, 0x1904, 0x3FB2, 0xFD47, 0xD71B, 0xF7DE, 0x9D35, 0x3FB2, 0xFD47, 0xFB0E, 0x636E};
+  }
+  if (displayConfig.theme == THEME_MONOCHROME) {
+    return {0xF7BD, 0xE73B, 0xD6B9, 0x1082, 0x39C6, 0x4A48, 0x1082, 0x4A48, 0x1082, 0x2965, 0x1082, 0x73AD};
+  }
+  return {0x0862, 0x10C4, 0x1926, 0x373F, 0xFDA6, 0xC6DC, 0xEFBE, 0x9D56, 0x4733, 0xFDA6, 0xFB2F, 0x63B1};
 }
 
 const uint8_t *fontData(FontRole role) {
@@ -328,12 +336,22 @@ void saveDisplayConfig() {
   preferences.putUShort("trend", displayConfig.trendSeconds); preferences.end();
 }
 
-void drawBar(int x, int y, int width, int height, int value, uint16_t color, int32_t background = -1) {
-  Theme colors = theme(); tft.drawRoundRect(x, y, width, height, 2, colors.grid);
+void drawBar(int x, int y, int width, int height, int value, uint16_t color, int32_t background = -1, int threshold = -1) {
+  Theme colors = theme();
   uint16_t localBackground = background < 0 ? colors.background : (uint16_t)background;
+  tft.drawRect(x, y, width, height, colors.grid);
   tft.fillRect(x + 1, y + 1, width - 2, height - 2, localBackground);
   int fill = (width - 2) * constrain(value, 0, 100) / 100;
-  if (fill > 0) tft.fillRoundRect(x + 1, y + 1, fill, height - 2, 1, color);
+  if (fill > 0) tft.fillRect(x + 1, y + 1, fill, height - 2, color);
+  if (threshold >= 0 && threshold <= 100 && width > 4) {
+    int tickX = x + 1 + ((width - 3) * constrain(threshold, 0, 100)) / 100;
+    bool coveredByMonoFill = isMonochrome() && fill > (tickX - x - 1);
+    tft.drawFastVLine(tickX, y - 1, height + 2, coveredByMonoFill ? colors.background : colors.text);
+    if (coveredByMonoFill) {
+      tft.drawPixel(tickX, y - 1, colors.text);
+      tft.drawPixel(tickX, y + height, colors.text);
+    }
+  }
 }
 
 String currentHeaderTitle() {
@@ -343,59 +361,93 @@ String currentHeaderTitle() {
   return "SETTINGS // " + String(settingsSection == 0 ? "DISPLAY" : settingsSection == 1 ? "ALERTS" : "DEVICE");
 }
 
-void drawHeader(String title) {
-  Theme colors = theme(); tft.fillRect(0, 0, 320, 28, colors.panel);
-  tft.drawFastHLine(0, 27, 320, colors.primary);
-  drawText(title, 7, 5, 150, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
-  drawText(clockText(), 160, 3, 75, FONT_VALUE, colors.text, TC_DATUM, colors.panel);
-  drawText(stale() ? "OFFLINE" : "ONLINE", 313, 7, 72, FONT_SMALL, stale() ? colors.danger : colors.good, TR_DATUM, colors.panel);
-  lastRenderedStale = stale();
+void drawHeaderContent(const String &title) {
+  Theme colors = theme();
+  // Cap title width at 124 px so long labels clear the centered clock at x=160.
+  drawText(title, 8, 7, 124, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
+  drawText(clockText(), 160, 3, 56, FONT_VALUE, colors.text, TC_DATUM, colors.panel);
+  bool isBoot = lastStatMillis == 0;
+  bool isStale = stale();
+  if (isBoot) {
+    tft.fillRect(240, 5, 72, 17, colors.panelAlt);
+    tft.drawRect(240, 5, 72, 17, colors.warning);
+    drawText("BOOT WAIT", 276, 7, 66, FONT_SMALL, colors.warning, TC_DATUM, colors.panelAlt);
+  } else if (isStale) {
+    tft.fillRect(240, 5, 72, 17, colors.danger);
+    drawText("! OFFLINE", 276, 7, 66, FONT_SMALL, colors.background, TC_DATUM, colors.danger);
+  } else {
+    tft.fillRect(240, 5, 72, 17, colors.panelAlt);
+    tft.drawRect(240, 5, 72, 17, colors.grid);
+    tft.fillRect(245, 11, 4, 4, colors.good);
+    drawText(mediaOverUsb ? "USB LIVE" : "LAN LIVE", 253, 7, 56, FONT_SMALL, colors.text, TL_DATUM, colors.panelAlt);
+  }
+  lastRenderedStale = isStale;
+  lastRenderedBoot = isBoot;
+  lastRenderedUsb = mediaOverUsb;
   lastRenderedClock = clockText();
+}
+
+void drawHeader(String title) {
+  Theme colors = theme();
+  tft.fillRect(0, 0, 320, 27, colors.panel);
+  tft.drawFastHLine(0, 27, 320, colors.grid);
+  drawHeaderContent(title);
 }
 
 void drawHeaderDynamic() {
   Theme colors = theme();
+  // Preserve the y=27 hairline drawn by drawHeader during partial header repaints.
   tft.fillRect(0, 0, 320, 27, colors.panel);
-  drawText(currentHeaderTitle(), 7, 5, 150, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
-  drawText(clockText(), 160, 3, 75, FONT_VALUE, colors.text, TC_DATUM, colors.panel);
-  drawText(stale() ? "OFFLINE" : "ONLINE", 313, 7, 72, FONT_SMALL, stale() ? colors.danger : colors.good, TR_DATUM, colors.panel);
-  lastRenderedStale = stale();
-  lastRenderedClock = clockText();
+  drawHeaderContent(currentHeaderTitle());
 }
 
 void drawNav() {
-  Theme colors = theme(); static const char *names[] = {"HOME", "TRENDS", "MEDIA", "SETTINGS"};
-  tft.fillRect(0, 215, 320, 25, colors.panel);
+  Theme colors = theme();
+  static const char *names[] = {"HOME", "TRENDS", "MEDIA", "SETTINGS"};
+  tft.drawFastHLine(0, 204, 320, colors.grid);
+  tft.fillRect(0, 205, 320, 35, colors.panel);
   for (int i = 0; i < 4; i++) {
-    if (i == currentPage) tft.fillRoundRect(i * 80 + 3, 217, 74, 20, 4, colors.panelAlt);
-    uint16_t itemBackground = i == currentPage ? colors.panelAlt : colors.panel;
-    drawText(names[i], i * 80 + 40, 220, 72, FONT_SMALL, i == currentPage ? colors.primary : colors.muted, TC_DATUM, itemBackground);
+    if (i == currentPage) {
+      if (isMonochrome()) {
+        tft.fillRect(i * 80 + 2, 206, 76, 32, colors.primary);
+        drawText(names[i], i * 80 + 40, 214, 72, FONT_BODY, colors.background, TC_DATUM, colors.primary);
+      } else {
+        tft.fillRect(i * 80 + 1, 205, 78, 35, colors.panelAlt);
+        tft.fillRect(i * 80 + 8, 205, 64, 3, colors.primary);
+        drawText(names[i], i * 80 + 40, 214, 72, FONT_BODY, colors.primary, TC_DATUM, colors.panelAlt);
+      }
+    } else {
+      drawText(names[i], i * 80 + 40, 214, 72, FONT_BODY, colors.muted, TC_DATUM, colors.panel);
+    }
   }
-}
-
-void drawMetricCard(int x, int y, int width, int height, String label, String value, int percent, uint16_t accent, bool alert, String rightLabel = "") {
-  Theme colors = theme(); uint16_t border = alert && blinkState ? colors.danger : accent;
-  tft.fillRoundRect(x, y, width, height, 6, colors.panel);
-  tft.drawRoundRect(x, y, width, height, 6, border);
-  int rightWidth = 0;
-  if (rightLabel.length()) {
-    drawText(rightLabel, x + width - 6, y + 4, width / 2, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
-    rightWidth = min(width / 2, (int)tft.textWidth(rightLabel)) + 4;
-  }
-  drawText(label, x + 6, y + 4, max(12, width - 12 - rightWidth), FONT_SMALL, accent, TL_DATUM, colors.panel);
-  drawText(value, x + 6, y + 16, width - 12, FONT_VALUE, alert && blinkState ? colors.danger : colors.text, TL_DATUM, colors.panel);
-  drawBar(x + 6, y + height - 9, width - 12, 5, percent, accent, colors.panel);
+  for (int i = 1; i < 4; i++) tft.drawFastVLine(i * 80, 210, 25, colors.grid);
 }
 
 void drawWeatherIcon(int x, int y) {
-  Theme colors = theme(); int code = weather.weatherCode;
-  if (!weather.available) { tft.drawCircle(x + 13, y + 10, 8, colors.muted); return; }
+  Theme colors = theme();
+  int code = weather.weatherCode;
+  if (!weather.available) {
+    tft.drawCircle(x + 10, y + 10, 8, colors.muted);
+    tft.drawLine(x + 4, y + 16, x + 16, y + 4, colors.muted);
+    return;
+  }
   bool rain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82);
   bool snow = code >= 71 && code <= 77, storm = code >= 95;
-  if (code <= 2) { tft.fillCircle(x + 12, y + 9, 6, weather.isDay ? colors.warning : colors.primary); if (code < 2) return; }
-  tft.fillCircle(x + 16, y + 12, 7, colors.muted); tft.fillRect(x + 8, y + 12, 22, 8, colors.muted);
-  if (rain || snow) for (int i = 0; i < 3; i++) tft.drawFastVLine(x + 10 + i * 8, y + 22, 5, snow ? colors.text : colors.primary);
-  if (storm) { tft.drawLine(x + 18, y + 20, x + 14, y + 28, colors.warning); tft.drawLine(x + 14, y + 28, x + 22, y + 23, colors.warning); }
+  if (code <= 2) {
+    tft.fillCircle(x + 7, y + 7, 5, weather.isDay ? colors.warning : colors.primary);
+    if (code < 2) return;
+  }
+  uint16_t cloudColor = isMonochrome() ? colors.tertiary : colors.text;
+  tft.fillCircle(x + 11, y + 10, 5, cloudColor);
+  tft.fillCircle(x + 6, y + 12, 4, cloudColor);
+  tft.fillRect(x + 4, y + 11, 13, 5, cloudColor);
+  if (rain || snow) {
+    for (int i = 0; i < 3; i++) tft.drawFastVLine(x + 5 + i * 4, y + 17, 3, snow ? colors.text : colors.primary);
+  }
+  if (storm) {
+    tft.drawLine(x + 11, y + 15, x + 8, y + 20, colors.warning);
+    tft.drawLine(x + 8, y + 20, x + 13, y + 18, colors.warning);
+  }
 }
 
 bool jpgOutput(int16_t x, int16_t y, uint16_t width, uint16_t height, uint16_t *bitmap) {
@@ -404,8 +456,10 @@ bool jpgOutput(int16_t x, int16_t y, uint16_t width, uint16_t height, uint16_t *
 }
 
 bool artworkReady() { return artworkData && artworkLength && media.artworkId.length() && media.artworkId == cachedArtworkId; }
+
 void drawArtwork(int x, int y, int size) {
-  Theme colors = theme(); tft.fillRoundRect(x, y, size, size, 6, colors.panelAlt);
+  Theme colors = theme();
+  tft.fillRect(x, y, size, size, colors.panelAlt);
   bool rendered = false;
   if (artworkReady()) {
     uint8_t scale = size >= 112 ? 1 : 2; lastJpegBlocks = 0;
@@ -414,83 +468,318 @@ void drawArtwork(int x, int y, int size) {
     rendered = lastJpegResult == JDR_OK && lastJpegBlocks > 0;
   }
   if (!rendered) {
-    tft.drawCircle(x + size / 2, y + size / 2, size / 4, colors.secondary);
-    tft.fillCircle(x + size / 2, y + size / 2, size / 12, colors.primary);
-    tft.drawFastHLine(x + size / 2, y + size / 3, size / 4, colors.secondary);
+    int cx = x + size / 2, cy = y + size / 2 - 6;
+    tft.drawCircle(cx, cy, size / 4, colors.grid);
+    tft.drawCircle(cx, cy, size / 7, colors.muted);
+    tft.fillCircle(cx, cy, 4, colors.primary);
+    drawText("NO ART", cx, y + size - 18, size - 12, FONT_SMALL, colors.muted, TC_DATUM, colors.panelAlt);
   }
-  tft.drawRoundRect(x, y, size, size, 6, colors.secondary);
+  tft.drawRect(x, y, size, size, media.playing ? colors.primary : colors.grid);
 }
 
 String tempRightLabel(float temp) { return isnan(temp) ? "--C" : number(temp) + "C"; }
 int vramPercent() { return stats.gpuMemoryTotal > 0 ? constrain((int)round((double)stats.gpuMemoryUsed * 100.0 / (double)stats.gpuMemoryTotal), 0, 100) : 0; }
 String vramValueLabel() { return stats.gpuMemoryTotal > 0 ? formatMemoryGb(stats.gpuMemoryUsed) : "--"; }
 String vramRightLabel() { return stats.gpuMemoryTotal > 0 ? ("/" + formatMemoryGb(stats.gpuMemoryTotal)) : ""; }
+String formatMemoryPair(uint64_t used, uint64_t total, bool spaced) {
+  if (total == 0) return "";
+  String usedText = formatMemoryGb(used), totalText = formatMemoryGb(total);
+  if (usedText.endsWith("G") && totalText.endsWith("G")) usedText.remove(usedText.length() - 1);
+  return usedText + (spaced ? " / " : "/") + totalText;
+}
 bool cpuAlertActive() { return !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert; }
-bool gpuAlertActive() { return (!isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert) || (!isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert); }
+bool gpuLoadAlertActive() { return !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert; }
+bool gpuTempAlertActive() { return !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert; }
+bool gpuAlertActive() { return gpuLoadAlertActive() || gpuTempAlertActive(); }
 bool memAlertActive() { return !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert; }
+
+void drawTempLabel(const String &tempText, int x, int y, int width, FontRole role, uint16_t normalColor, bool tempAlert, uint16_t panelBg) {
+  Theme colors = theme();
+  if (tempAlert && isMonochrome()) {
+    useFont(role);
+    int w = min(width, (int)tft.textWidth(tempText) + 6);
+    int h = role == FONT_BODY ? 15 : 12;
+    tft.fillRect(x - w, y - 1, w, h, colors.danger);
+    drawText(tempText, x - 3, y, width - 4, role, colors.background, TR_DATUM, colors.danger);
+  } else {
+    drawText(tempText, x, y, width, role, tempAlert ? colors.danger : normalColor, TR_DATUM, panelBg);
+  }
+}
+
+void drawFocalComputeBay(int x, int y, int w, int h, const char *label, const char *alertLabel,
+                         float pctValue, float tempValue, int threshold, bool valueAlert,
+                         bool tempAlert, uint16_t accent, bool mutedStyle = false) {
+  Theme colors = theme();
+  bool anyAlert = !mutedStyle && (valueAlert || tempAlert);
+  tft.fillRoundRect(x, y, w, h, 2, colors.panel);
+  tft.drawRoundRect(x, y, w, h, 2, anyAlert ? colors.danger : colors.grid);
+  if (anyAlert) {
+    tft.fillRect(x, y + 1, 2, h - 2, colors.danger);
+    tft.fillRect(x + 7, y + 4, 62, 13, colors.danger);
+    drawText(alertLabel, x + 10, y + 5, 56, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
+  } else {
+    drawText(label, x + 7, y + 5, 82, FONT_SMALL, mutedStyle ? colors.muted : accent, TL_DATUM, colors.panel);
+  }
+  drawTempLabel(tempRightLabel(tempValue), x + w - 7, y + 3, 46, FONT_BODY, mutedStyle ? colors.muted : colors.text, !mutedStyle && tempAlert, colors.panel);
+  uint16_t valColor = mutedStyle ? colors.muted : (valueAlert ? colors.danger : colors.text);
+  drawText(number(pctValue) + "%", x + 7, y + 20, w - 14, FONT_HERO, valColor, TL_DATUM, colors.panel);
+  uint16_t barColor = mutedStyle ? colors.muted : (valueAlert ? colors.danger : accent);
+  drawBar(x + 7, y + h - 15, w - 14, 6, pct(pctValue), barColor, colors.background, mutedStyle ? -1 : threshold);
+}
+
+void drawSecondaryComputeStack(int x, int y, int w, int h, bool mutedStyle) {
+  Theme colors = theme();
+  tft.fillRoundRect(x, y, w, h, 2, colors.panel);
+  tft.drawRoundRect(x, y, w, h, 2, colors.grid);
+  tft.drawFastHLine(x + 1, y + 25, w - 2, colors.grid);
+  tft.drawFastHLine(x + 1, y + 50, w - 2, colors.grid);
+
+  bool gLoadAlert = !mutedStyle && gpuLoadAlertActive();
+  bool gTempAlert = !mutedStyle && gpuTempAlertActive();
+  bool gAlert = gLoadAlert || gTempAlert;
+  bool mAlert = !mutedStyle && memAlertActive();
+
+  int y0 = y + 1;
+  if (gAlert) {
+    tft.fillRect(x, y0, 2, 24, colors.danger);
+    tft.fillRect(x + 6, y0 + 2, 29, 12, colors.danger);
+    drawText("!GPU", x + 8, y0 + 3, 25, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
+  } else {
+    drawText("GPU", x + 7, y0 + 4, 42, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  }
+  drawTempLabel(tempRightLabel(mutedStyle ? stats.gpuTemp : displayed.gpuTemp), x + 94, y0 + 4, 48, FONT_SMALL, colors.muted, gTempAlert, colors.panel);
+  drawText(number(mutedStyle ? stats.gpu : displayed.gpu) + "%", x + w - 7, y0 + 2, 46, FONT_BODY, mutedStyle ? colors.muted : (gLoadAlert ? colors.danger : colors.text), TR_DATUM, colors.panel);
+  if (!mutedStyle) drawBar(x + 7, y0 + 18, w - 14, 4, pct(displayed.gpu), gAlert ? colors.danger : colors.secondary, colors.background);
+
+  int y1 = y + 26;
+  drawText("VRAM", x + 7, y1 + 4, 42, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  drawText(vramRightLabel(), x + 94, y1 + 4, 48, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText(vramValueLabel(), x + w - 7, y1 + 2, 46, FONT_BODY, mutedStyle ? colors.muted : colors.text, TR_DATUM, colors.panel);
+  if (!mutedStyle) drawBar(x + 7, y1 + 18, w - 14, 4, vramPercent(), colors.tertiary, colors.background);
+
+  int y2 = y + 51;
+  if (mAlert) {
+    tft.fillRect(x, y2, 2, h - 52, colors.danger);
+    tft.fillRect(x + 6, y2 + 2, 31, 12, colors.danger);
+    drawText("!MEM", x + 8, y2 + 3, 27, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
+  } else {
+    drawText("MEM", x + 7, y2 + 4, 42, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  }
+  drawText(formatMemoryPair(stats.memoryUsed, stats.memoryTotal, false), x + 94, y2 + 4, 48, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText(number(mutedStyle ? stats.memoryPct : displayed.memoryPct) + "%", x + w - 7, y2 + 2, 46, FONT_BODY, mutedStyle ? colors.muted : (mAlert ? colors.danger : colors.text), TR_DATUM, colors.panel);
+  if (!mutedStyle) drawBar(x + 7, y2 + 18, w - 14, 4, pct(displayed.memoryPct), mAlert ? colors.danger : colors.tertiary, colors.background);
+}
+
+void drawIoStrip(int y) {
+  Theme colors = theme();
+  tft.fillRoundRect(8, y, 304, 32, 2, colors.panel);
+  tft.drawRoundRect(8, y, 304, 32, 2, colors.grid);
+  drawText("NET", 15, y + 3, 40, FONT_SMALL, colors.primary, TL_DATUM, colors.panel);
+  drawText("RX " + formatRate(stats.networkRx), 60, y + 1, 120, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+  drawText("TX " + formatRate(stats.networkTx), 190, y + 1, 115, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+  drawText("DISK", 15, y + 18, 40, FONT_SMALL, colors.secondary, TL_DATUM, colors.panel);
+  drawText("R " + formatRate(stats.diskRead), 60, y + 16, 120, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+  drawText("W " + formatRate(stats.diskWrite), 190, y + 16, 115, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+}
+
+float liveMediaPosition() {
+  float livePosition = media.position;
+  // Freeze playback extrapolation at the stale boundary and cap at track duration.
+  if (media.playing && !isnan(livePosition)) {
+    unsigned long elapsedMs = !stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs();
+    livePosition += elapsedMs / 1000.0f;
+  }
+  if (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) livePosition = min(livePosition, media.duration);
+  return livePosition;
+}
+
+void drawWeatherBay(int y) {
+  Theme colors = theme();
+  tft.fillRoundRect(8, y, 132, 53, 2, colors.panel);
+  tft.drawRoundRect(8, y, 132, 53, 2, colors.grid);
+  drawWeatherIcon(14, y + 12);
+  drawText(weather.available ? "WEATHER" : "WEATHER // OFF", 42, y + 3, 92, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  String tempValue = weather.available ? (number(weather.temperature, 1) + (weather.units == "fahrenheit" ? "F" : "C")) : "--";
+  drawText(tempValue, 42, y + 14, 92, FONT_VALUE, colors.text, TL_DATUM, colors.panel);
+  String desc = weather.available ? (weather.description.length() ? weather.description : "Live") : "Enable in pc_app";
+  drawText(desc, 15, y + 36, 118, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+}
+
+void drawMediaSummaryBay(int y) {
+  Theme colors = theme();
+  tft.fillRoundRect(146, y, 166, 53, 2, colors.panel);
+  tft.drawRoundRect(146, y, 166, 53, 2, colors.grid);
+  const char *statusText = media.playing ? "PLAYING" : (media.state == "paused" ? "PAUSED" : "MEDIA // IDLE");
+  drawText(statusText, 153, y + 3, 74, FONT_SMALL, media.playing ? colors.good : colors.muted, TL_DATUM, colors.panel);
+  if (media.source.length()) drawText(media.source, 305, y + 3, 74, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText(media.title.length() ? media.title : "No active track", 153, y + 15, 152, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+  drawText(media.artist.length() ? media.artist : "Play audio on PC to sync", 153, y + 31, 152, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  float livePos = liveMediaPosition();
+  if (!isnan(livePos) && !isnan(media.duration) && media.duration > 0) {
+    int prog = constrain((int)(livePos * 100 / media.duration), 0, 100);
+    drawBar(153, y + 45, 152, 4, prog, isMonochrome() ? colors.primary : colors.secondary, colors.background);
+  }
+}
 
 void drawHomeBalancedMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 33, 75, 52, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), tempRightLabel(displayed.cpuTemp));
-  drawMetricCard(84, 33, 75, 52, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuAlertActive(), tempRightLabel(displayed.gpuTemp));
-  drawMetricCard(163, 33, 75, 52, "VRAM", vramValueLabel(), vramPercent(), colors.tertiary, false, vramRightLabel());
-  drawMetricCard(242, 33, 73, 52, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive());
+  drawFocalComputeBay(8, 32, 149, 75, "CPU LOAD", "! CPU ALERT", displayed.cpu, displayed.cpuTemp, displayConfig.cpuAlert, cpuAlertActive(), false, colors.primary);
+  drawSecondaryComputeStack(162, 32, 150, 75, false);
 }
 
 void drawHomeBalanced() {
-  Theme colors = theme(); drawHomeBalancedMetrics();
-  tft.fillRoundRect(5, 90, 310, 34, 5, colors.panel); tft.drawRoundRect(5, 90, 310, 34, 5, colors.grid);
-  drawText("NETWORK", 11, 94, 58, FONT_SMALL, colors.primary, TL_DATUM, colors.panel);
-  drawText("RX " + formatRate(stats.networkRx) + "  TX " + formatRate(stats.networkTx), 74, 93, 235, FONT_BODY, colors.text, TL_DATUM, colors.panel);
-  drawText("DISK", 11, 109, 42, FONT_SMALL, colors.secondary, TL_DATUM, colors.panel);
-  drawText("R " + formatRate(stats.diskRead) + "  W " + formatRate(stats.diskWrite), 74, 108, 235, FONT_BODY, colors.text, TL_DATUM, colors.panel);
-  tft.fillRoundRect(5, 129, 152, 81, 5, colors.panel); tft.drawRoundRect(5, 129, 152, 81, 5, colors.primary);
-  drawWeatherIcon(12, 141); drawText("WEATHER", 47, 135, 104, FONT_SMALL, colors.primary, TL_DATUM, colors.panel);
-  drawText(weather.available ? number(weather.temperature, 1) + (weather.units == "fahrenheit" ? "F" : "C") : "--", 47, 150, 104, FONT_VALUE, colors.text, TL_DATUM, colors.panel);
-  drawText(weather.available ? weather.description : "Unavailable", 11, 181, 140, FONT_BODY, colors.muted, TL_DATUM, colors.panel);
-  tft.fillRoundRect(162, 129, 153, 81, 5, colors.panel); tft.drawRoundRect(162, 129, 153, 81, 5, colors.secondary);
-  drawText(media.playing ? "NOW PLAYING" : "MEDIA", 169, 135, 139, FONT_SMALL, colors.secondary, TL_DATUM, colors.panel);
-  drawText(media.title.length() ? media.title : "No active media", 169, 151, 139, FONT_BODY, colors.text, TL_DATUM, colors.panel);
-  drawText(media.artist, 169, 174, 139, FONT_BODY, colors.muted, TL_DATUM, colors.panel);
-  if (!isnan(media.position) && !isnan(media.duration) && media.duration > 0) drawBar(169, 198, 137, 5, constrain((int)(media.position * 100 / media.duration), 0, 100), colors.secondary, colors.panel);
+  drawHomeBalancedMetrics();
+  drawIoStrip(112);
+  drawWeatherBay(148);
+  drawMediaSummaryBay(148);
 }
 
 void drawHomePerformanceMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 33, 153, 72, "CPU LOAD", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), tempRightLabel(displayed.cpuTemp));
-  drawMetricCard(162, 33, 153, 72, "GPU LOAD", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuAlertActive(), tempRightLabel(displayed.gpuTemp));
-  drawMetricCard(5, 110, 153, 48, "VRAM", vramValueLabel(), vramPercent(), colors.tertiary, false, vramRightLabel());
-  drawMetricCard(162, 110, 153, 48, "MEMORY", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive());
+  drawFocalComputeBay(8, 32, 149, 75, "CPU LOAD", "! CPU ALERT", displayed.cpu, displayed.cpuTemp, displayConfig.cpuAlert, cpuAlertActive(), false, colors.primary);
+  drawFocalComputeBay(163, 32, 149, 75, "GPU LOAD", "! GPU ALERT", displayed.gpu, displayed.gpuTemp, displayConfig.gpuAlert, gpuLoadAlertActive(), gpuTempAlertActive(), colors.secondary);
+
+  tft.fillRoundRect(8, 113, 149, 49, 2, colors.panel);
+  tft.drawRoundRect(8, 113, 149, 49, 2, colors.grid);
+  drawText("VRAM", 15, 117, 50, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  drawText(formatMemoryPair(stats.gpuMemoryUsed, stats.gpuMemoryTotal, true), 150, 117, 85, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText(stats.gpuMemoryTotal > 0 ? (String(vramPercent()) + "%") : "--", 15, 129, 135, FONT_VALUE, colors.text, TL_DATUM, colors.panel);
+  drawBar(15, 152, 134, 5, vramPercent(), colors.secondary, colors.background);
+
+  bool memAlert = memAlertActive();
+  tft.fillRoundRect(163, 113, 149, 49, 2, colors.panel);
+  tft.drawRoundRect(163, 113, 149, 49, 2, memAlert ? colors.danger : colors.grid);
+  if (memAlert) {
+    tft.fillRect(163, 114, 2, 47, colors.danger);
+    tft.fillRect(170, 116, 60, 13, colors.danger);
+    drawText("! MEM ALERT", 173, 117, 54, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
+  } else {
+    drawText("MEMORY", 170, 117, 58, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  }
+  drawText(formatMemoryPair(stats.memoryUsed, stats.memoryTotal, true), 305, 117, 74, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText(number(displayed.memoryPct) + "%", 170, 129, 135, FONT_VALUE, memAlert ? colors.danger : colors.text, TL_DATUM, colors.panel);
+  drawBar(170, 152, 134, 5, pct(displayed.memoryPct), memAlert ? colors.danger : colors.tertiary, colors.background, displayConfig.memoryAlert);
 }
 
 void drawHomePerformance() {
-  Theme colors = theme(); drawHomePerformanceMetrics();
-  // Smooth fonts are transparent, so erase changing values before repainting.
-  tft.fillRect(0, 161, 320, 54, colors.background);
-  drawText("RX " + formatRate(stats.networkRx) + "  TX " + formatRate(stats.networkTx), 7, 166, 306, FONT_BODY, colors.text);
-  drawText("DISK R " + formatRate(stats.diskRead) + "  W " + formatRate(stats.diskWrite), 7, 188, 306, FONT_BODY, colors.muted);
+  drawHomePerformanceMetrics();
+  drawIoStrip(168);
+}
+
+void drawCompactBay(int x, int y, int w, int h, const char *label, const char *alertTag,
+                    const String &rightLabel, const String &valLabel, int percent,
+                    uint16_t barColor, bool valueAlert, bool tempAlert) {
+  Theme colors = theme();
+  bool anyAlert = valueAlert || tempAlert;
+  tft.fillRoundRect(x, y, w, h, 2, colors.panel);
+  tft.drawRoundRect(x, y, w, h, 2, anyAlert ? colors.danger : colors.grid);
+  if (anyAlert) {
+    tft.fillRect(x, y + 1, 2, h - 2, colors.danger);
+    tft.fillRect(x + 4, y + 2, 28, 12, colors.danger);
+    drawText(alertTag, x + 6, y + 3, 24, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
+  } else {
+    drawText(label, x + 5, y + 3, 30, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  }
+  drawTempLabel(rightLabel, x + w - 5, y + 3, 34, FONT_SMALL, colors.muted, tempAlert, colors.panel);
+  drawText(valLabel, x + 5, y + 16, w - 10, FONT_VALUE, valueAlert ? colors.danger : colors.text, TL_DATUM, colors.panel);
+  drawBar(x + 5, y + 39, w - 10, 4, percent, anyAlert ? colors.danger : barColor, colors.background);
 }
 
 void drawHomeMediaMetrics() {
   Theme colors = theme();
-  drawMetricCard(5, 150, 75, 58, "CPU", number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), tempRightLabel(displayed.cpuTemp));
-  drawMetricCard(84, 150, 75, 58, "GPU", number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuAlertActive(), tempRightLabel(displayed.gpuTemp));
-  drawMetricCard(163, 150, 75, 58, "VRAM", vramValueLabel(), vramPercent(), colors.tertiary, false, vramRightLabel());
-  drawMetricCard(242, 150, 73, 58, "MEM", number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive());
+  String memRight = stats.memoryTotal > 0 ? ("/" + formatMemoryGb(stats.memoryTotal)) : "";
+  drawCompactBay(8, 152, 71, 48, "CPU", "!CPU", tempRightLabel(displayed.cpuTemp), number(displayed.cpu) + "%", pct(displayed.cpu), colors.primary, cpuAlertActive(), false);
+  drawCompactBay(85, 152, 71, 48, "GPU", "!GPU", tempRightLabel(displayed.gpuTemp), number(displayed.gpu) + "%", pct(displayed.gpu), colors.secondary, gpuLoadAlertActive(), gpuTempAlertActive());
+  drawCompactBay(162, 152, 71, 48, "VRAM", "VRAM", vramRightLabel(), vramValueLabel(), vramPercent(), colors.tertiary, false, false);
+  drawCompactBay(239, 152, 73, 48, "MEM", "!MEM", memRight, number(displayed.memoryPct) + "%", pct(displayed.memoryPct), colors.warning, memAlertActive(), false);
 }
 
-void drawHomeMedia(bool includeArtwork = true) {
+String timeText(float seconds) { if (isnan(seconds)) return "--:--"; int value = max(0, (int)seconds); return String(value / 60) + ":" + (value % 60 < 10 ? "0" : "") + String(value % 60); }
+
+void drawMediaProgressCard(int barY, int barH) {
   Theme colors = theme();
-  if (includeArtwork) drawArtwork(6, 34, 112);
-  tft.fillRect(121, 32, 194, 114, colors.background);
-  drawText(media.playing ? "NOW PLAYING" : "MEDIA", 126, 36, 186, FONT_SMALL, colors.secondary);
-  drawText(media.title.length() ? media.title : "No active media", 126, 52, 186, FONT_VALUE, colors.text);
-  drawText(media.artist, 126, 79, 186, FONT_BODY, colors.muted);
-  drawText(media.album, 126, 100, 186, FONT_BODY, colors.muted);
+  tft.fillRect(133, 117, 172, 24, colors.panel);
+  float livePosition = liveMediaPosition();
+  int progress = (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) ? constrain((int)(livePosition * 100 / media.duration), 0, 100) : 0;
+  drawBar(133, barY, 172, barH, progress, isMonochrome() ? colors.primary : colors.secondary, colors.background);
+  drawText(timeText(livePosition), 133, 129, 75, FONT_SMALL, colors.text, TL_DATUM, colors.panel);
+  drawText(timeText(media.duration), 305, 129, 75, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+}
+
+void drawMediaTrackCard(int barY, int barH) {
+  Theme colors = theme();
+  tft.fillRoundRect(126, 34, 186, 112, 2, colors.panel);
+  tft.drawRoundRect(126, 34, 186, 112, 2, colors.grid);
+  if (isMonochrome() && media.playing) {
+    tft.fillRect(133, 38, 48, 13, colors.primary);
+    drawText("PLAYING", 137, 39, 42, FONT_SMALL, colors.background, TL_DATUM, colors.primary);
+  } else if (media.playing) {
+    tft.fillRect(133, 42, 4, 4, colors.good);
+    drawText("PLAYING", 141, 39, 74, FONT_SMALL, colors.good, TL_DATUM, colors.panel);
+  } else {
+    const char *st = media.state == "paused" ? "PAUSED" : (media.title.length() ? "STOPPED" : "IDLE");
+    drawText(st, 133, 39, 74, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  }
+  if (media.source.length()) drawText(media.source, 305, 39, 74, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText(media.title.length() ? media.title : "No active track", 133, 55, 172, FONT_VALUE, colors.text, TL_DATUM, colors.panel);
+  drawText(media.artist.length() ? media.artist : "Play audio on PC to sync", 133, 82, 172, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+  drawText(media.album, 133, 100, 172, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  drawMediaProgressCard(barY, barH);
+}
+
+void drawHomeMediaProgress() { drawMediaProgressCard(120, 5); }
+void drawMediaProgress() { drawMediaProgressCard(119, 6); }
+void drawMediaDetails() { drawMediaTrackCard(119, 6); }
+
+void drawHomeMedia(bool includeArtwork = true) {
+  if (includeArtwork) drawArtwork(8, 34, 112);
+  drawMediaTrackCard(120, 5);
   drawHomeMediaMetrics();
 }
 
+void drawHomeBoot() {
+  Theme colors = theme();
+  tft.fillRoundRect(8, 32, 304, 108, 2, colors.panel);
+  tft.drawRoundRect(8, 32, 304, 108, 2, colors.warning);
+  drawText("WAITING FOR TELEMETRY", 16, 39, 288, FONT_SMALL, colors.warning, TL_DATUM, colors.panel);
+  drawText("Link Ready", 16, 54, 288, FONT_HERO, colors.text, TL_DATUM, colors.panel);
+  String wifiLink = transportMode == "usb_only" ? "Wi-Fi: Off" : (WiFi.status() == WL_CONNECTED ? ("Wi-Fi IP: " + WiFi.localIP().toString()) : "Wi-Fi: Connecting");
+  String usbLink = serialAuthenticated ? "USB: Auth" : "USB: Listening";
+  drawText(wifiLink + " | " + usbLink, 16, 92, 288, FONT_BODY, colors.tertiary, TL_DATUM, colors.panel);
+  drawText("Next: Launch send_stats.exe on PC", 16, 114, 288, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
+  drawWeatherBay(148);
+  drawMediaSummaryBay(148);
+}
+
+void drawHomeStale() {
+  Theme colors = theme();
+  unsigned long ageSeconds = lastStatMillis > 0 ? (millis() - lastStatMillis) / 1000 : 0;
+  tft.fillRoundRect(8, 32, 304, 38, 2, colors.danger);
+  drawText("! TELEMETRY STALE (" + String(ageSeconds) + "S AGO)", 15, 36, 290, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
+  drawText("Check send_stats.exe or USB/Wi-Fi link", 15, 50, 290, FONT_BODY, colors.background, TL_DATUM, colors.danger);
+
+  drawFocalComputeBay(8, 75, 149, 74, "LAST CPU", "! CPU ALERT", stats.cpu, stats.cpuTemp, displayConfig.cpuAlert, false, false, colors.muted, true);
+  drawSecondaryComputeStack(162, 75, 150, 74, true);
+
+  tft.fillRoundRect(8, 155, 304, 46, 2, colors.panel);
+  tft.drawRoundRect(8, 155, 304, 46, 2, colors.grid);
+  drawText("LAST SENDER", 15, 160, 190, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
+  drawText(lastSender + " (" + transportMode + ")", 15, 175, 205, FONT_BODY, colors.text, TL_DATUM, colors.panel);
+  drawText("TIMEOUT", 305, 160, 80, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
+  drawText("> " + String(configuredStaleAfterMs() / 1000.0f, 1) + "s", 305, 175, 80, FONT_BODY, colors.text, TR_DATUM, colors.panel);
+  lastStaleAgeRefresh = millis();
+}
+
+HomeViewState targetHomeViewState() {
+  if (lastStatMillis == 0) return HOME_VIEW_BOOT;
+  if (stale()) return HOME_VIEW_STALE;
+  if (displayConfig.layout == LAYOUT_PERFORMANCE) return HOME_VIEW_PERFORMANCE;
+  if (displayConfig.layout == LAYOUT_MEDIA) return HOME_VIEW_MEDIA;
+  return HOME_VIEW_BALANCED;
+}
+
 void drawHomeMetrics() {
+  if (lastStatMillis == 0 || stale()) return;
   if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformanceMetrics();
   else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMediaMetrics();
   else drawHomeBalancedMetrics();
@@ -498,8 +787,12 @@ void drawHomeMetrics() {
 
 void drawHome() {
   drawHeader("CYD // HOME");
-  if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformance();
-  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia(true);
+  HomeViewState nextState = targetHomeViewState();
+  lastRenderedHomeState = nextState;
+  if (nextState == HOME_VIEW_BOOT) drawHomeBoot();
+  else if (nextState == HOME_VIEW_STALE) drawHomeStale();
+  else if (nextState == HOME_VIEW_PERFORMANCE) drawHomePerformance();
+  else if (nextState == HOME_VIEW_MEDIA) drawHomeMedia(true);
   else drawHomeBalanced();
   drawNav();
 }
@@ -513,97 +806,144 @@ float maxHistoryValue(float *values, uint16_t start, uint16_t samples, float flo
   }
   return peak;
 }
-void drawGraphFrame(uint16_t color, String label, String valueText, int y, float scaleMax, float threshold) {
-  Theme colors = theme(); int plotX = 70, plotWidth = 244, plotHeight = 34;
-  tft.fillRect(0, y, 320, plotHeight, colors.background);
-  drawText(label, 5, y + 1, 62, FONT_SMALL, color); drawText(valueText, 5, y + 14, 62, FONT_BODY, colors.text);
+
+void drawSegmentedButton(int x, int y, int w, int h, const char *label, bool active) {
+  Theme colors = theme();
+  uint16_t bg = active ? (isMonochrome() ? colors.primary : colors.panelAlt) : colors.panel;
+  uint16_t border = active ? colors.primary : colors.grid;
+  uint16_t fg = active ? (isMonochrome() ? colors.background : colors.primary) : colors.muted;
+  tft.fillRoundRect(x, y, w, h, 2, bg);
+  tft.drawRoundRect(x, y, w, h, 2, border);
+  drawText(label, x + w / 2, y + 6, w - 8, FONT_BODY, fg, TC_DATUM, bg);
+}
+
+void drawTrendsControls() {
+  drawSegmentedButton(8, 32, 92, 26, "COMPUTE", trendGroup == 0);
+  drawSegmentedButton(103, 32, 92, 26, "NET / DISK", trendGroup == 1);
+  drawSegmentedButton(208, 32, 50, 26, "60S", displayConfig.trendSeconds == 60);
+  drawSegmentedButton(262, 32, 50, 26, "300S", displayConfig.trendSeconds == 300);
+}
+
+void drawPlotBox(int y, float scaleMax, float threshold) {
+  Theme colors = theme();
+  const int plotX = 84, plotWidth = 228, plotHeight = 32;
+  tft.fillRect(plotX, y, plotWidth, plotHeight, colors.panel);
   tft.drawRect(plotX, y, plotWidth, plotHeight, colors.grid);
-  for (int grid = 1; grid < 4; grid++) tft.drawFastHLine(plotX + 1, y + plotHeight * grid / 4, plotWidth - 2, colors.grid);
+  for (int x = plotX + 2; x < plotX + plotWidth - 2; x += 4) tft.drawPixel(x, y + plotHeight / 2, colors.grid);
   if (!isnan(threshold)) {
     int thresholdY = y + plotHeight - 2 - constrain((int)(threshold * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
-    for (int x = plotX + 1; x < plotX + plotWidth - 1; x += 5) tft.drawFastHLine(x, thresholdY, 3, colors.danger);
+    for (int x = plotX + 2; x < plotX + plotWidth - 2; x += 6) tft.drawFastHLine(x, thresholdY, min(3, plotX + plotWidth - 2 - x), colors.danger);
   }
 }
-void drawGraphSeries(float *values, uint16_t color, int y, uint16_t start, uint16_t samples, float scaleMax) {
+
+void drawGraphFrame(uint16_t color, String label, String valueText, String unit, int y, float scaleMax, float threshold) {
+  Theme colors = theme();
+  tft.fillRect(0, y - 1, 320, 34, colors.background);
+  drawText(label, 8, y + 1, 44, FONT_SMALL, color, TL_DATUM, colors.background);
+  if (!isnan(threshold)) drawText(String((int)round(threshold)) + unit, 78, y + 1, 28, FONT_SMALL, colors.muted, TR_DATUM, colors.background);
+  drawText(valueText, 8, y + 13, 70, FONT_BODY, colors.text, TL_DATUM, colors.background);
+  drawPlotBox(y, scaleMax, threshold);
+}
+
+void drawGraphSeries(float *values, uint16_t color, int y, uint16_t start, uint16_t samples, float scaleMax, bool dashed = false) {
   if (samples < 2) return;
-  int plotX = 70, plotWidth = 244, plotHeight = 34;
+  const int plotX = 84, plotWidth = 228, plotHeight = 32;
   for (uint16_t index = 1; index < samples; index++) {
-    float a = historyValue(values, start + index - 1), b = historyValue(values, start + index); if (isnan(a) || isnan(b)) continue;
-    int x1 = plotX + 2 + (index - 1) * (plotWidth - 4) / (samples - 1), x2 = plotX + 2 + index * (plotWidth - 4) / (samples - 1);
+    float a = historyValue(values, start + index - 1), b = historyValue(values, start + index);
+    if (isnan(a) || isnan(b)) continue;
+    int x1 = plotX + 2 + (index - 1) * (plotWidth - 4) / (samples - 1);
+    int x2 = plotX + 2 + index * (plotWidth - 4) / (samples - 1);
     int y1 = y + plotHeight - 2 - constrain((int)(a * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
     int y2 = y + plotHeight - 2 - constrain((int)(b * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
-    tft.drawLine(x1, y1, x2, y2, color);
+    if (dashed) {
+      int span = max(1, x2 - x1);
+      for (int px = x1; px <= x2; px++) {
+        if (((px - plotX - 2) / 3) % 2 == 0) {
+          int py = y1 + (y2 - y1) * (px - x1) / span;
+          tft.drawPixel(px, py, color);
+        }
+      }
+    } else {
+      tft.drawLine(x1, y1, x2, y2, color);
+      tft.drawLine(x1, min(y + plotHeight - 2, y1 + 1), x2, min(y + plotHeight - 2, y2 + 1), color);
+    }
   }
 }
+
 void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN, bool formatAsRate = false) {
   uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
   float latest = samples ? historyValue(values, historyCount - 1) : NAN;
   float scaleMax = formatAsRate ? maxHistoryValue(values, start, samples, maxValue) : maxValue;
-  drawGraphFrame(color, label, formatAsRate ? formatRate(latest) : (number(latest) + unit), y, scaleMax, threshold);
+  drawGraphFrame(color, label, formatAsRate ? formatRate(latest) : (number(latest) + unit), unit, y, scaleMax, threshold);
   drawGraphSeries(values, color, y, start, samples, scaleMax);
 }
+
 void drawDualTempGraph(int y) {
   Theme colors = theme();
   uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
   float latestCpu = samples ? historyValue(cpuTempHistory, historyCount - 1) : NAN;
   float latestGpu = samples ? historyValue(tempHistory, historyCount - 1) : NAN;
-  drawGraphFrame(colors.tertiary, "TEMP", number(latestCpu) + "/" + number(latestGpu) + "C", y, 110.0f, displayConfig.gpuTempAlert);
-  drawGraphSeries(cpuTempHistory, colors.primary, y, start, samples, 110.0f);
-  drawGraphSeries(tempHistory, colors.tertiary, y, start, samples, 110.0f);
+  uint16_t gpuTraceColor = isMonochrome() ? colors.muted : colors.secondary;
+  tft.fillRect(0, y - 1, 320, 34, colors.background);
+  drawText("TEMP", 8, y - 1, 44, FONT_SMALL, colors.muted, TL_DATUM, colors.background);
+  drawText(String(displayConfig.gpuTempAlert) + "C", 78, y - 1, 28, FONT_SMALL, colors.danger, TR_DATUM, colors.background);
+  drawText("C " + number(latestCpu) + "C", 8, y + 10, 70, FONT_SMALL, colors.primary, TL_DATUM, colors.background);
+  drawText("G " + number(latestGpu) + "C", 8, y + 20, 70, FONT_SMALL, gpuTraceColor, TL_DATUM, colors.background);
+  drawPlotBox(y, 110.0f, displayConfig.gpuTempAlert);
+  drawGraphSeries(cpuTempHistory, colors.primary, y, start, samples, 110.0f, false);
+  drawGraphSeries(tempHistory, gpuTraceColor, y, start, samples, 110.0f, isMonochrome());
 }
 
 void drawTrendsContent() {
   Theme colors = theme();
   if (trendGroup == 0) {
-    drawGraph(cpuHistory, colors.primary, "CPU", "%", 34, 100, displayConfig.cpuAlert);
-    drawGraph(gpuHistory, colors.secondary, "GPU", "%", 77, 100, displayConfig.gpuAlert);
-    drawDualTempGraph(120);
-    drawGraph(memHistory, colors.warning, "MEM", "%", 163, 100, displayConfig.memoryAlert);
+    drawGraph(cpuHistory, colors.primary, "CPU", "%", 63, 100, displayConfig.cpuAlert);
+    drawGraph(gpuHistory, colors.secondary, "GPU", "%", 98, 100, displayConfig.gpuAlert);
+    drawDualTempGraph(133);
+    drawGraph(memHistory, isMonochrome() ? colors.secondary : colors.good, "MEM", "%", 168, 100, displayConfig.memoryAlert);
   } else {
     float rateFloor = 1024.0f;
-    drawGraph(rxHistory, colors.primary, "NET RX", "", 34, rateFloor, NAN, true);
-    drawGraph(txHistory, colors.secondary, "NET TX", "", 77, rateFloor, NAN, true);
-    drawGraph(diskReadHistory, colors.tertiary, "DISK R", "", 120, rateFloor, NAN, true);
-    drawGraph(diskWriteHistory, colors.warning, "DISK W", "", 163, rateFloor, NAN, true);
+    drawGraph(rxHistory, colors.primary, "NET RX", "", 63, rateFloor, NAN, true);
+    drawGraph(txHistory, colors.secondary, "NET TX", "", 98, rateFloor, NAN, true);
+    drawGraph(diskReadHistory, colors.tertiary, "DISK R", "", 133, rateFloor, NAN, true);
+    drawGraph(diskWriteHistory, colors.warning, "DISK W", "", 168, rateFloor, NAN, true);
+  }
+  if (historyCount < 2) {
+    tft.fillRoundRect(110, 114, 176, 36, 2, colors.panelAlt);
+    tft.drawRoundRect(110, 114, 176, 36, 2, colors.warning);
+    drawText("COLLECTING SAMPLES", 198, 119, 164, FONT_SMALL, colors.warning, TC_DATUM, colors.panelAlt);
+    drawText(lastStatMillis == 0 ? "Waiting for telemetry" : "Need 2+ live samples", 198, 133, 164, FONT_SMALL, colors.muted, TC_DATUM, colors.panelAlt);
   }
 }
 
 void drawTrends() {
   drawHeader("TRENDS // " + String(displayConfig.trendSeconds) + "S");
+  drawTrendsControls();
   drawTrendsContent();
   drawNav();
-}
-
-String timeText(float seconds) { if (isnan(seconds)) return "--:--"; int value = max(0, (int)seconds); return String(value / 60) + ":" + (value % 60 < 10 ? "0" : "") + String(value % 60); }
-void drawMediaProgress() {
-  Theme colors = theme();
-  tft.fillRect(121, 127, 195, 35, colors.background);
-  float livePosition = media.position;
-  if (media.playing && !isnan(livePosition)) livePosition += (millis() - media.receivedAt) / 1000.0f;
-  int progress = (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) ? constrain((int)(livePosition * 100 / media.duration), 0, 100) : 0;
-  drawBar(128, 132, 184, 7, progress, colors.secondary, colors.background);
-  drawText(timeText(livePosition), 128, 143, 75, FONT_SMALL, colors.text);
-  drawText(timeText(media.duration), 312, 143, 75, FONT_SMALL, colors.text, TR_DATUM);
-}
-
-void drawMediaDetails() {
-  Theme colors = theme();
-  tft.fillRect(121, 31, 195, 131, colors.background);
-  drawText(media.playing ? "PLAYING" : (media.state == "paused" ? "PAUSED" : "STOPPED"), 128, 38, 184, FONT_SMALL, media.playing ? colors.good : colors.muted);
-  drawText(media.title.length() ? media.title : "No active media", 128, 54, 184, FONT_VALUE, colors.text);
-  drawText(media.artist, 128, 84, 184, FONT_BODY, colors.muted); drawText(media.album, 128, 105, 184, FONT_BODY, colors.muted);
-  drawMediaProgress();
 }
 
 void drawMediaControls() {
   Theme colors = theme();
   const char *buttons[] = {"PREV", media.playing ? "PAUSE" : "PLAY", "NEXT"};
-  for (int i = 0; i < 3; i++) { int x = 8 + i * 104; tft.fillRoundRect(x, 169, 96, 37, 5, colors.panel); tft.drawRoundRect(x, 169, 96, 37, 5, i == 1 ? colors.secondary : colors.grid); drawText(buttons[i], x + 48, 181, 88, FONT_BODY, colors.text, TC_DATUM, colors.panel); }
+  for (int i = 0; i < 3; i++) {
+    int bx = 8 + i * 104;
+    bool center = (i == 1);
+    uint16_t bg = (center && isMonochrome()) ? colors.primary : (center ? colors.panelAlt : colors.panel);
+    uint16_t border = center ? colors.primary : colors.grid;
+    uint16_t fg = (center && isMonochrome()) ? colors.background : (center ? colors.primary : colors.text);
+    tft.fillRoundRect(bx, 154, 96, 44, 2, bg);
+    tft.drawRoundRect(bx, 154, 96, 44, 2, border);
+    if (center && !isMonochrome()) tft.fillRect(bx + 12, 154, 72, 2, colors.primary);
+    drawText(buttons[i], bx + 48, 168, 84, FONT_BODY, fg, TC_DATUM, bg);
+  }
 }
 
 void drawMedia() {
-  drawHeader("MEDIA // CONTROL"); drawArtwork(7, 36, 112);
-  drawMediaDetails(); drawMediaControls();
+  drawHeader("MEDIA // CONTROL");
+  drawArtwork(8, 34, 112);
+  drawMediaDetails();
+  drawMediaControls();
   drawNav();
 }
 
@@ -614,17 +954,26 @@ String layoutName() { return displayConfig.layout == LAYOUT_BALANCED ? "BALANCED
 String heapText() { return String(ESP.getFreeHeap() / 1024) + (transportMode == "usb_only" ? " KB // OTA OFF" : " KB // OTA READY"); }
 
 void drawSettingsTabs() {
-  Theme colors = theme(); static const char *tabs[] = {"DISPLAY", "ALERTS", "DEVICE"};
+  Theme colors = theme();
+  static const char *tabs[] = {"DISPLAY", "ALERTS", "DEVICE"};
+  static const int tabX[3] = {8, 110, 214};
+  static const int tabW[3] = {98, 100, 98};
   for (int i = 0; i < 3; i++) {
-    int x = i * 106 + 2; uint16_t background = i == settingsSection ? colors.panelAlt : colors.panel;
-    tft.fillRoundRect(x, 31, 102, 23, 4, background);
-    tft.drawRoundRect(x, 31, 102, 23, 4, i == settingsSection ? colors.primary : colors.grid);
-    drawText(tabs[i], x + 51, 36, 94, FONT_SMALL, i == settingsSection ? colors.primary : colors.muted, TC_DATUM, background);
+    bool active = (i == settingsSection);
+    uint16_t bg = active ? (isMonochrome() ? colors.primary : colors.panelAlt) : colors.panel;
+    uint16_t border = active ? colors.primary : colors.grid;
+    uint16_t fg = active ? (isMonochrome() ? colors.background : colors.primary) : colors.muted;
+    tft.fillRoundRect(tabX[i], 32, tabW[i], 28, 2, bg);
+    tft.drawRoundRect(tabX[i], 32, tabW[i], 28, 2, border);
+    if (active && !isMonochrome()) tft.fillRect(tabX[i] + 10, 32, tabW[i] - 20, 2, colors.primary);
+    drawText(tabs[i], tabX[i] + tabW[i] / 2, 39, tabW[i] - 8, FONT_BODY, fg, TC_DATUM, bg);
   }
 }
 
-void drawSettings() {
-  Theme colors = theme(); drawHeader("SETTINGS // " + String(settingsSection == 0 ? "DISPLAY" : settingsSection == 1 ? "ALERTS" : "DEVICE")); drawSettingsTabs();
+void drawSettingsContent() {
+  Theme colors = theme();
+  tft.fillRect(0, 28, 320, 176, colors.background);
+  drawSettingsTabs();
   struct Row { String label; String value; bool editable; } rows[6];
   if (settingsSection == 0) {
     rows[0] = {"THEME", themeName(), true}; rows[1] = {"HOME LAYOUT", layoutName(), true};
@@ -633,18 +982,27 @@ void drawSettings() {
   } else if (settingsSection == 1) {
     rows[0] = {"CPU ALERT", String(displayConfig.cpuAlert) + "%", true}; rows[1] = {"GPU ALERT", String(displayConfig.gpuAlert) + "%", true};
     rows[2] = {"GPU TEMP ALERT", String(displayConfig.gpuTempAlert) + "C", true}; rows[3] = {"MEMORY ALERT", String(displayConfig.memoryAlert) + "%", true};
-    rows[4] = {"ALERT PULSE", displayConfig.animations && !displayConfig.reducedMotion ? "ON" : "REDUCED", false}; rows[5] = {"RESET THRESHOLDS", "TAP TO RESET", true};
+    rows[4] = {"ALERT STYLE", "STEADY + TAG", false}; rows[5] = {"RESET THRESHOLDS", "TAP TO RESET", true};
   } else {
-    rows[0] = {"SCHEDULED SLEEP", displayConfig.sleepEnabled ? "ON" : "OFF", true}; rows[1] = {"SLEEP START", displayConfig.sleepStart, true}; rows[2] = {"SLEEP END", displayConfig.sleepEnd, true};
+    rows[0] = {"SCHEDULED SLEEP", displayConfig.sleepEnabled ? (timeSynced ? "ON" : "ON (WAIT TIME)") : "OFF", true};
+    rows[1] = {"SLEEP START", displayConfig.sleepStart, true}; rows[2] = {"SLEEP END", displayConfig.sleepEnd, true};
     String connectionText = mediaOverUsb ? "USB  " + transportMode : (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() + "  " + String(WiFi.RSSI()) + "dBm" : "RECONNECTING  " + transportMode);
     rows[3] = {"CONNECTION", connectionText, false}; rows[4] = {"FIRMWARE", String(FIRMWARE_VERSION), false}; rows[5] = {"MEMORY / UPDATE", heapText(), false};
   }
   for (int i = 0; i < 6; i++) {
-    int y = 58 + i * 25; tft.fillRoundRect(6, y, 308, 22, 4, i % 2 ? colors.panelAlt : colors.panel);
+    int ry = 65 + i * 23;
     uint16_t rowBackground = i % 2 ? colors.panelAlt : colors.panel;
-    drawText(rows[i].label, 12, y + 5, 135, FONT_SMALL, rows[i].editable ? colors.primary : colors.muted, TL_DATUM, rowBackground);
-    drawText(rows[i].value, 307, y + 3, 160, FONT_BODY, colors.text, TR_DATUM, rowBackground);
+    tft.fillRect(8, ry, 304, 22, rowBackground);
+    if (i < 5) tft.drawFastHLine(8, ry + 22, 304, colors.grid);
+    drawText(rows[i].label, 14, ry + 5, 130, FONT_SMALL, rows[i].editable ? colors.primary : colors.muted, TL_DATUM, rowBackground);
+    String displayValue = rows[i].editable ? (rows[i].value + "  >") : rows[i].value;
+    drawText(displayValue, 305, ry + 3, 188, FONT_BODY, colors.text, TR_DATUM, rowBackground);
   }
+}
+
+void drawSettings() {
+  drawHeader(currentHeaderTitle());
+  drawSettingsContent();
   drawNav();
 }
 
@@ -653,10 +1011,20 @@ void redrawFull() {
   if (currentPage == 0) drawHome(); else if (currentPage == 1) drawTrends(); else if (currentPage == 2) drawMedia(); else drawSettings();
 }
 
-void redrawDynamicHome() {
-  if (displayConfig.layout == LAYOUT_PERFORMANCE) drawHomePerformance();
-  else if (displayConfig.layout == LAYOUT_MEDIA) drawHomeMedia(false);
-  else drawHomeBalanced();
+bool redrawDynamicHome() {
+  HomeViewState nextState = targetHomeViewState();
+  bool stateChanged = nextState != lastRenderedHomeState;
+  if (stateChanged) {
+    // Clear the full content viewport when switching between boot, stale, or live layouts.
+    tft.fillRect(0, 28, 320, 176, theme().background);
+    lastRenderedHomeState = nextState;
+  }
+  if (nextState == HOME_VIEW_BOOT) { drawHomeBoot(); return false; }
+  if (nextState == HOME_VIEW_STALE) { drawHomeStale(); return false; }
+  if (nextState == HOME_VIEW_PERFORMANCE) { drawHomePerformance(); return false; }
+  if (nextState == HOME_VIEW_MEDIA) { drawHomeMedia(stateChanged); return stateChanged; }
+  drawHomeBalanced();
+  return false;
 }
 
 void renderFrame(uint16_t dirty) {
@@ -666,15 +1034,17 @@ void renderFrame(uint16_t dirty) {
   else {
     if (dirty & RENDER_HEADER) drawHeaderDynamic();
     if (currentPage == 0) {
-      if ((dirty & RENDER_MEDIA_ARTWORK) && displayConfig.layout == LAYOUT_MEDIA) drawArtwork(6, 34, 112);
-      if (dirty & RENDER_HOME) redrawDynamicHome();
-      else if (dirty & RENDER_HOME_METRICS) drawHomeMetrics();
+      bool artworkDrawn = false;
+      if (dirty & RENDER_HOME) artworkDrawn = redrawDynamicHome();
+      if ((dirty & RENDER_MEDIA_ARTWORK) && !artworkDrawn && targetHomeViewState() == HOME_VIEW_MEDIA) drawArtwork(8, 34, 112);
+      if (!(dirty & RENDER_HOME) && (dirty & RENDER_HOME_METRICS) && lastStatMillis > 0 && !stale()) drawHomeMetrics();
+      if (!(dirty & RENDER_HOME) && (dirty & RENDER_MEDIA_PROGRESS) && targetHomeViewState() == HOME_VIEW_MEDIA && media.playing && !stale()) drawHomeMediaProgress();
     } else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
     else if (currentPage == 2) {
-      if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(7, 36, 112);
+      if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(8, 34, 112);
       if (dirty & RENDER_MEDIA_DETAILS) { drawMediaDetails(); drawMediaControls(); }
       else if (dirty & RENDER_MEDIA_PROGRESS) drawMediaProgress();
-    } else if (currentPage == 3 && (dirty & RENDER_SETTINGS)) drawSettings();
+    } else if (currentPage == 3 && (dirty & RENDER_SETTINGS)) drawSettingsContent();
   }
   renderScheduler.record(millis() - startedAt, full);
 }
@@ -686,6 +1056,14 @@ uint16_t readTouch(uint8_t command) {
   digitalWrite(TOUCH_CS_PIN, HIGH);
   touchSPI.endTransaction();
   return value & 0x0FFF;
+}
+
+uint16_t readFilteredTouch(uint8_t command) {
+  uint16_t a = readTouch(command), b = readTouch(command), c = readTouch(command);
+  if (a > b) { uint16_t t = a; a = b; b = t; }
+  if (b > c) { uint16_t t = b; b = c; c = t; }
+  if (a > b) { uint16_t t = a; a = b; b = t; }
+  return b;
 }
 
 void requestMediaControl(const char *action);
@@ -705,24 +1083,32 @@ String addMinutes(String value, int increment) {
 
 void checkTouch() {
   if (digitalRead(TOUCH_IRQ_PIN) == HIGH || millis() - lastTouchMillis < 180) return;
-  uint16_t rawX = readTouch(0xD0), rawY = readTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
+  uint16_t rawX = readFilteredTouch(0xD0), rawY = readFilteredTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
   lastTouchMillis = millis();
   if (backlightOff) {
     if (!scheduledSleepActive()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
     return;
   }
-  int x = map(rawY, 300, 3800, 0, 319), y = map(rawX, 300, 3800, 0, 239);
-  if (y >= 215) { setPage(constrain(x / 80, 0, 3)); return; }
+  int x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319), y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239);
+  if (y < 28) return;
+  if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }
   if (currentPage == 1) {
-    if (y < 65) { displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300; saveDisplayConfig(); }
-    else trendGroup = 1 - trendGroup;
+    if (y <= 61) {
+      if (x < 100) trendGroup = 0;
+      else if (x < 200) trendGroup = 1;
+      else if (x >= 204 && x < 260) { displayConfig.trendSeconds = 60; saveDisplayConfig(); }
+      else if (x >= 260) { displayConfig.trendSeconds = 300; saveDisplayConfig(); }
+      else return;
+    } else trendGroup = 1 - trendGroup;
     renderScheduler.request(RENDER_FULL); return;
   }
-  if (currentPage == 2 && y >= 160) { int button = constrain(x / 106, 0, 2); requestMediaControl(button == 0 ? "previous" : button == 1 ? "play_pause" : "next"); return; }
+  if (currentPage == 2 && y >= 150) {
+    const char *action = x < 108 ? "previous" : (x < 212 ? "play_pause" : "next");
+    requestMediaControl(action); return;
+  }
   if (currentPage == 3) {
-    if (y >= 30 && y < 57) { settingsSection = constrain(x / 106, 0, 2); renderScheduler.request(RENDER_FULL); return; }
-    if (y < 58 || y >= 210) return;
-    int row = constrain((y - 58) / 25, 0, 5);
+    if (y <= 62) { settingsSection = constrain(x / 106, 0, 2); renderScheduler.request(RENDER_FULL); return; }
+    int row = constrain((y - 63) / 23, 0, 5);
     if (settingsSection == 0) {
       if (row == 0) displayConfig.theme = (ThemeId)((displayConfig.theme + 1) % 3);
       else if (row == 1) displayConfig.layout = (LayoutId)((displayConfig.layout + 1) % 3);
@@ -801,6 +1187,8 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   bool mediaDetailsChanged = media.title != nextTitle || media.artist != nextArtist || media.album != nextAlbum || media.source != nextSource || media.state != nextState;
   bool mediaArtworkChanged = media.artworkId != nextArtworkId;
   bool wasStale = stale();
+  bool wasBoot = lastStatMillis == 0;
+  bool prevUsb = mediaOverUsb;
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);
   stats.networkRx = jsonFloat(system["network_rx_bytes_per_sec"]); stats.networkTx = jsonFloat(system["network_tx_bytes_per_sec"]);
@@ -815,15 +1203,18 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
   lastStatMillis = millis(); lastSender = senderLabel;
+  if (wasBoot || !displayConfig.animations || displayConfig.reducedMotion) displayed = stats;
   if (currentPage == 0) {
     renderScheduler.request(RENDER_HOME);
     if (mediaArtworkChanged && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_MEDIA_ARTWORK);
+  } else if (currentPage == 1) {
+    if (wasStale) renderScheduler.request(RENDER_TRENDS);
   } else if (currentPage == 2) {
     renderScheduler.request(RENDER_MEDIA_PROGRESS);
-    if (mediaDetailsChanged) renderScheduler.request(RENDER_MEDIA_DETAILS);
+    if (mediaDetailsChanged || wasStale) renderScheduler.request(RENDER_MEDIA_DETAILS);
     if (mediaArtworkChanged) renderScheduler.request(RENDER_MEDIA_ARTWORK);
   }
-  if (wasStale) renderScheduler.request(RENDER_HEADER);
+  if (wasStale || prevUsb != mediaOverUsb) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
   telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
   if (backlightOff && !scheduledSleepActive()) setBacklight(true);
   return true;
@@ -1020,7 +1411,9 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
       setenv("TZ", tz, 1);
     }
     tzset();
-    timeval current = {epoch, 0}; settimeofday(&current, nullptr); timeSynced = true; sendSerialAck(sequence); return;
+    timeval current = {epoch, 0}; settimeofday(&current, nullptr); timeSynced = true;
+    renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
+    sendSerialAck(sequence); return;
   }
   if (type == SERIAL_SET_MODE) {
     String mode((const char *)payload, length); if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") sendSerialNack(sequence, "invalid mode"); else { sendSerialAck(sequence); setTransportMode(mode, true); } return;
@@ -1142,28 +1535,42 @@ void loop() {
   unsigned long now = millis(); renderScheduler.observeLoop(now, ESP.getFreeHeap());
   handleSerial();
   reconnectWiFi();
-  if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS); }
+  if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS | (lastStatMillis == 0 ? RENDER_HOME : RENDER_NONE)); }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); }
   if (otaInProgress) return;
   checkTouch(); updateBacklight(); now = millis();
+  bool wasTimeSynced = timeSynced;
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
+  if (!wasTimeSynced && timeSynced) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
   bool shouldSleep = scheduledSleepActive() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
     lastAnimationStep = now; advanceAnimations();
-    if (currentPage == 0) renderScheduler.request(RENDER_HOME_METRICS);
+    if (currentPage == 0 && lastStatMillis > 0 && !stale()) renderScheduler.request(RENDER_HOME_METRICS);
     if (now - telemetryAnimationStarted >= 250) { displayed = stats; telemetryAnimationActive = false; }
   } else if (!telemetryAnimationActive && (!displayConfig.animations || displayConfig.reducedMotion)) displayed = stats;
+  bool isStale = stale();
   if (now - lastHistoryMillis >= 1000) {
-    lastHistoryMillis = now; cpuHistory[historyHead] = stats.cpu; gpuHistory[historyHead] = stats.gpu; cpuTempHistory[historyHead] = stats.cpuTemp; tempHistory[historyHead] = stats.gpuTemp; memHistory[historyHead] = stats.memoryPct;
-    rxHistory[historyHead] = stats.networkRx; txHistory[historyHead] = stats.networkTx; diskReadHistory[historyHead] = stats.diskRead; diskWriteHistory[historyHead] = stats.diskWrite;
-    historyHead = (historyHead + 1) % HISTORY_SIZE; if (historyCount < HISTORY_SIZE) historyCount++;
-    if (currentPage == 1) renderScheduler.request(RENDER_TRENDS); else if (currentPage == 2 && media.playing) renderScheduler.request(RENDER_MEDIA_PROGRESS);
+    lastHistoryMillis = now;
+    if (!isStale) {
+      cpuHistory[historyHead] = stats.cpu; gpuHistory[historyHead] = stats.gpu; cpuTempHistory[historyHead] = stats.cpuTemp; tempHistory[historyHead] = stats.gpuTemp; memHistory[historyHead] = stats.memoryPct;
+      rxHistory[historyHead] = stats.networkRx; txHistory[historyHead] = stats.networkTx; diskReadHistory[historyHead] = stats.diskRead; diskWriteHistory[historyHead] = stats.diskWrite;
+      historyHead = (historyHead + 1) % HISTORY_SIZE; if (historyCount < HISTORY_SIZE) historyCount++;
+      if (currentPage == 1) renderScheduler.request(RENDER_TRENDS);
+      else if (media.playing && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_PROGRESS);
+    } else if (currentPage == 0 && lastStatMillis > 0 && now - lastStaleAgeRefresh >= 5000) {
+      renderScheduler.request(RENDER_HOME);
+    }
   }
-  bool alert = (!isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert) || (!isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert) || (!isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert) || (!isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert);
-  if (alert && now - lastBlinkMillis >= 500) { lastBlinkMillis = now; blinkState = !blinkState; if (currentPage == 0) renderScheduler.request(RENDER_HOME_METRICS); }
+  if (isStale != lastRenderedStale) {
+    renderScheduler.request(RENDER_HEADER);
+    if (currentPage == 0) renderScheduler.request(RENDER_HOME);
+    else if (currentPage == 1) renderScheduler.request(RENDER_TRENDS);
+    else if (currentPage == 2) renderScheduler.request(RENDER_MEDIA_DETAILS);
+    else if (currentPage == 3) renderScheduler.request(RENDER_SETTINGS);
+  }
   if (now - lastClockUpdate >= 1000) {
     lastClockUpdate = now; String currentClock = clockText();
-    if (currentClock != lastRenderedClock || stale() != lastRenderedStale) renderScheduler.request(RENDER_HEADER);
+    if (currentClock != lastRenderedClock || isStale != lastRenderedStale || mediaOverUsb != lastRenderedUsb) renderScheduler.request(RENDER_HEADER);
   }
   if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) {
     lastDisplayUpdate = now; renderFrame(renderScheduler.take());
