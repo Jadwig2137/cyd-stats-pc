@@ -221,11 +221,17 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (y < 28) return;", self.source)
         self.assertIn("if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }", self.source)
 
+    def test_device_prompts_point_to_primary_client(self):
+        self.assertIn('"Launch CydStats.exe on PC"', self.source)
+        self.assertIn('"Enable in Sources"', self.source)
+        self.assertNotIn("send_stats.exe", self.source)
+        self.assertNotIn("pc_app", self.source)
+
     def test_boot_wait_offline_stale_and_freeze_states(self):
         for token in (
             '"BOOT WAIT"', '"WAITING FOR TELEMETRY"', '"Link Ready"',
             '"COLLECTING SAMPLES"', '"! OFFLINE"', '"! TELEMETRY STALE ("',
-            '"Check send_stats.exe or USB/Wi-Fi link"', '"LAST CPU"', '"LAST SENDER"',
+            '"Check CYD Stats or USB/Wi-Fi link"', '"LAST CPU"', '"LAST SENDER"',
             '"WEATHER // OFF"', '"MEDIA // IDLE"', '"NO ART"', '"No active track"',
         ):
             self.assertIn(token, self.source)

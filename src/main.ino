@@ -601,7 +601,7 @@ void drawWeatherBay(int y) {
   drawText(weather.available ? "WEATHER" : "WEATHER // OFF", 42, y + 3, 92, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
   String tempValue = weather.available ? (number(weather.temperature, 1) + (weather.units == "fahrenheit" ? "F" : "C")) : "--";
   drawText(tempValue, 42, y + 14, 92, FONT_VALUE, colors.text, TL_DATUM, colors.panel);
-  String desc = weather.available ? (weather.description.length() ? weather.description : "Live") : "Enable in pc_app";
+  String desc = weather.available ? (weather.description.length() ? weather.description : "Live") : "Enable in Sources";
   drawText(desc, 15, y + 36, 118, FONT_SMALL, colors.muted, TL_DATUM, colors.panel);
 }
 
@@ -746,7 +746,7 @@ void drawHomeBoot() {
   String wifiLink = transportMode == "usb_only" ? "Wi-Fi: Off" : (WiFi.status() == WL_CONNECTED ? ("Wi-Fi IP: " + WiFi.localIP().toString()) : "Wi-Fi: Connecting");
   String usbLink = serialAuthenticated ? "USB: Auth" : "USB: Listening";
   drawText(wifiLink + " | " + usbLink, 16, 92, 288, FONT_BODY, colors.tertiary, TL_DATUM, colors.panel);
-  drawText("Next: Launch send_stats.exe on PC", 16, 114, 288, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
+  drawText("Launch CydStats.exe on PC", 16, 114, 288, FONT_BODY, colors.primary, TL_DATUM, colors.panel);
   drawWeatherBay(148);
   drawMediaSummaryBay(148);
 }
@@ -756,7 +756,7 @@ void drawHomeStale() {
   unsigned long ageSeconds = lastStatMillis > 0 ? (millis() - lastStatMillis) / 1000 : 0;
   tft.fillRoundRect(8, 32, 304, 38, 2, colors.danger);
   drawText("! TELEMETRY STALE (" + String(ageSeconds) + "S AGO)", 15, 36, 290, FONT_SMALL, colors.background, TL_DATUM, colors.danger);
-  drawText("Check send_stats.exe or USB/Wi-Fi link", 15, 50, 290, FONT_BODY, colors.background, TL_DATUM, colors.danger);
+  drawText("Check CYD Stats or USB/Wi-Fi link", 15, 50, 290, FONT_BODY, colors.background, TL_DATUM, colors.danger);
 
   drawFocalComputeBay(8, 75, 149, 74, "LAST CPU", "! CPU ALERT", stats.cpu, stats.cpuTemp, displayConfig.cpuAlert, false, false, colors.muted, true);
   drawSecondaryComputeStack(162, 75, 150, 74, true);

@@ -182,7 +182,7 @@ Keep `RenderScheduler` and all `RenderDirty` flags in `src/render_scheduler.h` i
   - Icon (`20x20` geometric sun/cloud/rain/snow/storm or crossed-circle when off) at `(14, 160)`.
   - Label `"WEATHER"` (or `"WEATHER // OFF"`) at `(42, 151, w=92, FONT_SMALL, muted)`.
   - Temp `number(weather.temperature, 1) + unit` (or `"--"`) at `(42, 162, w=92, FONT_VALUE, text)`.
-  - Description `weather.description` (or `"Enable in pc_app"`) at `(15, 184, w=118, FONT_SMALL, muted)`.
+  - Description `weather.description` (or `"Enable in Sources"`) at `(15, 184, w=118, FONT_SMALL, muted)`.
 - **Bottom-Right Media Summary (`x=146, y=148, w=166, h=53`)**: `panel` fill, `1 px` `grid` border.
   - Top row (`y=151`): `"PLAYING"` (`good`) / `"PAUSED"` (`muted`) / `"MEDIA // IDLE"` (`muted`) at `(153, 151, w=74, FONT_SMALL)` + `media.source` (`x=305, y=151, w=74, FONT_SMALL, muted, TR_DATUM`).
   - Title at `(153, 163, w=152, FONT_BODY, text)` (`"No active track"` when empty).
@@ -269,11 +269,11 @@ Three-tier vertical hierarchy (`30 px` -> `20 px` -> `14 px`):
 
 | State | Trigger | Header Tag | Visual Presentation | Cause & Next Action Shown |
 | :--- | :--- | :--- | :--- | :--- |
-| **Loading / Booting** | `lastStatMillis == 0` | `"BOOT WAIT"` (`warning` outline) | Home replaces blank cards with `(8, 32, 304, 108)` readiness card (`Link Ready` in `FONT_HERO`), plus live Wi-Fi IP / USB listener state. Trends shows `"COLLECTING SAMPLES"` inside plot deck. | States active link (`Wi-Fi IP` or `USB: Listening`) and `"Next: Launch send_stats.exe on PC"`. |
-| **Empty Weather** | `!weather.available` | Unchanged | Weather bay shows crossed-circle emblem, `"WEATHER // OFF"`, `"--"`. | `"Enable in pc_app"` inside Weather bay. |
+| **Loading / Booting** | `lastStatMillis == 0` | `"BOOT WAIT"` (`warning` outline) | Home replaces blank cards with `(8, 32, 304, 108)` readiness card (`Link Ready` in `FONT_HERO`), plus live Wi-Fi IP / USB listener state. Trends shows `"COLLECTING SAMPLES"` inside plot deck. | States active link (`Wi-Fi IP` or `USB: Listening`) and `"Launch CydStats.exe on PC"`. |
+| **Empty Weather** | `!weather.available` | Unchanged | Weather bay shows crossed-circle emblem, `"WEATHER // OFF"`, `"--"`. | `"Enable in Sources"` inside Weather bay. |
 | **Empty Media / Art** | `!media.title.length()` or `!artworkReady()` | Unchanged | Media bay shows `"MEDIA // IDLE"`, `"No active track"`. `112x112` box draws disc emblem + `"NO ART"`. | `"Play audio on PC to sync"` inside Media card. |
 | **Missing Sensor** | `isnan(cpuTemp)` / `isnan(gpu)` / `gpuMemoryTotal == 0` | Unchanged | Numeric readout renders `"--"` or `"--C"`, bar at `0%` (never fake `0%` or `0C`). | Clear `"--"` token matches protocol missing-sensor contract. |
-| **Offline / Stale** | `lastStatMillis > 0 && stale()` | Solid `"! OFFLINE"` (`danger` fill) | Home shows `38 px` inverted banner at `(8, 32, 304, 38)` above muted last-known compute values (`LAST CPU`, `GPU`, `VRAM`, `MEM`) and `LAST SENDER` + `TIMEOUT > 5.0s`. Media freezes elapsed position. | `"! TELEMETRY STALE (<age>S AGO)"` + `"Check send_stats.exe or USB/Wi-Fi link"`. |
+| **Offline / Stale** | `lastStatMillis > 0 && stale()` | Solid `"! OFFLINE"` (`danger` fill) | Home shows `38 px` inverted banner at `(8, 32, 304, 38)` above muted last-known compute values (`LAST CPU`, `GPU`, `VRAM`, `MEM`) and `LAST SENDER` + `TIMEOUT > 5.0s`. Media freezes elapsed position. | `"! TELEMETRY STALE (<age>S AGO)"` + `"Check CYD Stats or USB/Wi-Fi link"`. |
 | **Active Alert** | `cpuAlertActive()` / `gpuAlertActive()` / `memAlertActive()` | Live tag preserved | **Steady non-blinking state**: `1 px` `danger` card border, `2 px` `danger` left edge stripe, inverted `! CPU ALERT` / `! GPU ALERT` / `! MEM ALERT` tag, and `danger` value/bar exceeding threshold tick. | Exact breached metric + `!` badge + threshold tick on bar (never color-only, no 500 ms loop). |
 
 ---
