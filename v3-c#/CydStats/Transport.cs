@@ -1,0 +1,248 @@
+using System.Buffers.Binary;
+using System.IO.Hashing;
+using System.IO.Ports;
+using System.Management;
+using System.Net.Http.Headers;
+
+namespace CydStats;
+
+public enum Op : byte
+{
+    Hello = 1, StatusRequest, Telemetry, Display, Artwork, Time, Mode, Ack, Nack, Status, Media
+}
+
+public record Frame(Op Type, ushort Sequence, byte[] Body)
+{
+    public const int Limit = 32768;
+    public byte[] Encode()
+    {
+        if (Body.Length > Limit) throw new InvalidDataException("USB payload exceeds 32 KiB.");
+        var bytes = new byte[16 + Body.Length];
+        "CYD2"u8.CopyTo(bytes);
+        bytes[4] = 1;
+        bytes[5] = (byte)Type;
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(6), Sequence);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), Body.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12), Crc32.HashToUInt32(Body));
+        Body.CopyTo(bytes, 16);
+        return bytes;
+    }
+
+    public static Frame? Take(List<byte> buffer)
+    {
+        while (buffer.Count >= 16)
+        {
+            var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(buffer);
+            var length = BinaryPrimitives.ReadInt32LittleEndian(span[8..]);
+            if (!span.StartsWith("CYD2"u8) || span[4] != 1 || length is < 0 or > Limit)
+            {
+                buffer.RemoveAt(0);
+                continue;
+            }
+            if (buffer.Count < 16 + length) return null;
+            var frame = new Frame((Op)span[5], BinaryPrimitives.ReadUInt16LittleEndian(span[6..]),
+                span.Slice(16, length).ToArray());
+            var crc = BinaryPrimitives.ReadUInt32LittleEndian(span[12..]);
+            buffer.RemoveRange(0, length + 16);
+            if (crc != Crc32.HashToUInt32(frame.Body)) throw new InvalidDataException("USB CRC mismatch.");
+            return frame;
+        }
+        return null;
+    }
+}
+
+public interface IUsb : IDisposable
+{
+    string Port { get; }
+    byte[] Request(Op type, byte[] data, CancellationToken ct);
+}
+
+sealed class Usb(SerialPort port, Action<string> command) : IUsb
+{
+    public string Port => port.PortName;
+    readonly List<byte> buffer = [];
+    readonly byte[] chunk = new byte[4096];
+    ushort sequence;
+
+    static IEnumerable<string> Candidates(string portName)
+    {
+        if (!portName.Equals("auto", StringComparison.OrdinalIgnoreCase)) return [portName];
+        using var search = new ManagementObjectSearcher("SELECT DeviceID, Name FROM Win32_PnPEntity WHERE Name LIKE '%(COM%'");
+        using var result = search.Get();
+        var ports = new List<string>();
+        foreach (ManagementObject item in result)
+        {
+            var id = item["DeviceID"]?.ToString() ?? "";
+            if (!new[] { "VID_1A86&PID_7523", "VID_1A86&PID_55D4", "VID_10C4&PID_EA60" }
+                .Any(x => id.Contains(x, StringComparison.OrdinalIgnoreCase))) continue;
+            var match = System.Text.RegularExpressions.Regex.Match(item["Name"]?.ToString() ?? "", @"\((COM\d+)\)");
+            if (match.Success) ports.Add(match.Groups[1].Value);
+        }
+        return ports;
+    }
+
+    public static IUsb Open(Settings s, Action<string> command, CancellationToken ct)
+    {
+        Exception? last = null;
+        foreach (var name in Candidates(s.Connection.SerialPort))
+        {
+            ct.ThrowIfCancellationRequested();
+            var port = new SerialPort(name, 921600) { ReadTimeout = 80, WriteTimeout = 1500 };
+            try
+            {
+                port.Open();
+                port.DiscardInBuffer();
+                var usb = new Usb(port, command);
+                usb.Request(Op.Hello, Wire.Encode(new { token = s.Security.TelemetryToken }), ct);
+                usb.Request(Op.Mode, Encoding.ASCII.GetBytes(s.Connection.Mode), ct);
+                usb.Request(Op.Time, Wire.Encode(new { epoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }), ct);
+                return usb;
+            }
+            catch (Exception ex)
+            {
+                port.Dispose();
+                ct.ThrowIfCancellationRequested();
+                last = ex;
+            }
+        }
+        throw new IOException(last?.Message ?? "CYD not found. Select a COM port.", last);
+    }
+
+    public byte[] Request(Op type, byte[] data, CancellationToken ct)
+    {
+        for (int attempt = 0; attempt < (type == Op.Hello ? 5 : 2); attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++sequence == 0) sequence = 1;
+            var bytes = new Frame(type, sequence, data).Encode();
+            port.Write(bytes, 0, bytes.Length);
+            var deadline = Environment.TickCount64 + (type == Op.Artwork ? 6000 : type == Op.Hello ? 700 : 1500);
+            while (Environment.TickCount64 < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (Frame.Take(buffer) is not { } reply)
+                {
+                    try
+                    {
+                        var count = port.Read(chunk, 0, chunk.Length);
+                        buffer.AddRange(chunk.AsSpan(0, count));
+                    }
+                    catch (TimeoutException) { }
+                    continue;
+                }
+                if (reply.Type == Op.Media) { command(Encoding.UTF8.GetString(reply.Body)); continue; }
+                if (reply.Sequence != sequence) continue;
+                if (reply.Type == Op.Nack) throw new InvalidDataException("CYD rejected " + type + ": " + Encoding.UTF8.GetString(reply.Body));
+                if (reply.Type == (type == Op.StatusRequest ? Op.Status : Op.Ack)) return reply.Body;
+            }
+            buffer.Clear();
+        }
+        throw new TimeoutException("USB " + type + " timed out.");
+    }
+    public void Dispose() => port.Dispose();
+}
+
+// One sender loop owns the connection, including status and artwork operations.
+public sealed class Transport : IDisposable
+{
+    readonly Settings settings;
+    readonly HttpClient http;
+    readonly Func<CancellationToken, IUsb> open;
+    IUsb? usb;
+    int timeouts, failures;
+    long nextProbe, primaryRetry;
+    public string Route { get; private set; } = "";
+    public string Host => Environment.TickCount64 < primaryRetry ? "cyd-pc-stats.local" : settings.Esp32.Ip;
+
+    public Transport(Settings s, Action<string> command, HttpMessageHandler? handler = null,
+        Func<CancellationToken, IUsb>? factory = null)
+    {
+        s.Connection.Validate(s.Esp32.Ip);
+        settings = s;
+        http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+            { Timeout = TimeSpan.FromSeconds(7) };
+        open = factory ?? (ct => Usb.Open(s, command, ct));
+    }
+
+    public async Task<byte[]> Send(Op type, byte[] data, CancellationToken ct, string? artId = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var mode = settings.Connection.Mode;
+        if (mode != "wifi_only" && usb == null && (mode == "usb_only" || Environment.TickCount64 >= nextProbe))
+        {
+            try { usb = open(ct); timeouts = 0; }
+            catch (Exception ex) when (mode == "usb_preferred" && ex is not OperationCanceledException)
+            { nextProbe = Environment.TickCount64 + 5000; }
+        }
+        if (usb != null)
+        {
+            try
+            {
+                byte[] payload = artId == null ? data : [(byte)artId.Length, ..Encoding.ASCII.GetBytes(artId), ..data];
+                var reply = usb.Request(type, payload, ct);
+                timeouts = 0;
+                Route = "USB · " + usb.Port;
+                return reply;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                if (ex is TimeoutException && ++timeouts < 3) throw;
+                usb.Dispose();
+                usb = null;
+                if (mode == "usb_only") throw;
+                nextProbe = Environment.TickCount64 + 5000;
+            }
+        }
+        if (mode == "usb_only") throw new IOException("USB unavailable.");
+        var host = Host;
+        try
+        {
+            var response = await SendHttp(host, type, data, artId, ct);
+            Route = "Wi-Fi · " + host;
+            failures = 0;
+            return response;
+        }
+        catch (Exception ex) when (ex is HttpRequestException { StatusCode: null } or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            if (++failures >= 3 && host != "cyd-pc-stats.local")
+            {
+                primaryRetry = Environment.TickCount64 + 60000;
+                failures = 0;
+            }
+            throw;
+        }
+    }
+
+    async Task<byte[]> SendHttp(string host, Op type, byte[] data, string? artId, CancellationToken ct)
+    {
+        var (method, path) = type switch
+        {
+            Op.StatusRequest => (HttpMethod.Get, "/status"),
+            Op.Telemetry => (HttpMethod.Post, "/api/v2/telemetry"),
+            Op.Display => (HttpMethod.Put, "/api/v2/display/config"),
+            Op.Artwork => (HttpMethod.Post, "/api/v2/media/artwork"),
+            _ => throw new InvalidOperationException("USB-only command")
+        };
+        using var req = new HttpRequestMessage(method, "http://" + host + path);
+        if (type != Op.StatusRequest)
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Security.TelemetryToken);
+            req.Content = new ByteArrayContent(data);
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue(artId == null ? "application/json" : "image/jpeg");
+            if (artId != null) req.Headers.Add("X-Artwork-ID", artId);
+        }
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(type == Op.Artwork ? 6500 : 2500);
+        using var response = await http.SendAsync(req, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+    public async Task<JsonObject> Status(CancellationToken ct)
+    {
+        var status = JsonNode.Parse(await Send(Op.StatusRequest, [], ct))!.AsObject();
+        if ((string?)status["device"] != "CYD" || (int?)status["protocol"] != 2)
+            throw new InvalidDataException("Expected a CYD protocol 2 device.");
+        return status;
+    }
+    public void Dispose() { usb?.Dispose(); http.Dispose(); }
+}
