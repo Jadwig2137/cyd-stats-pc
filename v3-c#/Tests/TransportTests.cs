@@ -3,6 +3,57 @@ namespace CydStats.Tests;
 
 public class TransportTests
 {
+    sealed class FirmwareStub : HttpMessageHandler
+    {
+        public readonly List<string> Calls = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            string path = req.RequestUri!.AbsolutePath;
+            Calls.Add($"{req.Method} {path}");
+            if (path == "/status")
+            {
+                Assert.Null(req.Headers.Authorization);
+                return new(HttpStatusCode.OK) { Content = new StringContent("""
+                    {"device":"CYD","protocol":2,"display":{"theme":"monochrome","trend_seconds":300}}
+                    """) };
+            }
+            Assert.Equal("Bearer example", req.Headers.Authorization!.ToString());
+            var data = await req.Content!.ReadAsByteArrayAsync(ct);
+            if (path.EndsWith("artwork"))
+            {
+                Assert.Equal("image/jpeg", req.Content.Headers.ContentType!.MediaType);
+                Assert.Equal("cover", Assert.Single(req.Headers.GetValues("X-Artwork-ID")));
+                Assert.Equal(new byte[] { 255, 216, 0, 255, 217 }, data);
+            }
+            else
+            {
+                var json = System.Text.Json.Nodes.JsonNode.Parse(data)!;
+                Assert.Equal(2, (int)json["version"]!);
+                if (path.EndsWith("config")) Assert.Equal("monochrome", (string?)json["theme"]);
+                else Assert.NotNull(json["system"]);
+            }
+            return new(HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
+    public async Task WifiUsesCurrentFirmwareMethodsAndBinaryArtwork()
+    {
+        var stub = new FirmwareStub();
+        var s = new Settings();
+        s.Security.TelemetryToken = "example";
+        using var link = new Transport(s, _ => { }, stub);
+        var status = await link.Status(default);
+        var display = Wire.Parse<Display>(status["display"]!.ToJsonString());
+        Assert.Equal(300, display.TrendSeconds);
+        await link.Send(Op.Display, display.Payload(), default);
+        var sample = new Sample(new(50, null, 25, 100, 400, 0, 0, 0, 0), new());
+        await link.Send(Op.Telemetry, Sender.Payload(sample, new(), new(), 1, null), default);
+        await link.Send(Op.Artwork, [255,216,0,255,217], default, "cover");
+        Assert.Equal(["GET /status", "PUT /api/v2/display/config", "POST /api/v2/telemetry",
+            "POST /api/v2/media/artwork"], stub.Calls);
+    }
+
     [Fact]
     public void LittleEndianHeaderAndCrcMatchPython()
     {

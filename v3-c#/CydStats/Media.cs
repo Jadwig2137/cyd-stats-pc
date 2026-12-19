@@ -128,15 +128,14 @@ public sealed class Media
 
 public static class Remote
 {
-    public const int Port = 8765;
-    public static async Task<WebApplication> Start(Media media, string token, CancellationToken ct)
+    public static async Task<WebApplication> Start(Media media, string token, CommandEndpoint endpoint, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Set a media control token.");
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(k =>
         {
-            k.Listen(System.Net.IPAddress.Any, Port);
+            k.Listen(System.Net.IPAddress.Parse(endpoint.CommandBind), endpoint.CommandPort);
             k.Limits.MaxRequestBodySize = 1024;
         });
         var app = builder.Build();

@@ -31,6 +31,8 @@ public sealed class Settings
     public Display Display { get; set; } = new();
     public Tokens Security { get; set; } = new();
     public Protocol Protocol { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CommandEndpoint? Media { get; set; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
 
     public Settings Copy() => Wire.Parse<Settings>(JsonSerializer.Serialize(this, Wire.Json));
@@ -41,8 +43,14 @@ public sealed class Settings
             throw new InvalidDataException("A settings section is missing.");
         Connection.Validate(Esp32.Ip);
         Display.Validate();
-        if (Protocol.Version != 2 || Protocol.StaleAfterMs < 1000)
-            throw new InvalidDataException("Use protocol 2 with a timeout of at least 1000 ms.");
+        if (Protocol.Version != 2 || Protocol.StaleAfterMs <= 0)
+            throw new InvalidDataException("Use protocol 2 with a positive timeout.");
+        if (Media != null && (Media.CommandPort is < 1 or > 65535 ||
+            !System.Net.IPAddress.TryParse(Media.CommandBind, out _)))
+            throw new InvalidDataException("Check the media command bind address and port.");
+        if (string.IsNullOrWhiteSpace(Time.NtpServer) || Time.NtpServer.Any(char.IsWhiteSpace) ||
+            Time.GmtOffsetSec is < -43200 or > 50400 || Time.DaylightOffsetSec is < -7200 or > 7200)
+            throw new InvalidDataException("Check the NTP server and clock offsets.");
         if (Weather.Units is not ("celsius" or "fahrenheit") || Weather.RefreshMinutes is < 1 or > 1440 ||
             Weather.Enabled && string.IsNullOrWhiteSpace(Weather.Location))
             throw new InvalidDataException("Check the weather location, units and refresh interval.");
@@ -53,6 +61,12 @@ public sealed class Settings
             if (token is null || token.Any(c => c <= 32 || c > 126))
                 throw new InvalidDataException("Tokens must use printable ASCII without spaces.");
     }
+}
+
+public sealed class CommandEndpoint
+{
+    public string CommandBind { get; set; } = "0.0.0.0";
+    public int CommandPort { get; set; } = 8765;
 }
 
 public sealed class Wifi
@@ -75,7 +89,8 @@ public sealed class Link
     public void Validate(string host)
     {
         if (Mode is not ("wifi_only" or "usb_only" or "usb_preferred") ||
-            Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4) ||
+            !(Mode == "usb_only" && string.IsNullOrEmpty(host)) &&
+                Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4) ||
             string.IsNullOrWhiteSpace(SerialPort) ||
             !System.Text.RegularExpressions.Regex.IsMatch(SerialPort, @"^(auto|COM[0-9]+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             throw new InvalidDataException("Check the device address, connection mode and COM port.");

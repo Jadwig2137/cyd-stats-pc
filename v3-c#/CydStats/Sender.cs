@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Diagnostics;
 using Microsoft.AspNetCore.Builder;
 
@@ -48,14 +46,14 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     readonly Media media = new();
     readonly Stopwatch clock = Stopwatch.StartNew();
 
-    public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, bool commands)
+    public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, int? commandPort)
     {
         // With no explicit host the firmware uses the request's source IP.
         var data = new
         {
             version = 2, sent_at = DateTime.UtcNow, uptime_ms = Environment.TickCount64,
             sender = new { hostname = Environment.MachineName, uptime_s = uptime,
-                media_command_port = commands ? (int?)Remote.Port : null, media_command_path = "/media/command" },
+                media_command_port = commandPort, media_command_path = "/media/command" },
             sample.System, sample.Gpu, media, weather
         };
         return Wire.Encode(data);
@@ -102,12 +100,13 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         using var hw = new Hardware();
         using var link = new Transport(settings, cmd => _ = Execute(cmd));
         WebApplication? remote = null;
+        var endpoint = settings.Media ?? new CommandEndpoint();
         var jobs = new List<Task>();
         try
         {
             if (settings.Connection.Mode != "usb_only" && settings.Security.MediaControlToken.Length > 0)
             {
-                try { remote = await Remote.Start(media, settings.Security.MediaControlToken, ct); }
+                try { remote = await Remote.Start(media, settings.Security.MediaControlToken, endpoint, ct); }
                 catch (Exception ex) { log("Wi-Fi media controls unavailable: " + ex.Message); }
             }
             jobs.Add(Refresh("Media", async t => track = await media.Now(t), TimeSpan.FromSeconds(2), ct));
@@ -128,7 +127,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 long latency = 0;
                 try
                 {
-                    await link.Send(Op.Telemetry, Payload(sample, song.Song, weather, clock.Elapsed.TotalSeconds, remote != null), ct);
+                    await link.Send(Op.Telemetry, Payload(sample, song.Song, weather, clock.Elapsed.TotalSeconds,
+                        remote == null ? null : endpoint.CommandPort), ct);
                     latency = Environment.TickCount64 - start;
                     if (song.Cover != null && song.Song.ArtworkId is { } id)
                     {

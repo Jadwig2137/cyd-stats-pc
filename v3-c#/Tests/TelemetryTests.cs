@@ -24,7 +24,7 @@ public class TelemetryTests
     {
         using var hw = new Hardware();
         var sample = hw.Poll(new(50));
-        var json = JsonNode.Parse(Sender.Payload(sample, new Song(PositionS: 45), new(), 1, true))!;
+        var json = JsonNode.Parse(Sender.Payload(sample, new Song(PositionS: 45), new(), 1, 8765))!;
         Assert.Equal(2, (int)json["version"]!);
         Assert.True((long)json["system"]!["memory_total_bytes"]! > 0);
         Assert.Equal(50, (double)json["system"]!["cpu_temperature_c"]!);

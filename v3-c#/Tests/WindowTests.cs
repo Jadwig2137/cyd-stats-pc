@@ -22,6 +22,16 @@ public class WindowTests
                 Assert.Equal("wifi_only", model.Connection.Mode);
                 Assert.Null(model.Display.TrendSeconds);
                 Assert.Equal("23:00", model.Display.Sleep.Start);
+                var fields = (Dictionary<string, System.Windows.Controls.Control>)typeof(MainWindow)
+                    .GetField("fields", flags)!.GetValue(window)!;
+                ((System.Windows.Controls.TextBox)fields["wifi.ssid"]).Text = "draft";
+                ((System.Windows.Controls.ComboBox)fields["connection.serial_port"]).Text = "COM9";
+                model.Display.Theme = "monochrome";
+                typeof(MainWindow).GetMethod("Fill", flags)!.Invoke(window, [model, "display."]);
+                var synced = (Settings)read.Invoke(window, [Array.Empty<string>()])!;
+                Assert.Equal("COM9", synced.Connection.SerialPort);
+                Assert.Equal("draft", synced.Wifi.Ssid);
+                Assert.Equal("monochrome", synced.Display.Theme);
                 var pages = (System.Windows.Controls.Grid)window.FindName("Pages");
                 var root = (FrameworkElement)window.Content;
                 for (int i = 0; i < pages.Children.Count; i++)
