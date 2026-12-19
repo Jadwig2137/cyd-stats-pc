@@ -42,18 +42,26 @@ def firmware_usb_upload_command(port="auto"):
 
 
 def firmware_ota_upload_command(ip_address, auth_token=""):
-    command = [
+    return [
         "platformio",
         "run",
         "-e",
         PLATFORMIO_OTA_ENV,
         "-t",
         "upload",
+        "--upload-port",
+        ip_address,
     ]
-    if auth_token:
-        command.append(f"--upload-flags=--auth={auth_token}")
-    command.extend(["--upload-port", ip_address])
-    return command
+
+
+def firmware_ota_upload_env(auth_token=""):
+    if not auth_token:
+        return None
+    env = os.environ.copy()
+    existing = env.get("PLATFORMIO_UPLOAD_FLAGS", "").strip()
+    auth_flag = f"--auth={auth_token}"
+    env["PLATFORMIO_UPLOAD_FLAGS"] = f"{existing} {auth_flag}".strip() if existing else auth_flag
+    return env
 
 
 def sender_run_command():
@@ -362,7 +370,6 @@ class PcControlPanel(ctk.CTk):
         security = self.settings.get("security", {}) or {}
         weather = self.settings.get("weather", {})
         sensors = self.settings.get("sensors", {}) or {}
-        display = self.settings.get("display", {})
         connection = self.settings.get("connection", {})
         labels = {
             "wifi_only": "Wi-Fi only",
@@ -390,6 +397,15 @@ class PcControlPanel(ctk.CTk):
             self.lhm_enabled_var.set(bool(sensors.get("lhm_enabled", True)))
         if hasattr(self, "lhm_url_var"):
             self.lhm_url_var.set(str(sensors.get("lhm_url", "http://localhost:8085/data.json")))
+        self._load_display_fields()
+        if time_settings.get("timezone") == WARSAW_TIMEZONE or (gmt_offset, daylight_offset) == WARSAW_OFFSETS:
+            self.timezone_var.set("Warsaw")
+        else:
+            self.timezone_var.set("Manual")
+        self._connection_changed(self.connection_mode_var.get())
+
+    def _load_display_fields(self):
+        display = self.settings.get("display", {})
         self.theme_var.set(display.get("theme", "cyberpunk"))
         self.layout_var.set(display.get("layout", "balanced"))
         self.animations_var.set(bool(display.get("animations", True)))
@@ -406,11 +422,6 @@ class PcControlPanel(ctk.CTk):
         self.sleep_enabled_var.set(bool(sleep.get("enabled", False)))
         self.sleep_start_var.set(str(sleep.get("start", "23:00")))
         self.sleep_end_var.set(str(sleep.get("end", "07:00")))
-        if time_settings.get("timezone") == WARSAW_TIMEZONE or (gmt_offset, daylight_offset) == WARSAW_OFFSETS:
-            self.timezone_var.set("Warsaw")
-        else:
-            self.timezone_var.set("Manual")
-        self._connection_changed(self.connection_mode_var.get())
 
     def _generate_tokens(self):
         telemetry = config_manager._new_token()
@@ -441,6 +452,17 @@ class PcControlPanel(ctk.CTk):
             self.gmt_offset_var.set(str(WARSAW_OFFSETS[0]))
             self.daylight_offset_var.set(str(WARSAW_OFFSETS[1]))
 
+    def _connection_from_fields(self):
+        modes = {
+            "Wi-Fi only": "wifi_only",
+            "USB only": "usb_only",
+            "USB preferred, Wi-Fi backup": "usb_preferred",
+        }
+        return {
+            "mode": modes[self.connection_mode_var.get()],
+            "serial_port": self.serial_port_var.get() or "auto",
+        }
+
     def _settings_from_fields(self):
         settings = dict(self.settings)
         settings["wifi"] = {
@@ -456,15 +478,7 @@ class PcControlPanel(ctk.CTk):
         settings["esp32"] = {
             "ip": self.ip_var.get().strip() or config_manager.DEFAULT_ESP32_IP,
         }
-        modes = {
-            "Wi-Fi only": "wifi_only",
-            "USB only": "usb_only",
-            "USB preferred, Wi-Fi backup": "usb_preferred",
-        }
-        settings["connection"] = {
-            "mode": modes[self.connection_mode_var.get()],
-            "serial_port": self.serial_port_var.get() or "auto",
-        }
+        settings["connection"] = self._connection_from_fields()
         settings["weather"] = {
             "enabled": bool(self.weather_enabled_var.get()),
             "location": self.weather_location_var.get().strip(),
@@ -566,9 +580,10 @@ class PcControlPanel(ctk.CTk):
         ip = ((self.settings.get("esp32", {}) or {}).get("ip") or "").strip() or config_manager.DEFAULT_ESP32_IP
         auth_token = ((self.settings.get("security", {}) or {}).get("telemetry_token") or "")
         self._run_command(
-            firmware_ota_upload_command(ip, auth_token=auth_token),
+            firmware_ota_upload_command(ip),
             "Uploading firmware over OTA",
             save_config=False,
+            env=firmware_ota_upload_env(auth_token),
         )
 
     def run_sender(self):
@@ -578,6 +593,9 @@ class PcControlPanel(ctk.CTk):
                 return
         finally:
             self._suppress_sender_restart = False
+        self._start_saved_sender()
+
+    def _start_saved_sender(self):
         sender = getattr(self, "sender_process", None)
         if sender and sender.poll() is None:
             self.status_var.set("Sender is already running")
@@ -714,16 +732,12 @@ class PcControlPanel(ctk.CTk):
         self.running_command = True
         self._set_command_buttons("disabled")
         self.status_var.set("Syncing display config from CYD")
-        connection = self.settings.get("connection", {}) or {}
-        security = self.settings.get("security", {}) or {}
-        esp32 = self.settings.get("esp32", {}) or {}
-        mode = connection.get("mode", "wifi_only")
-        token = security.get("telemetry_token", "")
-        serial_port = connection.get("serial_port", "auto")
-        ip_address = (esp32.get("ip") or "").strip() or config_manager.DEFAULT_ESP32_IP
+        connection = self._connection_from_fields()
+        token = self.telemetry_token_var.get().strip()
+        ip_address = self.ip_var.get().strip() or config_manager.DEFAULT_ESP32_IP
         threading.Thread(
             target=self._sync_from_cyd_worker,
-            args=(mode, token, serial_port, ip_address),
+            args=(connection["mode"], token, connection["serial_port"], ip_address),
             daemon=True,
         ).start()
 
@@ -734,7 +748,6 @@ class PcControlPanel(ctk.CTk):
             if not isinstance(device_display, dict):
                 raise RuntimeError("device /status does not include display settings")
             self.command_queue.put(("sync_display", device_display))
-            self.command_queue.put(("done", 0))
         except Exception as exc:
             self.command_queue.put(("error", f"Sync from CYD failed: {exc}"))
 
@@ -757,15 +770,16 @@ class PcControlPanel(ctk.CTk):
         merged["display"] = current_display
         config_manager.save_settings(merged)
         self.settings = merged
-        config_manager.save_display_sync(config_manager.display_config_digest(current_display))
-        self._load_fields()
+        self._load_display_fields()
+        if not config_manager.save_display_sync(config_manager.display_config_digest(current_display)):
+            raise OSError("Display settings saved, but could not write .display_sync.json")
         self._append_output("Synced display settings from CYD to config/settings.json")
         sender = getattr(self, "sender_process", None)
         if sender and sender.poll() is None:
             self.stop_sender()
-            self.run_sender()
+            self._start_saved_sender()
 
-    def _run_command(self, command, status, on_success=None, save_config=True):
+    def _run_command(self, command, status, on_success=None, save_config=True, env=None):
         if self.running_command:
             self.status_var.set("A command is already running")
             return
@@ -778,17 +792,18 @@ class PcControlPanel(ctk.CTk):
         self._append_output(f"> {' '.join(command)}")
         thread = threading.Thread(
             target=self._command_worker,
-            args=(command,),
+            args=(command, env),
             daemon=True,
         )
         thread.start()
 
-    def _command_worker(self, command):
+    def _command_worker(self, command, env=None):
         process = None
         try:
             process = subprocess.Popen(
                 command,
                 cwd=PROJECT_ROOT,
+                env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -818,7 +833,9 @@ class PcControlPanel(ctk.CTk):
                     try:
                         self._apply_synced_display(payload)
                     except (ValueError, TypeError, OSError) as exc:
-                        self._append_output(f"Sync apply error: {exc}")
+                        self.command_queue.put(("error", f"Sync apply error: {exc}"))
+                    else:
+                        self.command_queue.put(("done", 0))
                 elif message_type == "done":
                     self.running_command = False
                     self._set_command_buttons("normal")

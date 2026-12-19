@@ -1357,7 +1357,7 @@ bool setTransportMode(const String &mode, bool persist) {
   if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") return false;
   transportMode = mode; if (persist) saveTransportMode();
   if (mode == "usb_only") {
-    if (serverStarted) { server.stop(); MDNS.end(); serverStarted = false; }
+    if (serverStarted) { server.stop(); ArduinoOTA.end(); serverStarted = false; }
     WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
     mediaOverUsb = true;
   } else {
@@ -1476,6 +1476,39 @@ void irHandler(uint32_t code) {
   if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   sendNECCode(code); server.send(200, "text/plain", "OK");
 }
+struct IrCommand {
+  const char *name;
+  uint32_t code;
+};
+static const IrCommand LED_IR_COMMANDS[] = {
+  {"bright_up", 0xFF3AC5}, {"bright_down", 0xFFBA45}, {"play_pause", 0xFF827D}, {"power", 0xFF02FD},
+  {"red_1", 0xFF1AE5}, {"green_1", 0xFF9A65}, {"blue_1", 0xFFA25D}, {"white_1", 0xFF22DD},
+  {"red_2", 0xFF2AD5}, {"green_2", 0xFFAA55}, {"blue_2", 0xFF926D}, {"white_2", 0xFF12ED},
+  {"red_3", 0xFF0AF5}, {"green_3", 0xFF8A75}, {"blue_3", 0xFFB24D}, {"white_3", 0xFF32CD},
+  {"red_4", 0xFF38C7}, {"green_4", 0xFFB847}, {"blue_4", 0xFF7887}, {"white_4", 0xFFF807},
+  {"red_5", 0xFF18E7}, {"green_5", 0xFF9867}, {"blue_5", 0xFF58A7}, {"white_5", 0xFFD827},
+  {"r_up", 0xFF28D7}, {"r_down", 0xFF08F7}, {"g_up", 0xFFA857}, {"g_down", 0xFF8877},
+  {"b_up", 0xFF6897}, {"b_down", 0xFF48B7}, {"quick", 0xFFE817}, {"slow", 0xFFC837},
+  {"diy_1", 0xFF30CF}, {"diy_2", 0xFFB04F}, {"diy_3", 0xFF708F},
+  {"diy_4", 0xFF10EF}, {"diy_5", 0xFF906F}, {"diy_6", 0xFF50AF},
+  {"auto", 0xFFF00F}, {"flash", 0xFFD02F}, {"jump_3", 0xFF20DF}, {"jump_7", 0xFFA05F},
+  {"fade_3", 0xFF609F}, {"fade_7", 0xFFE01F},
+};
+bool findLedIrCode(const String &cmd, uint32_t &codeOut) {
+  for (const IrCommand &entry : LED_IR_COMMANDS) {
+    if (cmd.equalsIgnoreCase(entry.name)) { codeOut = entry.code; return true; }
+  }
+  return false;
+}
+void handleLedIr() {
+  if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
+  String cmd = server.arg("cmd");
+  cmd.trim();
+  uint32_t code = 0;
+  if (!findLedIrCode(cmd, code)) { server.send(400, "application/json", "{\"error\":\"unknown command\"}"); return; }
+  sendNECCode(code);
+  server.send(200, "text/plain", "OK");
+}
 void handleRoot() { server.send(200, "text/html", String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION + "</h1><p>Use /status for capabilities and diagnostics.</p>"); }
 void handleNotFound() { server.send(404, "application/json", "{\"error\":\"not found\"}"); }
 
@@ -1501,14 +1534,17 @@ void setupOTA() {
 }
 void setupServer() {
   if (serverStarted) return;
-  if (MDNS.begin(DEVICE_HOSTNAME)) MDNS.addService("http", "tcp", 80);
   if (!handlersRegistered) {
     static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type"}; server.collectHeaders(headers, 3);
     server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
     server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
     server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
+    server.on("/ir/led", HTTP_GET, handleLedIr); server.on("/ir/led", HTTP_POST, handleLedIr);
     server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;
   }
+  // ArduinoOTA owns mDNS for each Wi-Fi session, including after USB-only mode.
+  ArduinoOTA.begin();
+  MDNS.addService("http", "tcp", 80);
   server.begin(); serverStarted = true;
 }
 

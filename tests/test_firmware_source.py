@@ -30,9 +30,15 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("bool handlersRegistered = false;", self.source)
         self.assertIn("server.begin(); serverStarted = true;", self.source)
 
-    def test_mdns_is_registered_when_server_starts(self):
-        self.assertIn("if (MDNS.begin(DEVICE_HOSTNAME))", self.source)
-        self.assertIn('MDNS.addService("http", "tcp", 80)', self.source)
+    def test_ota_and_http_discovery_restart_after_usb_only(self):
+        startup = self.source.split("void setupServer() {", 1)[1].split("\n}", 1)[0]
+        registration, restart = startup.split("handlersRegistered = true;", 1)
+        self.assertIn("setupOTA();", registration)
+        self.assertLess(restart.index("}"), restart.index("ArduinoOTA.begin();"))
+        self.assertLess(restart.index('ArduinoOTA.begin();'), restart.index('MDNS.addService("http", "tcp", 80)'))
+        self.assertNotIn("MDNS.begin(", startup)
+        shutdown = self.source.split("bool setTransportMode(const String &mode, bool persist) {", 1)[1]
+        self.assertIn("ArduinoOTA.end();", shutdown.split("WiFi.disconnect(true)", 1)[0])
 
     def test_smooth_fonts_do_not_fill_rectangular_backgrounds(self):
         self.assertIn("tft.setTextColor(color, localBackground, false);", self.source)
@@ -227,6 +233,21 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (!isStale) {", self.source)
         self.assertIn("!stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs()", self.source)
         self.assertIn("if (isStale != lastRenderedStale)", self.source)
+
+    def test_led_ir_endpoint_and_commands_registered(self):
+        self.assertIn('server.on("/ir/led", HTTP_GET, handleLedIr);', self.source)
+        self.assertIn('server.on("/ir/led", HTTP_POST, handleLedIr);', self.source)
+        self.assertIn("if (!hasBearerToken(configuredMediaControlToken()))", self.source)
+        for cmd, code in (
+            ("bright_up", "0xFF3AC5"), ("bright_down", "0xFFBA45"),
+            ("play_pause", "0xFF827D"), ("power", "0xFF02FD"),
+            ("red_1", "0xFF1AE5"), ("green_1", "0xFF9A65"),
+            ("blue_1", "0xFFA25D"), ("white_1", "0xFF22DD"),
+            ("r_up", "0xFF28D7"), ("b_down", "0xFF48B7"),
+            ("diy_1", "0xFF30CF"), ("diy_6", "0xFF50AF"),
+            ("auto", "0xFFF00F"), ("fade_7", "0xFFE01F"),
+        ):
+            self.assertIn(f'{{"{cmd}", {code}}}', self.source)
 
 
 if __name__ == "__main__":

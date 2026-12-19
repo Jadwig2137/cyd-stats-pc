@@ -128,6 +128,40 @@ class SenderProtocolTests(unittest.TestCase):
             self.assertTrue(send_stats.send_telemetry({"version": 2}))
         fake_session.post.assert_called_once()
 
+    def test_successful_usb_operations_break_timeout_streak(self):
+        usb = mock.Mock(connected=True)
+        usb.status.return_value = {"capabilities": ["display_config", "media_artwork"]}
+        timeout = send_stats.device_transport.TransportError("serial response timed out")
+        usb.send_telemetry.side_effect = timeout
+        with mock.patch.multiple(
+            send_stats, CONNECTION_MODE="usb_preferred", _serial_transport=None,
+            _active_transport="usb", _usb_retry_after=0, _usb_consecutive_timeouts=0,
+            _capabilities_checked_at=None, _device_capabilities=set(), _device_artwork_id=None,
+            _last_artwork_id=None, _display_config_hash=None,
+        ), mock.patch.object(send_stats.device_transport, "SerialTransport") as transport, mock.patch.object(
+            send_stats, "_connect_usb", return_value=usb
+        ), mock.patch.object(config_manager, "load_display_sync", return_value=None), mock.patch.object(
+            config_manager, "save_display_sync"
+        ), mock.patch.object(
+            send_stats, "_select_wifi_after_usb_failure"
+        ) as fallback, mock.patch.object(send_stats, "session"):
+            transport.return_value.connect.return_value = usb
+            for operation, action in (
+                ("connect", lambda: send_stats._connect_usb_sync(force=True)),
+                ("status", lambda: send_stats.refresh_device_capabilities(force=True)),
+                ("display", send_stats.push_display_config),
+                ("artwork", lambda: send_stats.send_artwork({"artwork_id": "cover", "_artwork_bytes": b"jpg"})),
+            ):
+                with self.subTest(operation=operation):
+                    send_stats._usb_consecutive_timeouts = 2
+                    self.assertTrue(action())
+                    self.assertFalse(send_stats.send_telemetry({"version": 2}))
+                    self.assertEqual(send_stats._usb_consecutive_timeouts, 1)
+                    fallback.assert_not_called()
+            usb.status.assert_called_once()
+            usb.send_display_config.assert_called_once()
+            usb.send_artwork.assert_called_once()
+
     def test_usb_preferred_keeps_usb_across_transient_timeouts(self):
         class FlakyUsb:
             def __init__(self):

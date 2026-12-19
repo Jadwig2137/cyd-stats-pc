@@ -98,11 +98,15 @@ class PcAppCommandTests(unittest.TestCase):
         command = pc_app.firmware_ota_upload_command("192.168.1.55")
         self.assertEqual(command[-2:], ["--upload-port", "192.168.1.55"])
         self.assertIn(pc_app.PLATFORMIO_OTA_ENV, command)
-        self.assertFalse(any(arg.startswith("--upload-flags=") for arg in command))
+        self.assertFalse(any(arg.startswith("--upload-flags") for arg in command))
+        self.assertIsNone(pc_app.firmware_ota_upload_env(""))
 
         authed = pc_app.firmware_ota_upload_command("192.168.1.55", auth_token="secret-1234567890")
         self.assertEqual(authed[-2:], ["--upload-port", "192.168.1.55"])
-        self.assertIn("--upload-flags=--auth=secret-1234567890", authed)
+        self.assertFalse(any(arg.startswith("--upload-flags") for arg in authed))
+        env = pc_app.firmware_ota_upload_env("secret-1234567890")
+        self.assertIsNotNone(env)
+        self.assertIn("--auth=secret-1234567890", env["PLATFORMIO_UPLOAD_FLAGS"])
 
     def test_usb_upload_command_uses_manual_port(self):
         command = pc_app.firmware_usb_upload_command("COM8")
@@ -203,6 +207,44 @@ class PcAppCommandTests(unittest.TestCase):
         self.assertEqual(msg_type, "error")
         self.assertIn("timeout", payload)
 
+    def test_sync_uses_current_connection_without_saving_form(self):
+        panel = _build_headless_panel()
+        panel.connection_mode_var.set("USB preferred, Wi-Fi backup")
+        panel.serial_port_var.set("COM9")
+        panel.ip_var.set(" 192.168.1.88 ")
+        panel.telemetry_token_var.set(" draft-token ")
+        with mock.patch.object(pc_app.threading, "Thread") as thread, mock.patch.object(
+            config_manager, "save_settings"
+        ) as save:
+            panel.sync_from_cyd()
+        self.assertEqual(thread.call_args.kwargs["args"], ("usb_preferred", "draft-token", "COM9", "192.168.1.88"))
+        save.assert_not_called()
+
+    def test_sync_write_failure_cannot_report_success(self):
+        panel = _build_headless_panel()
+        panel.running_command = True
+        panel.after = mock.Mock()
+        with mock.patch.object(panel, "_fetch_device_status", return_value={"display": {"theme": "monochrome"}}), mock.patch.object(
+            config_manager, "save_settings", side_effect=OSError("disk full")
+        ):
+            panel._sync_from_cyd_worker("wifi_only", "tok", "auto", "192.168.1.22")
+            panel._poll_command_queue()
+        self.assertFalse(panel.running_command)
+        self.assertEqual(panel.status_var.get(), "Command failed")
+        self.assertIn("disk full", panel.output_lines[-1])
+
+    def test_sync_reports_partial_save_when_digest_write_fails(self):
+        panel = _build_headless_panel()
+        panel.after = mock.Mock()
+        panel.command_queue.put(("sync_display", {"theme": "monochrome"}))
+        with mock.patch.object(config_manager, "save_settings"), mock.patch.object(
+            config_manager, "save_display_sync", return_value=False
+        ):
+            panel._poll_command_queue()
+        self.assertEqual(panel.theme_var.get(), "monochrome")
+        self.assertEqual(panel.status_var.get(), "Command failed")
+        self.assertIn(".display_sync.json", panel.output_lines[-1])
+
     def test_sync_from_cyd_worker_and_apply_synced_display(self):
         settings = config_manager.default_settings()
         settings["wifi"] = {"ssid": "HomeWiFi", "password": "secret-password"}
@@ -226,7 +268,7 @@ class PcAppCommandTests(unittest.TestCase):
         with mock.patch.object(panel, "_fetch_device_status", return_value={"display": device_display}):
             panel._sync_from_cyd_worker("wifi_only", "tok", "auto", "192.168.1.22")
         self.assertEqual(panel.command_queue.get_nowait(), ("sync_display", device_display))
-        self.assertEqual(panel.command_queue.get_nowait(), ("done", 0))
+        self.assertTrue(panel.command_queue.empty())
 
         with mock.patch.object(panel, "_fetch_device_status", return_value={"firmware": "2.5.0"}):
             panel._sync_from_cyd_worker("wifi_only", "tok", "auto", "192.168.1.22")
@@ -260,9 +302,15 @@ class PcAppCommandTests(unittest.TestCase):
             ), mock.patch.object(
                 pc_app.subprocess, "Popen", return_value=restarted_proc
             ):
-                panel._apply_synced_display(device_display)
+                panel.ssid_var.set("Unsaved network")
+                panel.after = mock.Mock()
+                panel.command_queue.put(("sync_display", device_display))
+                panel._poll_command_queue()
 
             saved = json.loads(settings_file.read_text(encoding="utf-8"))
+            self.assertEqual(panel.ssid_var.get(), "Unsaved network")
+            self.assertEqual(saved["wifi"]["ssid"], "HomeWiFi")
+            self.assertEqual(panel.status_var.get(), "Command finished with exit code 0")
             self.assertEqual(saved["display"]["theme"], "monochrome")
             self.assertEqual(saved["display"]["manual_brightness"], 60)
             self.assertEqual(saved["display"]["trend_seconds"], 60)

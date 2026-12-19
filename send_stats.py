@@ -1265,6 +1265,12 @@ def _should_probe_serial_port():
     return True
 
 
+def _reset_usb_timeouts():
+    global _usb_consecutive_timeouts
+    with _transport_lock:
+        _usb_consecutive_timeouts = 0
+
+
 def _connect_usb_sync(force=False):
     """Synchronously connect/probe USB, with a short retry interval."""
     global _serial_transport, _active_transport, _usb_retry_after
@@ -1285,7 +1291,7 @@ def _connect_usb_sync(force=False):
         transport.configure(CONNECTION_MODE)
         with _transport_lock:
             _serial_transport = transport
-            _usb_consecutive_timeouts = 0
+            _reset_usb_timeouts()
             if _active_transport != "usb":
                 logger.info("Using USB telemetry on %s", transport.port)
                 _reset_transport_cache()
@@ -1415,8 +1421,7 @@ def refresh_device_capabilities(force=False):
     if usb is not None:
         try:
             status = usb.status()
-            with _transport_lock:
-                _usb_consecutive_timeouts = 0
+            _reset_usb_timeouts()
             _device_capabilities = set(status.get("capabilities") or [])
             _device_artwork_id = status.get("cached_artwork_id") or None
             return _device_capabilities
@@ -1457,8 +1462,7 @@ def push_display_config(force=False):
     if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_display_config(payload)
-            with _transport_lock:
-                _usb_consecutive_timeouts = 0
+            _reset_usb_timeouts()
             _display_config_hash = digest
             config_manager.save_display_sync(digest)
             return True
@@ -1503,8 +1507,7 @@ def send_artwork(media):
     if _active_transport == "usb" and _serial_transport is not None and _serial_transport.connected:
         try:
             _serial_transport.send_artwork(artwork_id, artwork)
-            with _transport_lock:
-                _usb_consecutive_timeouts = 0
+            _reset_usb_timeouts()
             _last_artwork_id = artwork_id
             _device_artwork_id = artwork_id
             logger.info("Artwork cached over USB: %s (%d bytes)", artwork_id[:8], len(artwork))
@@ -1594,13 +1597,11 @@ def build_telemetry(system, gpu, media, weather=None):
 
 
 def send_telemetry(payload):
-    global _usb_consecutive_timeouts
     usb = _connect_usb()
     if usb is not None:
         try:
             result = usb.send_telemetry(payload)
-            with _transport_lock:
-                _usb_consecutive_timeouts = 0
+            _reset_usb_timeouts()
             for command in usb.drain_commands():
                 if command in {"previous", "play-pause", "next"}:
                     threading.Thread(target=_media_command, args=(command,), daemon=True).start()
