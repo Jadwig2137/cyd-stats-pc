@@ -2,6 +2,18 @@ namespace CydStats.Tests;
 
 public class FirmwareTests
 {
+#if VERIFY_PLATFORMIO
+    [Fact]
+    public async Task CompileStagedFirmwareWithoutFlashing()
+    {
+        var repo = Store.Repo()!;
+        var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        try { await Firmware.Run(new Settings(), repo, "build", output.Enqueue, CancellationToken.None); }
+        catch (Exception ex) { throw new IOException(string.Join(Environment.NewLine, output.TakeLast(25)), ex); }
+        Assert.Contains(output, line => line.Contains("SUCCESS"));
+    }
+#endif
+
     [Fact]
     public void StagingNeverOverwritesPythonHeader()
     {

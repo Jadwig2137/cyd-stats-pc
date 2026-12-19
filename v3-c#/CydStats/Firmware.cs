@@ -50,19 +50,30 @@ public static class Firmware
     public static async Task Run(Settings s, string repo, string action, Action<string> log, CancellationToken ct)
     {
         if (action is not ("build" or "usb" or "ota")) throw new ArgumentException("Unknown build action");
-        if (action != "build" && string.IsNullOrWhiteSpace(s.Security.TelemetryToken))
-            throw new InvalidDataException("Set a telemetry token before flashing.");
+        if (action != "build")
+        {
+            if (s.Security.TelemetryToken.Length < 16 || s.Security.MediaControlToken.Length < 16 ||
+                s.Security.TelemetryToken == s.Security.MediaControlToken)
+                throw new InvalidDataException("Flashing needs two distinct tokens of at least 16 characters.");
+            if (s.Connection.Mode != "usb_only" && (string.IsNullOrWhiteSpace(s.Wifi.Ssid) || string.IsNullOrEmpty(s.Wifi.Password)))
+                throw new InvalidDataException("Enter Wi-Fi credentials before flashing this connection mode.");
+        }
         if (action == "usb" && s.Connection.SerialPort == "auto")
             throw new InvalidDataException("Select the target COM port before flashing.");
         var target = Path.Combine(Store.Folder, "firmware");
         var python = Path.Combine(repo, ".venv", "Scripts", "platformio.exe");
+        if (!File.Exists(python))
+            python = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CydStatsDev", "platformio", "Scripts", "platformio.exe");
         var start = new ProcessStartInfo(File.Exists(python) ? python : "platformio.exe")
         {
             WorkingDirectory = target, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
-        if (Directory.Exists(Path.Combine(repo, ".pio-core")))
-            start.Environment["PLATFORMIO_CORE_DIR"] = Path.Combine(repo, ".pio-core");
+        // Keep the toolchain path short. Long absolute include paths can exceed
+        // the Windows command line limit when GCC starts its C++ frontend.
+        start.Environment["PLATFORMIO_CORE_DIR"] = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".pio-cyd3");
         foreach (var arg in new[] { "run", "-e", action == "ota" ? "cyd-2432s028-ota" : "cyd-2432s028" })
             start.ArgumentList.Add(arg);
         if (action != "build")
