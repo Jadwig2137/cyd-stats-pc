@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
-$projectRoot = Split-Path -Parent $PSScriptRoot
+$clientRoot = Split-Path -Parent $PSScriptRoot
+$projectRoot = Split-Path -Parent (Split-Path -Parent $clientRoot)
 
 function Test-CommandRuns {
     param(
@@ -73,15 +74,19 @@ function Resolve-PlatformIOCommand {
 $python = Resolve-PythonCommand
 $platformio = Resolve-PlatformIOCommand -PythonInfo $python
 
-Push-Location $projectRoot
+$previousPythonPath = $env:PYTHONPATH
+Push-Location $clientRoot
 try {
-    & $python.Executable @($python.BaseArgs) -m py_compile config_manager.py device_transport.py pc_app.py send_stats.py scripts\device_acceptance.py scripts\usb_acceptance.py tools\generate_fonts.py
+    $env:PYTHONPATH = "$projectRoot;$previousPythonPath"
+    & $python.Executable @($python.BaseArgs) -m py_compile config_manager.py device_transport.py pc_app.py send_stats.py scripts\device_acceptance.py scripts\usb_acceptance.py ..\..\tools\generate_fonts.py
     if ($LASTEXITCODE -ne 0) { throw "Python compilation failed" }
     & $python.Executable @($python.BaseArgs) -m unittest discover -s tests -p "test_*.py" -v
     if ($LASTEXITCODE -ne 0) { throw "Host tests failed" }
+    Set-Location -LiteralPath $projectRoot
     $env:PLATFORMIO_CORE_DIR = Join-Path $projectRoot ".pio-core"
     & $platformio.Executable @($platformio.BaseArgs) run -e cyd-2432s028
     if ($LASTEXITCODE -ne 0) { throw "Firmware build failed" }
 } finally {
+    $env:PYTHONPATH = $previousPythonPath
     Pop-Location
 }

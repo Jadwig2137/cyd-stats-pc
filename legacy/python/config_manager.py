@@ -23,7 +23,7 @@ if getattr(sys, "frozen", False):
     if not (PROJECT_ROOT / "config").exists() and (PROJECT_ROOT.parent / "config").exists():
         PROJECT_ROOT = PROJECT_ROOT.parent
 else:
-    PROJECT_ROOT = _SOURCE_ROOT
+    PROJECT_ROOT = _SOURCE_ROOT.parents[1]
 SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.json"
 EXAMPLE_SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.example.json"
 if getattr(sys, "frozen", False) and not EXAMPLE_SETTINGS_PATH.exists():

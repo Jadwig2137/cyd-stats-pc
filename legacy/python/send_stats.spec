@@ -26,7 +26,7 @@ hiddenimports = [
     "pywintypes",
 ]
 hiddenimports += collect_submodules("winrt")
-datas = collect_data_files("pykakasi") + [("config/settings.example.json", "config")]
+datas = collect_data_files("pykakasi") + [("../../config/settings.example.json", "config")]
 
 
 a = Analysis(

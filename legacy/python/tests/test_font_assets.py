@@ -80,7 +80,7 @@ class FontAssetTests(unittest.TestCase):
             self.assertEqual(parsed["name2"], expected_name + b"\x00\x01")
 
     def test_committed_arrays_match_generator_structure(self):
-        header = (Path(__file__).resolve().parents[1] / "src" / "ui_fonts.h").read_text(encoding="ascii")
+        header = (Path(__file__).resolve().parents[3] / "src" / "ui_fonts.h").read_text(encoding="ascii")
         for name, size, weight in FONTS:
             match = re.search(rf"const uint8_t {name}\[\] PROGMEM = \{{(.*?)\n\}};", header, re.S)
             self.assertIsNotNone(match, name)

@@ -13,7 +13,8 @@ import config_manager
 import device_transport
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+CLIENT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = config_manager.PROJECT_ROOT
 PLATFORMIO_ENV = "cyd-2432s028"
 PLATFORMIO_OTA_ENV = "cyd-2432s028-ota"
 PYTHON_EXECUTABLE = sys.executable
@@ -74,7 +75,7 @@ def sender_exe_build_command():
         "-m",
         "PyInstaller",
         "--clean",
-        "send_stats.spec",
+        str(CLIENT_ROOT / "send_stats.spec"),
     ]
 
 
@@ -602,7 +603,7 @@ class PcControlPanel(ctk.CTk):
             return
         self.sender_process = subprocess.Popen(
             sender_run_command(),
-            cwd=PROJECT_ROOT,
+            cwd=CLIENT_ROOT,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

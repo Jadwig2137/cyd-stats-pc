@@ -1,258 +1,91 @@
-# CYD PC Stats v3.0
+# CYD Stats v3
 
-CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, temperatures, VRAM usage, network and disk activity, weather, current media, album artwork, and historical trends.
+CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows PC dashboard. The .NET 10 WPF app sends hardware readings, media, album artwork and weather over USB or Wi-Fi using protocol 2.
 
-The firmware and Windows sender use protocol v2. Newer features are capability-gated, so older v2 firmware can ignore optional media and display fields.
+Open [CydStats.slnx](CydStats.slnx) or run `.\publish.ps1` from the repository root. The [desktop app](CydStats/), [CPU service](CpuService/) and [tests](CydStats.Tests/) share the solution. The [ESP32 firmware](src/) uses [PlatformIO](platformio.ini). See the [device guide](docs/device.md), [pin map](PINS.md) and [display design](DESIGN.md).
 
-## Main features
+**Upgrading from the previous layout** — Exit the old tray app before launching `publish\CydStats.exe`. V3 keeps its existing settings and installed CPU service. If Windows startup was enabled, save Preferences from the new location to update the path. The [legacy Python client](legacy/python/README.md) remains available as a fallback.
 
-- Four touch pages: Home, Trends, Media, and Settings
-- Roboto Condensed smooth fonts embedded in firmware flash
-- Cyberpunk, Dark Neon, and Monochrome themes
-- Balanced, Performance, and Media home layouts
-- CPU (+ CPU temperature), GPU (+ GPU temperature), VRAM (`used / total`), memory, network, and disk telemetry
-- Optional LibreHardwareMonitor / OpenHardwareMonitor integration (HTTP `data.json` or WMI) for CPU temperature and NVIDIA/AMD/Intel GPU metrics
-- 60- or 300-second graphs with alert threshold markers, including a dual-trace CPU/GPU temperature graph
-- Windows SMTC media information, dynamic `PLAY`/`PAUSE` controls, progress, and 112×112 artwork
-- Automatic Japanese media-title romanization to Latin letters
-- Optional Open-Meteo weather data
-- Automatic or stepped manual brightness (`20%`–`100%`), scheduled sleep, and telemetry timeout
-- Non-clobbering display sync (`config/.display_sync.json`) plus **Sync from CYD** in the control panel
-- USB and OTA firmware updates
-- Selectable Wi-Fi, USB, or USB-preferred telemetry transport with automatic `cyd-pc-stats.local` mDNS fallback
-- Windows control panel plus a standalone packaged sender
+## First launch
 
-Page navigation is immediate; there is no slide transition. The animation option controls short telemetry-value smoothing and alert pulses. Reduced Motion disables those effects.
+1. Run `publish\CydStats.exe`. The self-contained build includes the .NET runtime. Build it with `./publish.ps1` from PowerShell if the executable is absent.
+2. On first launch inside the repository, v3 copies settings from `config/settings.json` if present. Otherwise use **Preferences → Import settings** or fill in **Connection**. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
+3. Stop the Python sender before starting v3. Both clients use the same serial port and Wi-Fi media callback port.
+4. Choose **Check device** to inspect protocol, firmware, heap, Wi-Fi signal and screen status. Wi-Fi status is public. A successful status request alone does not verify the telemetry token.
+5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
+6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
 
-Version 3 keeps the established interface while replacing routine full-screen refreshes with dirty-region rendering. Telemetry, graphs, media progress, clock, connection state, and alert pulses repaint only the affected screen regions. Full-screen redraws are reserved for boot and deliberate page, theme, layout, or Settings-section changes.
+## Start in the tray at Windows sign-in
 
-## Hardware
+V3 runs one dashboard per Windows user and sign-in session. Opening `CydStats.exe` again restores the existing window, including from the tray, and leaves the sender running or stopped as it was. A second `--tray` launch exits quietly. The CPU reader and offline self-test run independently of the dashboard.
 
-- ESP32-2432S028 (CYD)
-- ILI9341 320×240 display
-- XPT2046 touch controller
-- 2.4 GHz Wi-Fi
-- CH340/CP210x USB-to-serial connection
+Choose **Preferences → Start minimized with Windows** and **Save settings**. At the next sign-in, Windows runs the saved executable with `--tray`. V3 hides the dashboard and starts telemetry using the saved connection and tokens. Double-click the tray icon to restore the dashboard. Closing the window exits the app. **Hide in the notification area when minimized** controls manual minimization separately.
 
-The interface is designed for landscape orientation. This board's touch wiring is not the common default SPI mapping; see [PINS.md](PINS.md) before changing the firmware configuration.
+The sign-in command belongs to the current Windows user. It is stored as **CYD Stats v3** in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the executable, open it from its new folder and save Preferences again. The CPU service operates separately and does not launch the sender.
 
-## On-device interface
+When migrating from Python, move any `send_stats.exe.lnk` shortcut out of the user's Startup folder (`shell:startup`) before enabling v3. A convenient backup location is `%LOCALAPPDATA%\CydStats\v3\DisabledStartup`. To switch back, clear **Start minimized with Windows**, save, exit v3 and restore the old shortcut. Keep only one sender enabled to avoid competing for the serial port.
 
-The bottom bar always provides large Home, Trends, Media, and Settings touch targets.
+To test without signing out, exit v3, then run `& '.\publish\CydStats.exe' --tray` from this directory. The dashboard should remain hidden. Restore it from the tray and verify the active transport and **Stop sender** button. On Wi-Fi-enabled boards, check that `/status` reports `stale: false` and the expected `active_transport`.
 
-### Home
+## Device and data sources
 
-Shows the most important PC readings at a glance. Choose one of three layouts:
+- **Wi-Fi** uses the configured host with a `cyd-pc-stats.local` fallback. Discovery queries that mDNS name. **USB preferred** probes known CH340, CH9102 and CP210x bridges or the selected port and returns to USB when available. **USB only** never sends telemetry via HTTP. Choose **Enable Wi-Fi over USB** to switch a USB-only display back to Wi-Fi.
+- USB uses 921600 baud, CYD2 framing with CRC32 and a token handshake. Opening a session configures the selected mode and synchronizes time. Some boards reboot when the port opens.
+- Media uses Windows System Media Transport Controls. The active player must expose a Windows media session. Japanese readings use the bundled Lucene.NET Kuromoji dictionary. Transliterations can differ from the Python app. Covers are cropped to 112 × 112 JPEG and sent separately.
+- With Wi-Fi enabled and a media token configured, the sender accepts authenticated playback commands on `/media/command` at TCP 8765. Optional `media.command_bind` (IP address) and `media.command_port` settings override the defaults. Allow the application through Windows Firewall on the trusted private network if needed. The firmware uses plain HTTP, so use a trusted network.
+- NVIDIA graphics readings come from the first NVML device. CPU temperature comes from the embedded LibreHardwareMonitor library. Optional external readings use HTTP followed by WMI. Missing sensor readings appear as dashes. Weather uses Open-Meteo when enabled and sends the configured city to its geocoding service.
+- The display preview summarizes layout and local readings. It is not a screenshot of the CYD. **Activity** shows the current session’s diagnostics.
 
-- **Balanced** combines CPU (+ CPU temp), GPU (+ GPU temp), VRAM (`used / total`), memory, network/disk activity, weather, and media.
-- **Performance** gives the four main hardware readings (CPU, GPU, VRAM, Memory) more space.
-- **Media** prioritizes the current track and artwork while retaining compact CPU, GPU, VRAM, and Memory cards.
+## CPU temperature
 
-### Trends
+V3 opens only CPU hardware in the embedded [LibreHardwareMonitor library](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor). No separate monitor application is required. The built-in reader prefers package or Tctl/Tdie readings and ignores zero values returned when hardware access is unavailable.
 
-Tap the upper part of the page to switch between 60- and 300-second windows. Tap the graph area to switch between hardware graphs (CPU %, GPU %, dual CPU/GPU temperature, Memory %) and network/disk graphs.
-
-### Media
-
-Shows album artwork, title, artist, album, playback state, and progress. Previous, dynamic `PLAY`/`PAUSE`, and next commands are sent back to the Windows sender.
-
-Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. This is pronunciation-oriented romanization, not translation.
-
-### Settings
-
-Settings are split into three tabs so every option fits on the screen:
-
-- **Display:** theme, home layout, value smoothing, reduced motion, brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`), and trend window (`60`/`300` seconds)
-- **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
-- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode)
-
-Changes made on the device are stored in ESP32 NVS. To preserve touchscreen edits across sender restarts, `send_stats.py` tracks the last pushed `display` configuration digest in `config/.display_sync.json` and only re-pushes `display` when `config/settings.json` changes. Use **Sync from CYD** in `pc_app.py` to pull on-device display settings back into `config/settings.json`.
-
-## First-time setup
-
-Install Python and create an isolated environment from PowerShell:
+For automatic CPU readings on machines requiring [PawnIO](https://pawnio.eu/), install the optional CPU service once. Run the following from the published folder as the Windows user who will run v3. Approve the Windows administrator prompt for setup.
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install platformio
+.\CydStats.CpuService.exe --install
 ```
 
-If `.venv` was moved or its base Python interpreter was removed, recreate it with `py -m venv --clear .venv` before running the `pip install` commands above. (`requirements.txt` includes `pywin32` on Windows for optional LibreHardwareMonitor/OpenHardwareMonitor WMI fallback.)
+Setup copies only the reader to `%ProgramFiles%\CYD Stats CPU` and registers `CydStatsCpu` for automatic startup under LocalSystem. It opens the CPU sensor only while a client is connected. The service sends one temperature per second through a local read-only pipe restricted to the installing account and SYSTEM. It does not open a network port or load the desktop configuration. Only one dashboard can use the pipe at a time.
 
-Create the local configuration:
+V3 connects on launch and retries after a disconnect. **Sources → Built-in CPU temperature** shows **automatic service** when connected. No approval is needed on routine launches. The dashboard and sender still run with normal permissions. **Start minimized with Windows** is a separate preference.
+
+To uninstall, close v3 and run `.\CydStats.CpuService.exe --remove` from the published folder. Approve the removal prompt. To upgrade the service, remove it before installing the new release. Replacing the desktop app alone does not update the installed service.
+
+Without the service, v3 first tries direct access. **Enable for this session** remains available for a one-time elevated reader that exits when v3 closes.
+
+The HTTP/WMI checkbox controls only external sensors. A valid built-in reading takes priority. Activity records the first acknowledged packet containing a built-in reading on each connection. This confirms packet acceptance, not the physical pixels on the display.
+
+## Storage and firmware
+
+Settings live in `%LOCALAPPDATA%\CydStats\v3\settings.json`. Wi-Fi credentials and tokens are stored in plaintext. Keep settings, staged firmware and binaries containing these values private.
+
+Firmware actions require PlatformIO. V3 checks the repository’s `.venv\Scripts`, then `%LOCALAPPDATA%\CydStatsDev\platformio\Scripts`, then PATH. A standalone executable outside the repository prompts for the folder containing `platformio.ini`. The initial build downloads toolchain packages into `%USERPROFILE%\.pio-cyd3`.
+
+The app copies current firmware sources into `%LOCALAPPDATA%\CydStats\v3\firmware`, generates a temporary header there and removes it after the command. The source tree and Python header stay untouched. **Build** only compiles. **Flash USB** requires an explicit COM port. **Flash OTA** requires the currently installed telemetry token and running OTA firmware. Use USB for the initial flash, token changes or a board without a working OTA listener. Keep the app open during flashing.
+
+## Development
+
+Use Windows 10 build 19041 or newer, the .NET 10 SDK and PowerShell. From this directory run
 
 ```powershell
-.\.venv\Scripts\python.exe config_manager.py
+dotnet test CydStats.slnx -c Release
+dotnet run --project CydStats
+.\publish.ps1
 ```
 
-This generates two ignored files:
+The publish script also looks for a user-local SDK under `%LOCALAPPDATA%\CydStatsDev\dotnet`. It runs the tests, publishes separate single-file Windows x64 executables for the dashboard and optional service, and runs the dashboard's offline `--self-test`. It does not install the service. Build output is ignored by Git.
 
-- `config/settings.json` for the Windows programs
-- `src/config.local.h` for the firmware
+With the service installed and v3 closed, verify three live measurements using `dotnet test CydStats.slnx -p:DefineConstants=VERIFY_SERVICE --filter LiveServiceReturnsValidCpuReadings`.
 
-Choose a connection mode in the control panel and enter (or generate) two different security tokens of at least 16 characters. Wi-Fi details and the CYD IP are required for **Wi-Fi only** and **USB preferred, Wi-Fi backup**, but optional for **USB only**. Do not commit either generated file.
-
-The connection choices are:
-
-- **Wi-Fi only** preserves the original HTTP behavior.
-- **USB only** sends all live data over the COM port and turns the CYD Wi-Fi radio off. USB firmware upload remains available, but OTA and `/status` are unavailable.
-- **USB preferred, Wi-Fi backup** uses USB whenever the framed serial handshake succeeds, falls back to Wi-Fi after an unplug or transfer failure, and switches back automatically after reconnection.
-
-The app detects common CH340, CH9102, and CP210x bridges. Leave the port at **auto**, or select a specific `COM` port if more than one CYD-like adapter is connected. Existing configurations without a connection section continue in Wi-Fi-only mode. If Wi-Fi telemetry fails 3 consecutive times against `esp32.ip`, the sender falls back to `cyd-pc-stats.local` (mDNS) and periodically rechecks the primary IP.
-
-The default Warsaw/Poland time rule is `CET-1CEST,M3.5.0,M10.5.0/3`, which handles daylight-saving changes automatically. Weather is optional and uses a human-readable location such as `Warsaw, Poland`.
-
-### Sensors (LibreHardwareMonitor / OpenHardwareMonitor)
-
-Windows does not expose CPU temperatures through `psutil`, and NVML only covers NVIDIA GPUs. When `sensors.lhm_enabled` is `true` (default), `send_stats.py` reads CPU temperature and vendor-agnostic GPU metrics (NVIDIA, AMD, Intel) from LibreHardwareMonitor/OpenHardwareMonitor's HTTP web server (`sensors.lhm_url`, default `http://localhost:8085/data.json`) and falls back to WMI (`root\LibreHardwareMonitor` / `root\OpenHardwareMonitor`) with a 15-second failure backoff when unavailable. Per-process CPU/RSS `top_processes` polling is disabled (`"top_processes": []` is kept in telemetry for wire compatibility).
-
-An example sensors and display section is:
-
-```json
-{
-  "sensors": {
-    "lhm_enabled": true,
-    "lhm_url": "http://localhost:8085/data.json"
-  },
-  "display": {
-    "theme": "cyberpunk",
-    "layout": "balanced",
-    "animations": true,
-    "reduced_motion": false,
-    "brightness_mode": "auto",
-    "manual_brightness": 70,
-    "alert_thresholds": {
-      "cpu_percent": 90,
-      "gpu_percent": 90,
-      "gpu_temperature_c": 75,
-      "memory_percent": 90
-    },
-    "sleep": {
-      "enabled": false,
-      "start": "23:00",
-      "end": "07:00"
-    }
-  }
-}
-```
-
-The corresponding connection section is:
-
-```json
-"connection": {
-  "mode": "usb_preferred",
-  "serial_port": "auto"
-}
-```
-
-See [config/settings.example.json](config/settings.example.json) for the complete structure.
-
-## Run the Windows software
-
-Open the control panel:
+To exercise the real PlatformIO staging path with test settings and no upload, run
 
 ```powershell
-.\.venv\Scripts\python.exe pc_app.py
+dotnet test CydStats.slnx -p:DefineConstants=VERIFY_PLATFORMIO --filter CompileStagedFirmwareWithoutFlashing
 ```
 
-Or run only the sender:
+The integration test writes to the same staging folder as the app. Do not run it during a firmware operation. Its test binary contains no real device settings and should not be flashed.
 
-```powershell
-.\.venv\Scripts\python.exe send_stats.py
-```
+## Hardware acceptance
 
-Build the standalone Windows executable with:
-
-```powershell
-.\.venv\Scripts\python.exe -m PyInstaller --clean send_stats.spec
-```
-
-The result is `dist\send_stats.exe`. Source changes do not affect this executable until it is rebuilt. Runtime messages are written to rotating `esp32_stats.log` files beside the launched sender.
-
-The executable includes the Japanese romanization dictionaries and `config/settings.example.json`; keep the generated EXE intact rather than copying files out of its temporary runtime directory.
-
-## Build and upload firmware
-
-Run the complete host verification and firmware build (`verify.ps1` uses `.venv` when valid and falls back to `py -3.14` / `py -3` / `python`):
-
-```powershell
-.\scripts\verify.ps1
-```
-
-The equivalent individual commands are:
-
-```powershell
-.\.venv\Scripts\python.exe -m py_compile config_manager.py device_transport.py pc_app.py send_stats.py scripts\device_acceptance.py scripts\usb_acceptance.py tools\generate_fonts.py
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
-$env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
-.\.venv\Scripts\platformio.exe run -e cyd-2432s028
-```
-
-Upload over USB (change `COM7` if Windows assigns another port):
-
-```powershell
-$env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
-.\.venv\Scripts\platformio.exe run -e cyd-2432s028 -t upload --upload-port COM7
-```
-
-After the first USB flash, OTA upload is also available. When `security.telemetry_token` is configured, both `ArduinoOTA` and `ElegantOTA` (username `admin`) require it as the OTA password (`pc_app.py` passes `--upload-flags=--auth=<telemetry_token>` automatically):
-
-```powershell
-$env:PLATFORMIO_CORE_DIR = "$PWD\.pio-core"
-.\.venv\Scripts\platformio.exe run -e cyd-2432s028-ota -t upload --upload-flags=--auth=YOUR_TELEMETRY_TOKEN --upload-port 192.168.1.22
-```
-
-## API
-
-The firmware exposes these local-network endpoints:
-
-- `GET /` — basic HTML device version summary
-- `GET /status` — firmware, capabilities, IP, RSSI, heap, display config (`display` object), and artwork-decoder/performance diagnostics without secrets
-- `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
-- `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
-- `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
-- `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
-- `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
-
-The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3 firmware.
-
-The sender checks `/status` before using optional endpoints. Artwork is obtained from Windows SMTC, cropped to 112×112, JPEG-encoded, hashed, and sent only when its hash changes or the device cache is missing it.
-
-Telemetry rejects unknown protocol versions, malformed sections, invalid percentages, negative rates, invalid playback states, and impossible media ranges. Missing sensor values are sent as JSON `null`.
-
-USB uses the same protocol-v2 payloads through a binary-safe 921600-baud frame format with a magic header, message type, sequence number, payload length, and CRC32. The USB session supports authenticated capability/status discovery, telemetry, display configuration, JPEG artwork, time synchronization, persisted transport selection, acknowledgements, and touchscreen media commands. Arbitrary serial text is not mixed into this stream.
-
-## Fonts
-
-Roboto Condensed Regular/Bold arrays are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. Japanese text is romanized by the sender because the firmware font intentionally remains a compact Latin font.
-
-The source font and OFL license are in `assets/fonts`. Regenerate the firmware arrays with:
-
-```powershell
-.\.venv\Scripts\python.exe tools\generate_fonts.py
-```
-
-## Hardware verification
-
-A successful source build does not prove physical display behavior. With the sender running and the CYD flashed, run:
-
-```powershell
-.\.venv\Scripts\python.exe scripts\device_acceptance.py
-```
-
-Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls (`PLAY`/`PAUSE`), both trend windows, stepped manual brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
-
-For USB hardware acceptance, first select a USB-capable mode and save it in `pc_app.py`, then run:
-
-```powershell
-.\.venv\Scripts\python.exe scripts\usb_acceptance.py
-```
-
-After that passes, run the normal sender and verify touchscreen Previous, Play/Pause, and Next. For **USB preferred**, unplug USB while the CYD remains powered to verify Wi-Fi fallback, then reconnect it and confirm the log returns to USB. For **USB only**, `/status` should be unreachable and the Device page should report `USB  usb_only` once telemetry arrives (`RECONNECTING  usb_only` before the first frame) and `KB // OTA OFF`.
-
-Current build and device evidence is recorded in [docs/verification.md](docs/verification.md).
-
-## Security
-
-Keep the display and sender on a trusted LAN. HTTP endpoints use bearer tokens (`telemetry_token` for telemetry/display/artwork/OTA; `media_control_token` for `/api/v2/media/control` and `/ir/*`) over plain HTTP rather than TLS (`/` and `/status` remain unauthenticated and expose no secrets). The USB session also authenticates its initial `HELLO` handshake with a non-empty `telemetry_token`. Configuration files containing Wi-Fi credentials and tokens are ignored by Git and must remain private.
+Verify a live status and telemetry update on each transport, switch between USB and Wi-Fi, unplug and reconnect a separately powered board, and check media playback buttons and cover changes. Verify brightness, alert thresholds, sleep schedules and both trend windows. Confirm that syncing preserves unrelated draft fields. Check OTA separately on a bench unit before relying on wireless upgrades.

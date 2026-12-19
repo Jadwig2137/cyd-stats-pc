@@ -6,6 +6,15 @@ namespace CydStats.Tests;
 public class SettingsTests
 {
     [Fact]
+    public void DesktopDiscoversSharedFirmwareAndExampleFromRootSolution()
+    {
+        var root = Assert.IsType<string>(Store.Repo());
+        Assert.True(File.Exists(Path.Combine(root, "CydStats.slnx")));
+        var example = Path.Combine(root, "config", "settings.example.json");
+        Assert.Equal(2, Store.Load(example).Protocol.Version);
+    }
+
+    [Fact]
     public void PythonExampleRoundTripsWithoutDroppingFields()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "example.json");

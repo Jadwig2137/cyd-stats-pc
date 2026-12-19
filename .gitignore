@@ -1,4 +1,11 @@
 # Build artifacts
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+publish/
+*.local.json
 build/
 dist/
 .pio/

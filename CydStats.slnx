@@ -1,5 +1,5 @@
 <Solution>
   <Project Path="CydStats/CydStats.csproj" />
   <Project Path="CpuService/CpuService.csproj" />
-  <Project Path="Tests/Tests.csproj" />
+  <Project Path="CydStats.Tests/CydStats.Tests.csproj" />
 </Solution>
