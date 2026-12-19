@@ -13,6 +13,8 @@ A Windows x64 WPF client built with .NET 10 for the CYD-2432S028 and its existin
 
 ## Start in the tray at Windows sign-in
 
+V3 runs one dashboard per Windows user and sign-in session. Opening `CydStats.exe` again restores the existing window, including from the tray, and leaves the sender running or stopped as it was. A second `--tray` launch exits quietly. The CPU reader and offline self-test run independently of the dashboard.
+
 Choose **Preferences → Start minimized with Windows** and **Save settings**. At the next sign-in, Windows runs the saved executable with `--tray`. V3 hides the dashboard and starts telemetry using the saved connection and tokens. Double-click the tray icon to restore the dashboard. Closing the window exits the app. **Hide in the notification area when minimized** controls manual minimization separately.
 
 The sign-in command belongs to the current Windows user. It is stored as **CYD Stats v3** in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the executable, open it from its new folder and save Preferences again. The CPU service operates separately and does not launch the sender.
