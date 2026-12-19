@@ -26,7 +26,19 @@ Minimize to the tray and double-click its icon to restore the window. Closing th
 
 V3 opens only CPU hardware in the embedded [LibreHardwareMonitor library](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor). No separate monitor application is required. The built-in reader prefers package or Tctl/Tdie readings and ignores zero values returned when hardware access is unavailable.
 
-If the CPU shows a dash, check **Sources → Built-in CPU temperature**. On a PC with [PawnIO](https://pawnio.eu/) installed, choose **Enable CPU temperature** and approve the Windows prompt. Only a second CPU-only instance of the same executable requests elevation. It sends a temperature once a second to the normal desktop process and exits when the dashboard process closes. Authorization lasts for this app session. Stopping and restarting the sender does not require another prompt.
+For automatic CPU readings on machines requiring [PawnIO](https://pawnio.eu/), install the optional CPU service once. Run the following from the published folder as the Windows user who will run v3. Approve the Windows administrator prompt for setup.
+
+```powershell
+.\CydStats.CpuService.exe --install
+```
+
+Setup copies only the reader to `%ProgramFiles%\CYD Stats CPU` and registers `CydStatsCpu` for automatic startup under LocalSystem. It opens the CPU sensor only while a client is connected. The service sends one temperature per second through a local read-only pipe restricted to the installing account and SYSTEM. It does not open a network port or load the desktop configuration. Only one dashboard can use the pipe at a time.
+
+V3 connects on launch and retries after a disconnect. **Sources → Built-in CPU temperature** shows **automatic service** when connected. No approval is needed on routine launches. The dashboard and sender still run with normal permissions. **Start minimized with Windows** is a separate preference.
+
+To uninstall, close v3 and run `.\CydStats.CpuService.exe --remove` from the published folder. Approve the removal prompt. To upgrade the service, remove it before installing the new release. Replacing the desktop app alone does not update the installed service.
+
+Without the service, v3 first tries direct access. **Enable for this session** remains available for a one-time elevated reader that exits when v3 closes.
 
 The HTTP/WMI checkbox controls only external sensors. A valid built-in reading takes priority. Activity records the first acknowledged packet containing a built-in reading on each connection. This confirms packet acceptance, not the physical pixels on the display.
 
@@ -48,7 +60,9 @@ dotnet run --project CydStats
 .\publish.ps1
 ```
 
-The publish script also looks for a user-local SDK under `%LOCALAPPDATA%\CydStatsDev\dotnet`. It runs the tests, publishes a single Windows x64 executable and runs its offline `--self-test`. Build output is ignored by Git.
+The publish script also looks for a user-local SDK under `%LOCALAPPDATA%\CydStatsDev\dotnet`. It runs the tests, publishes separate single-file Windows x64 executables for the dashboard and optional service, and runs the dashboard's offline `--self-test`. It does not install the service. Build output is ignored by Git.
+
+With the service installed and v3 closed, verify three live measurements using `dotnet test CydStats.slnx -p:DefineConstants=VERIFY_SERVICE --filter LiveServiceReturnsValidCpuReadings`.
 
 To exercise the real PlatformIO staging path with test settings and no upload, run
 
