@@ -19,8 +19,16 @@ Minimize to the tray and double-click its icon to restore the window. Closing th
 - USB uses 921600 baud, CYD2 framing with CRC32 and a token handshake. Opening a session configures the selected mode and synchronizes time. Some boards reboot when the port opens.
 - Media uses Windows System Media Transport Controls. The active player must expose a Windows media session. Japanese readings use the bundled Lucene.NET Kuromoji dictionary. Transliterations can differ from the Python app. Covers are cropped to 112 × 112 JPEG and sent separately.
 - With Wi-Fi enabled and a media token configured, the sender accepts authenticated playback commands on `/media/command` at TCP 8765. Optional `media.command_bind` (IP address) and `media.command_port` settings override the defaults. Allow the application through Windows Firewall on the trusted private network if needed. The firmware uses plain HTTP, so use a trusted network.
-- NVIDIA graphics readings come from the first NVML device. Optional LibreHardwareMonitor data uses HTTP followed by WMI. Missing sensor readings appear as dashes. Weather uses Open-Meteo when enabled and sends the configured city to its geocoding service.
+- NVIDIA graphics readings come from the first NVML device. CPU temperature comes from the embedded LibreHardwareMonitor library. Optional external readings use HTTP followed by WMI. Missing sensor readings appear as dashes. Weather uses Open-Meteo when enabled and sends the configured city to its geocoding service.
 - The display preview summarizes layout and local readings. It is not a screenshot of the CYD. **Activity** shows the current session’s diagnostics.
+
+## CPU temperature
+
+V3 opens only CPU hardware in the embedded [LibreHardwareMonitor library](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor). No separate monitor application is required. The built-in reader prefers package or Tctl/Tdie readings and ignores zero values returned when hardware access is unavailable.
+
+If the CPU shows a dash, check **Sources → Built-in CPU temperature**. On a PC with [PawnIO](https://pawnio.eu/) installed, choose **Enable CPU temperature** and approve the Windows prompt. Only a second CPU-only instance of the same executable requests elevation. It sends a temperature once a second to the normal desktop process and exits when the dashboard process closes. Authorization lasts for this app session. Stopping and restarting the sender does not require another prompt.
+
+The HTTP/WMI checkbox controls only external sensors. A valid built-in reading takes priority. Activity records the first acknowledged packet containing a built-in reading on each connection. This confirms packet acceptance, not the physical pixels on the display.
 
 ## Storage and firmware
 
