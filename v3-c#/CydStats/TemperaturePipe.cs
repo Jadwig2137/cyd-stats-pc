@@ -14,6 +14,11 @@ public static class TemperaturePipe
         using var pipe = new NamedPipeClientStream(".", Name, PipeDirection.In,
             PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);
         await pipe.ConnectAsync(2000, ct);
+        await ReadSamples(pipe, onSample, ct);
+    }
+
+    public static async Task ReadSamples(Stream pipe, Action<double?> onSample, CancellationToken ct)
+    {
         var bytes = new byte[sizeof(double)];
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         while (!ct.IsCancellationRequested)

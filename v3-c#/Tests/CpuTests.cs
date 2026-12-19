@@ -3,6 +3,58 @@ namespace CydStats.Tests;
 public class CpuTests
 {
     [Fact]
+    public async Task ServiceDiscardsInvalidOrPartialReadings()
+    {
+        using var buffer = new MemoryStream();
+        foreach (var n in new[] { 45.25, 0, double.NaN, 151, 42.5 }) buffer.Write(BitConverter.GetBytes(n));
+        buffer.WriteByte(0);
+        buffer.Position = 0;
+        var readings = new List<double?>();
+        await Assert.ThrowsAsync<EndOfStreamException>(() => TemperaturePipe.ReadSamples(buffer, readings.Add, default));
+        Assert.Equal(new double?[] { 45.25, null, null, null, 42.5 }, readings);
+    }
+
+    [Fact]
+    public async Task ServiceReconnectsAndClearsOldMeasurements()
+    {
+        using var quit = new CancellationTokenSource(10000);
+        var cpu = new CpuSource(_ => { });
+        int connections = 0;
+        await cpu.FollowService((accept, _) =>
+        {
+            Assert.Null(cpu.Temperature);
+            accept(42);
+            Assert.True(cpu.ReadingService);
+            Assert.Equal(42, cpu.Temperature);
+            if (++connections == 1) throw new IOException("Service restarted");
+            quit.Cancel();
+            return Task.CompletedTask;
+        }, quit.Token);
+        Assert.Equal(2, connections);
+        Assert.Null(cpu.Temperature);
+    }
+
+#if VERIFY_SERVICE
+    [Fact]
+    public async Task LiveServiceReturnsValidCpuReadings()
+    {
+        using var stop = new CancellationTokenSource(15000);
+        var readings = new List<double>();
+        try
+        {
+            await TemperaturePipe.Receive(value =>
+            {
+                if (value.HasValue) readings.Add(value.Value);
+                if (readings.Count == 3) stop.Cancel();
+            }, stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Console.WriteLine("Live CPU Celsius: " + string.Join(", ", readings));
+        Assert.Equal(3, readings.Count);
+    }
+#endif
+
+    [Fact]
     public void EmbeddedReadingWinsWithoutDroppingExternalGpu()
     {
         var fallback = new Readings(46, new Gpu(15));

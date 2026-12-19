@@ -9,15 +9,56 @@ public sealed class CpuSource(Action<string> log)
 {
     const string Prefix = "CydStats.Cpu.";
     sealed record Sample(double Temperature, long At);
-    volatile Sample? direct, elevated;
+    volatile Sample? direct, elevated, service;
     int requesting;
 
     static double? Fresh(Sample? sample) => sample != null && Environment.TickCount64 - sample.At < 5000
         ? sample.Temperature : null;
-    public double? Temperature => Fresh(elevated) ?? Fresh(direct);
+    public double? Temperature => Fresh(service) ?? Fresh(elevated) ?? Fresh(direct);
+    public bool ReadingService => Fresh(service) != null;
     public bool ReadingElevated => Fresh(elevated) != null;
 
     public async Task Monitor(CancellationToken ct)
+    {
+        if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "CYD Stats CPU", "CydStats.CpuService.exe")))
+            await MonitorDirect(ct);
+        await FollowService(TemperaturePipe.Receive, ct);
+    }
+
+    public async Task FollowService(Func<Action<double?>, CancellationToken, Task> receive, CancellationToken ct)
+    {
+        bool warned = false;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await receive(value =>
+                {
+                    if (value is > 0 and <= 150)
+                    {
+                        if (service == null) log($"Sensors: CPU service connected · {value:0.0} °C");
+                        service = new(value.Value, Environment.TickCount64);
+                        warned = false;
+                    }
+                    else service = null;
+                }, ct);
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                if (!ct.IsCancellationRequested && !warned && !ReadingElevated)
+                {
+                    log("Sensors: Automatic CPU service unavailable. See Sources for setup or manual access.");
+                    warned = true;
+                }
+            }
+            finally { service = null; }
+            try { await Task.Delay(TimeSpan.FromSeconds(5), ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+        }
+    }
+
+    async Task MonitorDirect(CancellationToken ct)
     {
         try
         {
@@ -33,7 +74,6 @@ public sealed class CpuSource(Action<string> log)
                 }
                 else if (++misses >= 3)
                 {
-                    log("Sensors: CPU temperature unavailable. Select Sources → Enable CPU temperature.");
                     return;
                 }
             } while (await timer.WaitForNextTickAsync(ct));

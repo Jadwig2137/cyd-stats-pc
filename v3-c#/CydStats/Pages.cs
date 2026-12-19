@@ -159,9 +159,9 @@ public partial class MainWindow
         Page("\uE9D9","Sources","Configure the optional data sources.",new StackPanel { Children = {
             PanelFor(new StackPanel { Children = {
                 Label("Built-in CPU temperature", 16, bold:true),
-                Note("If Windows restricts CPU access, allow the v3 sensor reader for this session. Requires PawnIO."),
+                Note("The optional CPU service connects automatically. For one-time setup run CydStats.CpuService.exe --install as your normal user. Requires PawnIO."),
                 cpuSourceStatus,
-                Buttons(ActionButton("Enable CPU temperature", EnableTemperature, true))
+                Buttons(ActionButton("Enable for this session", EnableTemperature, true))
             }}),
             Group("Optional external sensors",Field("sensors.lhm_enabled","LibreHardwareMonitor HTTP / WMI"),Field("sensors.lhm_url","Sensor server URL")),
             Group("Open-Meteo",Field("weather.enabled","Weather"),Field("weather.location","City, country"),
