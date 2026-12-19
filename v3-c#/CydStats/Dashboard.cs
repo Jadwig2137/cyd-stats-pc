@@ -119,7 +119,7 @@ public partial class MainWindow
 
     static string Pct(double? n) => n.HasValue ? $"{n:0}%" : "—";
     static string Temp(double? n) => n.HasValue ? $"{n:0} °C" : "—";
-    static string Rate(double? n) => n == null ? "—" : n < 1048576 ? $"{n/1024:0} K" : $"{n/1048576:0.0} M";
+    static string Rate(double? n) => n == null ? "—" : n < 1048576 ? $"{n/1024:0} KiB/s" : $"{n/1048576:0.0} MiB/s";
     static string Memory(long? used, long? total) => used == null || total == null ? "—" : $"{used / 1073741824d:0.0} / {total / 1073741824d:0.0} GiB";
     void UpdateLive(Live l)
     {
@@ -129,8 +129,9 @@ public partial class MainWindow
         cpu.Set(s.CpuPercent, Temp(s.CpuTemperatureC));
         gpu.Set(g.UtilizationPercent, Temp(g.TemperatureC) + "   " + Memory(g.MemoryUsedBytes,g.MemoryTotalBytes));
         ram.Set(s.MemoryPercent, Memory(s.MemoryUsedBytes,s.MemoryTotalBytes));
-        network.Text = $"{Rate(s.NetworkRxBytesPerSec)} / {Rate(s.NetworkTxBytesPerSec)}B/s";
-        disk.Text = $"{Rate(s.DiskReadBytesPerSec)} / {Rate(s.DiskWriteBytesPerSec)}B/s";
+        network.Text = $"{Rate(s.NetworkRxBytesPerSec)} · {Rate(s.NetworkTxBytesPerSec)}";
+        disk.Text = $"{Rate(s.DiskReadBytesPerSec)} · {Rate(s.DiskWriteBytesPerSec)}";
+        network.FontSize = disk.FontSize = 14;
         latency.Text = active == null ? "—" : l.Error == null ? $"{l.Latency} ms" : "Retrying";
         Connection.Text = active == null ? "Sender off" : l.Error == null ? l.Route : "Reconnecting";
         Dot.Fill = active == null ? Muted : l.Error == null ? Mint : ColorOf("#FFB77D");
