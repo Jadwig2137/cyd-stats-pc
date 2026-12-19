@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>CydStats.CpuService</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CydStats/CpuThermometer.cs" Link="CpuThermometer.cs" />
+    <Compile Include="../CydStats/TemperaturePipe.cs" Link="TemperaturePipe.cs" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.3" />
+  </ItemGroup>
+</Project>

@@ -5,6 +5,8 @@ Push-Location $PSScriptRoot
 try {
     & $sdk test CydStats.slnx -c Release
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+    & $sdk publish CpuService/CpuService.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+    if ($LASTEXITCODE -ne 0) { throw 'CPU service publish failed.' }
     & $sdk publish CydStats/CydStats.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
     $exe = Join-Path $PSScriptRoot 'publish/CydStats.exe'
