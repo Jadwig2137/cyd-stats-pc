@@ -5,8 +5,10 @@
     <AssemblyName>CydStats</AssemblyName>
     <Version>3.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>cyd.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="cyd.ico" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="System.IO.Ports" Version="10.0.0" />
     <PackageReference Include="System.Management" Version="10.0.0" />

@@ -1,0 +1,190 @@
+using System.IO.Ports;
+using System.Windows.Controls.Primitives;
+using Microsoft.Win32;
+
+namespace CydStats;
+
+public partial class MainWindow
+{
+    readonly Dictionary<string, Control> fields = [];
+    readonly List<(Button Tab, string Name, string Caption)> tabs = [];
+    readonly TextBox logBox = new() { IsReadOnly = true, FontFamily = new FontFamily("Consolas"),
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Height = 410 };
+    readonly CheckBox startup = new() { Content = "Start minimized with Windows" };
+    readonly CheckBox minimize = new() { Content = "Hide in the notification area when minimized", IsChecked = true };
+
+    Button ActionButton(string name, RoutedEventHandler handler, bool primary = false)
+    {
+        var b = new Button { Content = name, Margin = new Thickness(0,0,9,9) };
+        if (primary) b.Style = (Style)FindResource("Primary");
+        b.Click += handler;
+        return b;
+    }
+    static WrapPanel Buttons(params Button[] items)
+    {
+        var row = new WrapPanel();
+        foreach (var b in items) row.Children.Add(b);
+        return row;
+    }
+    void Page(string glyph, string title, string caption, UIElement body)
+    {
+        int i = tabs.Count;
+        var tab = new Button { HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0,0,0,6),
+            Padding = new Thickness(14,12,8,12), Content = new StackPanel { Orientation = Orientation.Horizontal,
+            Children = { new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16, Width = 30 },
+                new TextBlock { Text = title } } } };
+        tab.Click += (_, _) => Select(i);
+        tabs.Add((tab, title, caption));
+        Nav.Children.Add(tab);
+        Pages.Children.Add(body);
+    }
+    void Select(int selected)
+    {
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            tabs[i].Tab.Background = selected == i ? ColorOf("#203C40") : Brushes.Transparent;
+            tabs[i].Tab.Foreground = selected == i ? Mint : Muted;
+            Pages.Children[i].Visibility = selected == i ? Visibility.Visible : Visibility.Collapsed;
+        }
+        TitleText.Text = tabs[selected].Name;
+        Subtitle.Text = tabs[selected].Caption;
+        Scroll.ScrollToTop();
+        Preview();
+    }
+
+    Border Group(string title, params UIElement[] elements)
+    {
+        var grid = new UniformGrid { Columns = 2, Margin = new Thickness(0,6,-14,0) };
+        foreach (var element in elements) grid.Children.Add(element);
+        return PanelFor(new StackPanel { Children = { Label(title, 16, bold:true), grid } });
+    }
+    FrameworkElement Field(string path, string name, params string[] choices)
+    {
+        Control input;
+        if (choices.Length > 0)
+        {
+            var combo = new ComboBox { ItemsSource = choices, IsEditable = path == "connection.serial_port" };
+            input = combo;
+        }
+        else if (path.Contains("token") || path == "wifi.password") input = new PasswordBox();
+        else if (Node(defaults, path) is JsonValue v && v.TryGetValue<bool>(out _)) input = new CheckBox { Content = "Enabled" };
+        else input = new TextBox();
+        input.Height = 36;
+        input.Margin = new Thickness(0,5,0,0);
+        fields.Add(path, input);
+        return new StackPanel { Margin = new Thickness(0,10,14,0), Children = { Label(name,13,Muted), input } };
+    }
+
+    static readonly JsonNode defaults = JsonSerializer.SerializeToNode(new Settings(), Wire.Json)!;
+    static JsonNode? Node(JsonNode data, string path)
+    {
+        var node = data;
+        foreach (var key in path.Split('.')) node = node?[key];
+        return node;
+    }
+    string Value(string key) => fields[key] switch
+    {
+        PasswordBox p => p.Password,
+        ComboBox c => c.IsEditable ? c.Text.Trim() : c.SelectedItem?.ToString() ?? "",
+        CheckBox b => b.IsChecked == true ? "true" : "false",
+        TextBox t => t.Text.Trim(),
+        _ => ""
+    };
+    void Fill(Settings settings, string prefix = "")
+    {
+        var obj = JsonSerializer.SerializeToNode(settings, Wire.Json)!;
+        foreach (var (key, control) in fields.Where(x => x.Key.StartsWith(prefix)))
+        {
+            var value = Node(obj, key)?.ToString() ?? "";
+            switch (control)
+            {
+                case CheckBox b: b.IsChecked = bool.Parse(value); break;
+                case TextBox t: t.Text = value; break;
+                case PasswordBox p: p.Password = value; break;
+                case ComboBox c when c.IsEditable: c.Text = value; break;
+                case ComboBox c: c.SelectedItem = value == "" ? "device default" : value; break;
+            }
+        }
+        Preview();
+    }
+    Settings Read(params string[] sections)
+    {
+        var obj = JsonSerializer.SerializeToNode(saved, Wire.Json)!;
+        foreach (var key in fields.Keys)
+        {
+            var parts = key.Split('.');
+            if (sections.Length > 0 && !sections.Contains(parts[0])) continue;
+            var parent = Node(obj, key[..key.LastIndexOf('.')])!;
+            var raw = Value(key);
+            var baseline = Node(defaults, key);
+            if (key == "display.trend_seconds" && raw == "device default") parent[parts[^1]] = null;
+            else if (baseline == null || baseline.GetValueKind() == JsonValueKind.Number)
+            {
+                if (!int.TryParse(raw, out var n)) throw new InvalidDataException("Enter a whole number for " + key);
+                parent[parts[^1]] = n;
+            }
+            else if (fields[key] is CheckBox) parent[parts[^1]] = bool.Parse(raw);
+            else parent[parts[^1]] = raw;
+        }
+        var result = obj.Deserialize<Settings>(Wire.Json)!;
+        result.Validate();
+        return result;
+    }
+
+    void CreatePages()
+    {
+        Page("\uE80F","Overview","Live PC telemetry   /   Last 60 samples",Overview());
+        Page("\uE839","Connection","Choose the device and transport for telemetry.",new StackPanel { Children = {
+            Group("Device",Field("connection.mode","Transport","wifi_only","usb_preferred","usb_only"),
+                Field("esp32.ip","Device IP or hostname"),Field("connection.serial_port","USB port",["auto",..SerialPort.GetPortNames()]),
+                Field("protocol.stale_after_ms","Stale timeout (ms)")),
+            Group("Authentication",Field("security.telemetry_token","Telemetry and OTA token"),
+                Field("security.media_control_token","Media control token")),
+            Buttons(ActionButton("Generate tokens",Generate), ActionButton("Discover via mDNS", Discover), ActionButton("Enable Wi-Fi over USB", EnableWifi)),
+            Note("Tokens must match the firmware. New tokens take effect on the device after a USB flash. Auto detects CH340, CH9102 and CP210x bridges.")
+        } });
+        Page("\uE7F4","Display","Read the screen settings or apply your changes.",new StackPanel { Children = {
+            Buttons(ActionButton("Apply to CYD",Apply,true),ActionButton("Sync from CYD",Sync),ActionButton("Load profile",ImportProfile),ActionButton("Export profile",ExportProfile)),
+            Group("Appearance",Field("display.theme","Theme","cyberpunk","dark_neon","monochrome"),
+                Field("display.layout","Layout","balanced","performance","media"),
+                Field("display.brightness_mode","Brightness","auto","manual"),Field("display.manual_brightness","Manual level (20–100%)"),
+                Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion"),
+                Field("display.trend_seconds","Trend window (seconds)","device default","60","300")),
+            Group("Alert thresholds",Field("display.alert_thresholds.cpu_percent","CPU (%)"),
+                Field("display.alert_thresholds.gpu_percent","GPU (%)"),Field("display.alert_thresholds.memory_percent","Memory (%)"),
+                Field("display.alert_thresholds.gpu_temperature_c","GPU temperature (°C)")),
+            Group("Sleep schedule",Field("display.sleep.enabled","Scheduled sleep"),Field("display.sleep.start","Sleep (HH:mm)"),
+                Field("display.sleep.end","Wake (HH:mm)"))
+        } });
+        Page("\uE9D9","Sources","Configure the optional data sources.",new StackPanel { Children = {
+            Group("Hardware",Field("sensors.lhm_enabled","LibreHardwareMonitor"),Field("sensors.lhm_url","Sensor server URL")),
+            Group("Open-Meteo",Field("weather.enabled","Weather"),Field("weather.location","City, country"),
+                Field("weather.units","Temperature","celsius","fahrenheit"),Field("weather.refresh_minutes","Refresh interval (minutes)")),
+            Note("Windows supplies memory, CPU, network, disk and media data. NVIDIA readings use NVML. For other sensors, run LibreHardwareMonitor with its web server or WMI enabled.")
+        } });
+        Page("\uE950","Firmware","Build the current ESP32 firmware in a separate folder.", new StackPanel { Children = {
+            Buttons(ActionButton("Build",(_,_)=>Build("build"),true),ActionButton("Flash USB",(_,_)=>Build("usb")),ActionButton("Flash OTA",(_,_)=>Build("ota"))),
+            Group("Device Wi-Fi",Field("wifi.ssid","Network name"),Field("wifi.password","Password")),
+            Group("Clock",Field("time.ntp_server","NTP server"), Field("time.timezone","POSIX timezone"),
+                Field("time.gmt_offset_sec","UTC offset (seconds)"),Field("time.daylight_offset_sec","Daylight offset (seconds)")),
+            Note("Builds use the current form. Select a COM port for USB or an IP for OTA under Connection. Flashing replaces the device firmware. PlatformIO is required.")
+        } });
+        Page("\uE9F9","Activity","Device diagnostics and build output",new StackPanel { Children = {
+            logBox, Buttons(ActionButton("Clear",(_,_)=>logBox.Clear()), ActionButton("Copy log",(_,_)=>Clipboard.SetText(logBox.Text)))
+        } });
+        Page("\uE713","Preferences","CYD Stats v3   /   Windows",new StackPanel { Children = {
+            PanelFor(new StackPanel { Children = { startup, new Border{ Height=18 }, minimize } }),
+            Buttons(ActionButton("Import settings",Import),ActionButton("Open data folder",OpenFolder)),
+            Note("Save settings to apply preferences. Startup also starts the sender. Double-click the tray icon to restore the window. Closing the window exits the app."),
+            Note("Your local settings contain Wi-Fi credentials and tokens. Display profiles contain only screen preferences.")
+        } });
+        Select(0);
+    }
+    static TextBlock Note(string message)
+    {
+        var note = Label(message,13,Muted);
+        note.TextWrapping = TextWrapping.Wrap;
+        note.Margin = new Thickness(0,12,0,0);
+        return note;
+    }
+}
