@@ -2,15 +2,36 @@
 
 CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows PC dashboard. The .NET 10 WPF app sends hardware readings, media, album artwork and weather over USB or Wi-Fi using protocol 2.
 
-Open [CydStats.slnx](CydStats.slnx) or run `.\publish.ps1` from the repository root. The [desktop app](CydStats/), [CPU service](CpuService/) and [tests](CydStats.Tests/) share the solution. The [ESP32 firmware](src/) uses [PlatformIO](platformio.ini). See the [device guide](docs/device.md), [pin map](PINS.md) and [display design](DESIGN.md).
+## What changed in v3
 
-**Upgrading from the previous layout** — Exit the old tray app before launching `publish\CydStats.exe`. V3 keeps its existing settings and installed CPU service. If Windows startup was enabled, save Preferences from the new location to update the path. The [legacy Python client](legacy/python/README.md) remains available as a fallback.
+- **C# is now the primary Windows client.** The solution and publish script live at the repository root. The [Python client](legacy/python/README.md) remains available under `legacy/python/`.
+- **One sender per Windows session.** [Start in the tray at sign-in](#start-in-the-tray-at-windows-sign-in) to send telemetry automatically. Opening the app again restores the dashboard without interrupting the connection.
+- **Built-in CPU temperature monitoring.** LibreHardwareMonitor runs inside v3. An [optional Windows service](#cpu-temperature) provides automatic readings on systems that require administrator access.
+- **Existing protocol 2 displays remain compatible.** You can switch clients without reflashing. The updated firmware prompts appear the next time you flash the board.
+
+## Build and launch
+
+Use Windows x64 (Windows 10 build 19041 or newer), PowerShell and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Exit any running CYD Stats tray app and stop the Python sender before continuing. From the repository root, run
+
+```powershell
+.\publish.ps1
+.\publish\CydStats.exe
+```
+
+The script runs the tests, publishes the dashboard and optional CPU service, then runs an offline self-test. Both executables include the .NET runtime. If you already have the published files, open `CydStats.exe` directly.
+
+### Upgrading an existing installation
+
+| Previous client | What to do |
+| --- | --- |
+| Python | Disable the [old startup shortcut](#start-in-the-tray-at-windows-sign-in). Leave `config/settings.json` in the repository root for the first launch, or select **Preferences → Import settings**. |
+| v3 under `v3-c#\` | Launch `publish\CydStats.exe` from the new location. Your v3 settings and installed CPU service carry over. If you use Windows startup, confirm **Preferences → Start minimized with Windows** is checked and click **Save settings** to register the new path. |
 
 ## First launch
 
-1. Run `publish\CydStats.exe`. The self-contained build includes the .NET runtime. Build it with `./publish.ps1` from PowerShell if the executable is absent.
-2. On first launch inside the repository, v3 copies settings from `config/settings.json` if present. Otherwise use **Preferences → Import settings** or fill in **Connection**. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
-3. Stop the Python sender before starting v3. Both clients use the same serial port and Wi-Fi media callback port.
+1. In **Connection**, review the imported settings or enter the device details. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
+2. Select **USB preferred**, **USB only** or **Wi-Fi** to match your setup.
+3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware.
 4. Choose **Check device** to inspect protocol, firmware, heap, Wi-Fi signal and screen status. Wi-Fi status is public. A successful status request alone does not verify the telemetry token.
 5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
 6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
@@ -66,15 +87,16 @@ The app copies current firmware sources into `%LOCALAPPDATA%\CydStats\v3\firmwar
 
 ## Development
 
-Use Windows 10 build 19041 or newer, the .NET 10 SDK and PowerShell. From this directory run
+Open [CydStats.slnx](CydStats.slnx) to work on the [desktop app](CydStats/), [CPU service](CpuService/) and [tests](CydStats.Tests/). The [ESP32 firmware](src/) uses [PlatformIO](platformio.ini). See the [pin map](PINS.md) and [display design](DESIGN.md).
+
+To run the tests and launch the dashboard from source, exit the tray app and run
 
 ```powershell
 dotnet test CydStats.slnx -c Release
 dotnet run --project CydStats
-.\publish.ps1
 ```
 
-The publish script also looks for a user-local SDK under `%LOCALAPPDATA%\CydStatsDev\dotnet`. It runs the tests, publishes separate single-file Windows x64 executables for the dashboard and optional service, and runs the dashboard's offline `--self-test`. It does not install the service. Build output is ignored by Git.
+The [publish script](publish.ps1) checks for a user-local SDK under `%LOCALAPPDATA%\CydStatsDev\dotnet` before using `dotnet` from PATH. It leaves service installation to the user. Git ignores the generated `publish/` directory.
 
 With the service installed and v3 closed, verify three live measurements using `dotnet test CydStats.slnx -p:DefineConstants=VERIFY_SERVICE --filter LiveServiceReturnsValidCpuReadings`.
 
