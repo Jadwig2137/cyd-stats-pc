@@ -76,7 +76,7 @@ public sealed class DeviceRequests
     }
 }
 
-public sealed class Sender(Settings settings, Action<Live> update, Action<string> log)
+public sealed class Sender(Settings settings, Action<Live> update, Action<string> log, Func<double?> cpuTemperature)
 {
     public DeviceRequests Requests { get; } = new();
     public bool Matches(Settings other) => other.Connection.Mode == settings.Connection.Mode
@@ -158,18 +158,20 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 {
                     readings = await MonitorSensors.Read(http, settings.Sensors, t);
                     if (readings == new Readings())
-                        throw new IOException("No LibreHardwareMonitor readings via HTTP or WMI. Windows and NVML remain active.");
+                        throw new IOException("Optional HTTP/WMI readings unavailable. Built-in sensors remain active.");
                 }, TimeSpan.FromSeconds(5), ct));
             if (settings.Weather.Enabled)
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
             using var ticks = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            string? cached = null, lastError = null;
+            string? cached = null, lastError = null, confirmedCpuRoute = null;
             long check = 0;
             do
             {
                 await Requests.Process(link, ct);
-                var sample = hw.Poll(readings);
+                var localCpu = cpuTemperature();
+                if (localCpu == null) confirmedCpuRoute = null;
+                var sample = hw.Poll(readings.WithCpu(localCpu));
                 var song = track;
                 string? error = null;
                 long start = Environment.TickCount64;
@@ -179,6 +181,11 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     await link.Send(Op.Telemetry, Payload(sample, song.Song, weather, clock.Elapsed.TotalSeconds,
                         remote == null ? null : endpoint.CommandPort), ct);
                     latency = Environment.TickCount64 - start;
+                    if (localCpu is > 0 and <= 150 && confirmedCpuRoute != link.Route)
+                    {
+                        confirmedCpuRoute = link.Route;
+                        log($"CYD acknowledged telemetry with built-in CPU temperature {localCpu:0.0} °C over {link.Route}.");
+                    }
                     if (song.Cover != null && song.Song.ArtworkId is { } id)
                     {
                         if (Environment.TickCount64 >= check)

@@ -11,7 +11,11 @@ public record SystemStats(double? CpuPercent, double? CpuTemperatureC, double? M
     double? NetworkTxBytesPerSec, double? DiskReadBytesPerSec, double? DiskWriteBytesPerSec);
 public record Gpu(double? UtilizationPercent = null, double? TemperatureC = null, long? MemoryUsedBytes = null,
     long? MemoryTotalBytes = null, double? FanPercent = null, double? PowerWatts = null);
-public record Readings(double? CpuTemperature = null, Gpu? Graphics = null);
+public record Readings(double? CpuTemperature = null, Gpu? Graphics = null)
+{
+    public Readings WithCpu(double? local) => local is > 0 and <= 150
+        ? this with { CpuTemperature = local } : this;
+}
 public record Sample(SystemStats System, Gpu Gpu);
 
 public sealed class Hardware : IDisposable

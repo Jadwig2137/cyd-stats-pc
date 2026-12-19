@@ -3,6 +3,17 @@ namespace CydStats.Tests;
 public class CpuTests
 {
     [Fact]
+    public void EmbeddedReadingWinsWithoutDroppingExternalGpu()
+    {
+        var fallback = new Readings(46, new Gpu(15));
+        Assert.Equal(46, fallback.WithCpu(null).CpuTemperature);
+        Assert.Equal(46, fallback.WithCpu(0).CpuTemperature);
+        var result = fallback.WithCpu(52.5);
+        Assert.Equal(52.5, result.CpuTemperature);
+        Assert.Equal(15, result.Graphics!.UtilizationPercent);
+    }
+
+    [Fact]
     public void PackageAndDieTemperaturesTakePriority()
     {
         Assert.Equal(48, CpuThermometer.Select([("CPU CCD1 (Tdie)", 63), ("Core (Tctl/Tdie)", 48)]));

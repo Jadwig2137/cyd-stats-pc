@@ -157,10 +157,16 @@ public partial class MainWindow
                 Field("display.sleep.end","Wake (HH:mm)"))
         } });
         Page("\uE9D9","Sources","Configure the optional data sources.",new StackPanel { Children = {
-            Group("Hardware",Field("sensors.lhm_enabled","LibreHardwareMonitor"),Field("sensors.lhm_url","Sensor server URL")),
+            PanelFor(new StackPanel { Children = {
+                Label("Built-in CPU temperature", 16, bold:true),
+                Note("If Windows restricts CPU access, allow the v3 sensor reader for this session. Requires PawnIO."),
+                cpuSourceStatus,
+                Buttons(ActionButton("Enable CPU temperature", EnableTemperature, true))
+            }}),
+            Group("Optional external sensors",Field("sensors.lhm_enabled","LibreHardwareMonitor HTTP / WMI"),Field("sensors.lhm_url","Sensor server URL")),
             Group("Open-Meteo",Field("weather.enabled","Weather"),Field("weather.location","City, country"),
                 Field("weather.units","Temperature","celsius","fahrenheit"),Field("weather.refresh_minutes","Refresh interval (minutes)")),
-            Note("Windows supplies memory, CPU, network, disk and media data. NVIDIA readings use NVML. For other sensors, run LibreHardwareMonitor with its web server or WMI enabled.")
+            Note("The built-in CPU reader works independently of the external sensor setting. NVIDIA readings use NVML.")
         } });
         Page("\uE950","Firmware","Build the current ESP32 firmware in a separate folder.", new StackPanel { Children = {
             Buttons(ActionButton("Build",(_,_)=>Build("build"),true),ActionButton("Flash USB",(_,_)=>Build("usb")),ActionButton("Flash OTA",(_,_)=>Build("ota"))),
@@ -180,6 +186,14 @@ public partial class MainWindow
         } });
         Select(0);
     }
+    readonly TextBlock cpuSourceStatus = new() { Margin = new Thickness(0,12,0,12), Foreground = Mint };
+    void EnableTemperature(object sender, RoutedEventArgs e)
+    {
+        if (temperatures.Temperature != null) { Log("Built-in CPU temperature already active."); return; }
+        Log("Waiting for Windows approval for the CPU reader…");
+        _ = Task.Run(() => temperatures.Enable(lifetime.Token));
+    }
+
     static TextBlock Note(string message)
     {
         var note = Label(message,13,Muted);

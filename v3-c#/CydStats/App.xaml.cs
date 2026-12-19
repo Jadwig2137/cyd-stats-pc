@@ -5,6 +5,11 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--cpu-reader", var id])
+        {
+            Shutdown(CpuSource.RunReader(id));
+            return;
+        }
         if (!e.Args.Contains("--self-test"))
         {
             new MainWindow().Show();

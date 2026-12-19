@@ -11,6 +11,7 @@ public partial class MainWindow : Window
     CancellationTokenSource? active;
     Task? sender;
     Sender? runningSender;
+    readonly CpuSource temperatures;
     bool busy, closed, quitting;
     readonly CancellationTokenSource lifetime = new();
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -21,6 +22,7 @@ public partial class MainWindow : Window
 
     public MainWindow(bool previewOnly)
     {
+        temperatures = new CpuSource(Log);
         InitializeComponent();
         CreatePages();
         if (previewOnly)
@@ -45,6 +47,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { Log("Settings unavailable: " + ex.Message); }
         Fill(saved);
+        _ = Task.Run(() => temperatures.Monitor(lifetime.Token));
         _ = Task.Run(() => MonitorLocal(lifetime.Token));
         if (Environment.GetCommandLineArgs().Contains("--tray"))
             Loaded += (_,_) => { Hide(); Start(); };
@@ -59,7 +62,7 @@ public partial class MainWindow : Window
             do
             {
                 if (!await Dispatcher.InvokeAsync(() => active == null && IsVisible)) continue;
-                var sample = hardware.Poll(new());
+                var sample = hardware.Poll(new(temperatures.Temperature));
                 await Dispatcher.InvokeAsync(() =>
                 {
                     if (active == null && !quitting)
@@ -92,7 +95,7 @@ public partial class MainWindow : Window
         var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
-        }), Log);
+        }), Log, () => temperatures.Temperature);
         Toggle.Content = "Stop sender";
         Connection.Text = "Connecting";
         Log("Sender started.");

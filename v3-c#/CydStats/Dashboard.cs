@@ -127,6 +127,9 @@ public partial class MainWindow
         var s = l.Stats.System;
         var g = l.Stats.Gpu;
         cpu.Set(s.CpuPercent, Temp(s.CpuTemperatureC));
+        cpuSourceStatus.Text = temperatures.Temperature is double value
+            ? $"LibreHardwareMonitor · {value:0.0} °C" + (temperatures.ReadingElevated ? " · authorized reader" : "")
+            : "No built-in reading";
         gpu.Set(g.UtilizationPercent, Temp(g.TemperatureC) + "   " + Memory(g.MemoryUsedBytes,g.MemoryTotalBytes));
         ram.Set(s.MemoryPercent, Memory(s.MemoryUsedBytes,s.MemoryTotalBytes));
         network.Text = $"{Rate(s.NetworkRxBytesPerSec)} · {Rate(s.NetworkTxBytesPerSec)}";
