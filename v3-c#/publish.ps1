@@ -1,9 +1,11 @@
 $ErrorActionPreference = 'Stop'
+$sdk = Join-Path $env:LOCALAPPDATA 'CydStatsDev\dotnet\dotnet.exe'
+if (-not (Test-Path -LiteralPath $sdk)) { $sdk = 'dotnet' }
 Push-Location $PSScriptRoot
 try {
-    dotnet test CydStats.slnx -c Release
+    & $sdk test CydStats.slnx -c Release
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-    dotnet publish CydStats/CydStats.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+    & $sdk publish CydStats/CydStats.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
     $exe = Join-Path $PSScriptRoot 'publish/CydStats.exe'
     $process = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
