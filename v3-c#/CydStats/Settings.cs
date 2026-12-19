@@ -1,0 +1,182 @@
+global using System.IO;
+global using System.Net.Http;
+global using System.Text.Json;
+global using System.Text.Json.Nodes;
+global using System.Text;
+using System.Globalization;
+using System.Text.Json.Serialization;
+
+namespace CydStats;
+
+public static class Wire
+{
+    public static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        AllowTrailingCommas = true
+    };
+    public static byte[] Encode(object data) => JsonSerializer.SerializeToUtf8Bytes(data, Json);
+    public static T Parse<T>(string text) => JsonSerializer.Deserialize<T>(text, Json)
+        ?? throw new InvalidDataException("Expected a JSON object.");
+}
+
+public sealed class Settings
+{
+    public Wifi Wifi { get; set; } = new();
+    public Clock Time { get; set; } = new();
+    public Device Esp32 { get; set; } = new();
+    public Link Connection { get; set; } = new();
+    public Forecast Weather { get; set; } = new();
+    public Sensors Sensors { get; set; } = new();
+    public Display Display { get; set; } = new();
+    public Tokens Security { get; set; } = new();
+    public Protocol Protocol { get; set; } = new();
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+    public Settings Copy() => Wire.Parse<Settings>(JsonSerializer.Serialize(this, Wire.Json));
+    public void Validate()
+    {
+        if (Wifi is null || Time is null || Esp32 is null || Connection is null || Weather is null ||
+            Sensors is null || Display is null || Security is null || Protocol is null)
+            throw new InvalidDataException("A settings section is missing.");
+        Connection.Validate(Esp32.Ip);
+        Display.Validate();
+        if (Protocol.Version != 2 || Protocol.StaleAfterMs < 1000)
+            throw new InvalidDataException("Use protocol 2 with a timeout of at least 1000 ms.");
+        if (Weather.Units is not ("celsius" or "fahrenheit") || Weather.RefreshMinutes is < 1 or > 1440 ||
+            Weather.Enabled && string.IsNullOrWhiteSpace(Weather.Location))
+            throw new InvalidDataException("Check the weather location, units and refresh interval.");
+        if (Sensors.LhmEnabled && (!Uri.TryCreate(Sensors.LhmUrl, UriKind.Absolute, out var url)
+            || url.Scheme is not ("http" or "https")))
+            throw new InvalidDataException("Enter a valid sensor HTTP URL.");
+        foreach (var token in new[] { Security.TelemetryToken, Security.MediaControlToken })
+            if (token is null || token.Any(c => c <= 32 || c > 126))
+                throw new InvalidDataException("Tokens must use printable ASCII without spaces.");
+    }
+}
+
+public sealed class Wifi
+{
+    public string Ssid { get; set; } = "";
+    public string Password { get; set; } = "";
+}
+public sealed class Clock
+{
+    public string NtpServer { get; set; } = "pool.ntp.org";
+    public string Timezone { get; set; } = "CET-1CEST,M3.5.0,M10.5.0/3";
+    public int GmtOffsetSec { get; set; } = 3600;
+    public int DaylightOffsetSec { get; set; }
+}
+public sealed class Device { public string Ip { get; set; } = "192.168.1.22"; }
+public sealed class Link
+{
+    public string Mode { get; set; } = "wifi_only";
+    public string SerialPort { get; set; } = "auto";
+    public void Validate(string host)
+    {
+        if (Mode is not ("wifi_only" or "usb_only" or "usb_preferred") ||
+            Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4) ||
+            string.IsNullOrWhiteSpace(SerialPort) ||
+            !System.Text.RegularExpressions.Regex.IsMatch(SerialPort, @"^(auto|COM[0-9]+)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            throw new InvalidDataException("Check the device address, connection mode and COM port.");
+    }
+}
+public sealed class Forecast
+{
+    public bool Enabled { get; set; }
+    public string Location { get; set; } = "Warsaw, Poland";
+    public string Units { get; set; } = "celsius";
+    public int RefreshMinutes { get; set; } = 10;
+}
+public sealed class Sensors
+{
+    public bool LhmEnabled { get; set; } = true;
+    public string LhmUrl { get; set; } = "http://localhost:8085/data.json";
+}
+public sealed class Tokens
+{
+    public string TelemetryToken { get; set; } = "";
+    public string MediaControlToken { get; set; } = "";
+}
+public sealed class Protocol
+{
+    public int Version { get; set; } = 2;
+    public int StaleAfterMs { get; set; } = 5000;
+}
+public sealed class Display
+{
+    public string Theme { get; set; } = "cyberpunk";
+    public string Layout { get; set; } = "balanced";
+    public bool Animations { get; set; } = true;
+    public bool ReducedMotion { get; set; }
+    public string BrightnessMode { get; set; } = "auto";
+    public int ManualBrightness { get; set; } = 70;
+    public int? TrendSeconds { get; set; }
+    public Alerts AlertThresholds { get; set; } = new();
+    public Sleep Sleep { get; set; } = new();
+    public byte[] Payload()
+    {
+        Validate();
+        var body = JsonSerializer.SerializeToNode(this, Wire.Json)!.AsObject();
+        body["version"] = 2;
+        return Wire.Encode(body);
+    }
+    public void Validate()
+    {
+        if (Theme is not ("cyberpunk" or "dark_neon" or "monochrome") ||
+            Layout is not ("balanced" or "performance" or "media") ||
+            BrightnessMode is not ("auto" or "manual") || ManualBrightness is < 20 or > 100 ||
+            TrendSeconds is not (null or 60 or 300))
+            throw new InvalidDataException("Invalid display settings. Brightness must be 20–100%.");
+        if (AlertThresholds is not { CpuPercent: >= 1 and <= 100, GpuPercent: >= 1 and <= 100,
+            MemoryPercent: >= 1 and <= 100, GpuTemperatureC: >= 1 and <= 120 })
+            throw new InvalidDataException("Alerts require 1–100% and 1–120 °C.");
+        if (Sleep is null || !ValidTime(Sleep.Start) || !ValidTime(Sleep.End))
+            throw new InvalidDataException("Use HH:mm for sleep and wake times.");
+    }
+    static bool ValidTime(string s) => TimeOnly.TryParseExact(s, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+}
+public sealed class Alerts
+{
+    public int CpuPercent { get; set; } = 90;
+    public int GpuPercent { get; set; } = 90;
+    public int GpuTemperatureC { get; set; } = 75;
+    public int MemoryPercent { get; set; } = 90;
+}
+public sealed class Sleep
+{
+    public bool Enabled { get; set; }
+    public string Start { get; set; } = "23:00";
+    public string End { get; set; } = "07:00";
+}
+
+public static class Store
+{
+    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CydStats", "v3");
+    public static readonly string FileName = Path.Combine(Folder, "settings.json");
+    public static string? Repo()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "platformio.ini")) &&
+                File.Exists(Path.Combine(dir.FullName, "src", "main.ino"))) return dir.FullName;
+        return null;
+    }
+    public static Settings Load(string path)
+    {
+        var settings = Wire.Parse<Settings>(File.ReadAllText(path));
+        settings.Validate();
+        return settings;
+    }
+    public static void Save(Settings settings, string path)
+    {
+        settings.Validate();
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var temp = path + "." + Guid.NewGuid() + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(settings, new JsonSerializerOptions(Wire.Json) { WriteIndented = true }));
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
+    }
+}
