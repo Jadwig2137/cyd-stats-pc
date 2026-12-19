@@ -113,14 +113,24 @@ sealed class Nvidia : IDisposable
 
 public static class MonitorSensors
 {
-    public static async Task<Readings> Read(HttpClient http, Sensors options, CancellationToken ct)
+    public static async Task<Readings> Read(HttpClient http, Sensors options, CancellationToken ct,
+        Func<CancellationToken, Readings>? fallback = null)
     {
         try
         {
-            var tree = JsonNode.Parse(await http.GetStringAsync(options.LhmUrl, ct));
+            // Reserve part of the refresh deadline for WMI even if HTTP hangs.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(1200);
+            var tree = JsonNode.Parse(await http.GetStringAsync(options.LhmUrl, timeout.Token));
             if (tree != null && Parse(tree) is var values && values != new Readings()) return values;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException) { }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException) { }
+        ct.ThrowIfCancellationRequested();
+        return (fallback ?? ReadWmi)(ct);
+    }
+
+    static Readings ReadWmi(CancellationToken ct)
+    {
         foreach (var provider in new[] { "LibreHardwareMonitor", "OpenHardwareMonitor" })
         {
             ct.ThrowIfCancellationRequested();

@@ -74,7 +74,7 @@ public partial class MainWindow : Window
     {
         if (closed) return;
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(() => Log(text)); return; }
-        Status.Text = text;
+        if (!text.StartsWith("Sensors: ", StringComparison.Ordinal)) Status.Text = text;
         if (logBox.Text.Length > 80000) logBox.Text = logBox.Text[^40000..];
         logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\n");
         logBox.ScrollToEnd();

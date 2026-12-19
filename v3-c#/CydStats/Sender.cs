@@ -78,7 +78,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 if (label == "Media") track = new(new());
                 if (label == "Sensors") readings = new();
             }
-            await Task.Delay(failed ? TimeSpan.FromSeconds(label == "Weather" ? 60 : 5) : interval, ct);
+            var retry = label switch { "Weather" => 60, "Sensors" => 15, _ => 5 };
+            await Task.Delay(failed ? TimeSpan.FromSeconds(retry) : interval, ct);
         }
     }
 
@@ -111,7 +112,12 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             }
             jobs.Add(Refresh("Media", async t => track = await media.Now(t), TimeSpan.FromSeconds(2), ct));
             if (settings.Sensors.LhmEnabled)
-                jobs.Add(Refresh("Sensors", async t => readings = await MonitorSensors.Read(http, settings.Sensors, t), TimeSpan.FromSeconds(5), ct));
+                jobs.Add(Refresh("Sensors", async t =>
+                {
+                    readings = await MonitorSensors.Read(http, settings.Sensors, t);
+                    if (readings == new Readings())
+                        throw new IOException("No LibreHardwareMonitor readings via HTTP or WMI. Windows and NVML remain active.");
+                }, TimeSpan.FromSeconds(5), ct));
             if (settings.Weather.Enabled)
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));

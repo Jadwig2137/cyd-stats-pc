@@ -5,6 +5,28 @@ namespace CydStats.Tests;
 
 public class TelemetryTests
 {
+    sealed class SlowMonitor : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException();
+        }
+    }
+
+    [Fact]
+    public async Task SensorHttpTimeoutLeavesTimeForWmi()
+    {
+        using var http = new HttpClient(new SlowMonitor());
+        using var deadline = new CancellationTokenSource(2500);
+        var readings = await MonitorSensors.Read(http, new(), deadline.Token, t =>
+        {
+            t.ThrowIfCancellationRequested();
+            return new Readings(46);
+        });
+        Assert.Equal(46, readings.CpuTemperature);
+    }
+
     [Theory]
     [InlineData("Mötley Crüe – déjà vu", "Mötley Crüe - déjà vu")]
     [InlineData("Żółć gęślą jaźń", "Żółć gęślą jaźń")]
