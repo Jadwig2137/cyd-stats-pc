@@ -6,6 +6,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using System.Text.RegularExpressions;
+using Lucene.Net.Analysis.Ja;
+using Lucene.Net.Analysis.TokenAttributes;
 
 namespace CydStats;
 
@@ -87,6 +90,19 @@ public sealed class Media
     {
         var text = (value ?? "").Normalize().Replace('–', '-').Replace('—', '-').Replace('’', '\'')
             .Replace('“', '"').Replace('”', '"').Replace("…", "...");
+        text = Regex.Replace(text, @"[\u3005\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+", match =>
+        {
+            using var input = new StringReader(match.Value.Normalize(NormalizationForm.FormKC));
+            using var tokenizer = new JapaneseTokenizer(input, null, true, JapaneseTokenizerMode.NORMAL);
+            using var filter = new JapaneseReadingFormFilter(tokenizer, true);
+            var term = filter.AddAttribute<ICharTermAttribute>();
+            var words = new List<string>();
+            filter.Reset();
+            while (filter.IncrementToken()) words.Add(term.ToString()!);
+            filter.End();
+            return string.Join(" ", words);
+        });
+        text = Regex.Replace(text, @"\s+", " ");
         return new string(text.Take(180).Select(c => char.IsWhiteSpace(c) ? ' ' : c is >= ' ' and <= '\u017f' ? c : '?').ToArray()).Trim();
     }
 

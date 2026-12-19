@@ -5,6 +5,20 @@ namespace CydStats.Tests;
 
 public class TelemetryTests
 {
+    [Theory]
+    [InlineData("Mötley Crüe – déjà vu", "Mötley Crüe - déjà vu")]
+    [InlineData("Żółć gęślą jaźń", "Żółć gęślą jaźń")]
+    [InlineData("Line 1\r\nLine\t2", "Line 1 Line 2")]
+    [InlineData("Song ♫", "Song ?")]
+    public void NormalizesForDisplayFonts(string title, string expected) => Assert.Equal(expected, Media.Text(title));
+
+    [Fact]
+    public void RomanizesJapanese()
+    {
+        Assert.Contains("yoru", Media.Text("夜に駆ける"));
+        Assert.DoesNotContain("?", Media.Text("ｱｲﾄﾞﾙ"));
+    }
+
     [Fact]
     public void LiveWindowsSampleProducesFirmwareFields()
     {

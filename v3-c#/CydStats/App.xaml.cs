@@ -17,7 +17,8 @@ public partial class App : Application
             var sample = hardware.Poll(new());
             var packet = Sender.Payload(sample, new(), new(), 0, false);
             var frame = new Frame(Op.Telemetry, 1, packet).Encode();
-            if (Frame.Take([..frame])?.Type != Op.Telemetry || sample.System.MemoryTotalBytes is not > 0)
+            if (Frame.Take([..frame])?.Type != Op.Telemetry || sample.System.MemoryTotalBytes is not > 0
+                || !Media.Text("夜に駆ける").Contains("yoru"))
                 throw new InvalidDataException("Local telemetry check failed.");
             window.Tray.Dispose();
             Shutdown(0);
