@@ -1,0 +1,96 @@
+using System.Diagnostics;
+
+namespace CydStats;
+
+public static class Firmware
+{
+    static string Literal(string value)
+    {
+        if (value == null || value.Contains('\0')) throw new InvalidDataException("Invalid firmware string.");
+        var literal = new StringBuilder("\"");
+        foreach (byte b in Encoding.UTF8.GetBytes(value))
+        {
+            if (b is >= 32 and < 127 && b != '"' && b != '\\' && b != '?') literal.Append((char)b);
+            else literal.Append('\\').Append(Convert.ToString(b, 8).PadLeft(3, '0'));
+        }
+        return literal.Append('"').ToString();
+    }
+
+    public static string Header(Settings s)
+    {
+        s.Validate();
+        return $$"""
+            #pragma once
+            const char *ssid = {{Literal(s.Wifi.Ssid)}};
+            const char *password = {{Literal(s.Wifi.Password)}};
+            const char *ntpServer = {{Literal(s.Time.NtpServer)}};
+            #define CYD_TIMEZONE_RULE {{Literal(s.Time.Timezone)}}
+            const long gmtOffset_sec = {{s.Time.GmtOffsetSec}};
+            const int daylightOffset_sec = {{s.Time.DaylightOffsetSec}};
+            const int telemetryProtocolVersion = 2;
+            const uint32_t telemetryStaleAfterMs = {{s.Protocol.StaleAfterMs}};
+            const char *telemetryToken = {{Literal(s.Security.TelemetryToken)}};
+            const char *mediaControlToken = {{Literal(s.Security.MediaControlToken)}};
+            #define CYD_DEFAULT_TRANSPORT_MODE {{Literal(s.Connection.Mode)}}
+            """;
+    }
+
+    public static string Stage(Settings s, string repo, string target)
+    {
+        var header = Header(s);
+        var src = Directory.CreateDirectory(Path.Combine(target, "src")).FullName;
+        foreach (var name in new[] { "main.ino", "render_scheduler.h", "ui_fonts.h" })
+            File.Copy(Path.Combine(repo, "src", name), Path.Combine(src, name), true);
+        File.Copy(Path.Combine(repo, "platformio.ini"), Path.Combine(target, "platformio.ini"), true);
+        var config = Path.Combine(src, "config.local.h");
+        File.WriteAllText(config, header);
+        return config;
+    }
+
+    public static async Task Run(Settings s, string repo, string action, Action<string> log, CancellationToken ct)
+    {
+        if (action is not ("build" or "usb" or "ota")) throw new ArgumentException("Unknown build action");
+        if (action != "build" && string.IsNullOrWhiteSpace(s.Security.TelemetryToken))
+            throw new InvalidDataException("Set a telemetry token before flashing.");
+        if (action == "usb" && s.Connection.SerialPort == "auto")
+            throw new InvalidDataException("Select the target COM port before flashing.");
+        var target = Path.Combine(Store.Folder, "firmware");
+        var python = Path.Combine(repo, ".venv", "Scripts", "platformio.exe");
+        var start = new ProcessStartInfo(File.Exists(python) ? python : "platformio.exe")
+        {
+            WorkingDirectory = target, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        if (Directory.Exists(Path.Combine(repo, ".pio-core")))
+            start.Environment["PLATFORMIO_CORE_DIR"] = Path.Combine(repo, ".pio-core");
+        foreach (var arg in new[] { "run", "-e", action == "ota" ? "cyd-2432s028-ota" : "cyd-2432s028" })
+            start.ArgumentList.Add(arg);
+        if (action != "build")
+            foreach (var arg in new[] { "-t", "upload", "--upload-port", action == "ota" ? s.Esp32.Ip : s.Connection.SerialPort })
+                start.ArgumentList.Add(arg);
+        if (action == "ota") start.Environment["PLATFORMIO_UPLOAD_FLAGS"] = "--auth=" + s.Security.TelemetryToken;
+        var config = Stage(s, repo, target);
+        try
+        {
+            using var process = new Process { StartInfo = start };
+            void Output(object sender, DataReceivedEventArgs e)
+            {
+                if (e.Data is not { } line) return;
+                foreach (var secret in new[] { s.Wifi.Password, s.Security.TelemetryToken, s.Security.MediaControlToken })
+                    if (!string.IsNullOrEmpty(secret)) line = line.Replace(secret, "***");
+                log(line);
+            }
+            process.OutputDataReceived += Output;
+            process.ErrorDataReceived += Output;
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            using var registration = ct.Register(() => { if (!process.HasExited) process.Kill(true); });
+            await process.WaitForExitAsync();
+            ct.ThrowIfCancellationRequested();
+            if (process.ExitCode != 0) throw new IOException("PlatformIO failed. Check the activity log.");
+            log("Firmware ready in " + Path.Combine(target, ".pio", "build"));
+        }
+        finally { File.Delete(config); }
+    }
+}
