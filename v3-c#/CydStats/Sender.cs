@@ -1,0 +1,165 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+
+namespace CydStats;
+
+public static class Weather
+{
+    public static async Task<JsonObject> Get(HttpClient http, Forecast f, CancellationToken ct)
+    {
+        var name = Uri.EscapeDataString(f.Location.Split(',')[0].Trim());
+        var locations = JsonNode.Parse(await http.GetStringAsync(
+            $"https://geocoding-api.open-meteo.com/v1/search?name={name}&count=10&language=en", ct))?["results"]?.AsArray();
+        if (locations == null || locations.Count == 0) throw new InvalidDataException("Weather location not found.");
+        var country = f.Location.Split(',').Last().Trim();
+        var place = locations.FirstOrDefault(x => string.Equals((string?)x?["country"], country, StringComparison.OrdinalIgnoreCase)) ?? locations[0]!;
+        string url = $"https://api.open-meteo.com/v1/forecast?latitude={place["latitude"]}&longitude={place["longitude"]}" +
+            "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&temperature_unit=" + f.Units;
+        var current = JsonNode.Parse(await http.GetStringAsync(url, ct))!["current"]!;
+        int code = (int)current["weather_code"]!;
+        return new JsonObject
+        {
+            ["temperature"] = current["temperature_2m"]?.DeepClone(),
+            ["apparent_temperature"] = current["apparent_temperature"]?.DeepClone(),
+            ["wind_kmh"] = current["wind_speed_10m"]?.DeepClone(),
+            ["is_day"] = (int?)current["is_day"] == 1, ["units"] = f.Units,
+            ["location"] = Media.Text($"{place["name"]}, {place["country"]}"),
+            ["weather_code"] = code,
+            ["description"] = code switch
+            {
+                0 => "Clear", 1 => "Mostly clear", 2 => "Partly cloudy", 3 => "Overcast",
+                45 or 48 => "Fog", >= 51 and <= 57 => "Drizzle", >= 61 and <= 67 => "Rain",
+                >= 71 and <= 77 or 85 or 86 => "Snow", >= 80 and <= 82 => "Showers",
+                >= 95 => "Thunderstorm", _ => "Weather"
+            }
+        };
+    }
+}
+
+public record Live(Sample Stats, Track Track, JsonObject Weather, string Route, long Latency, string? Error);
+
+public sealed class Sender(Settings settings, Action<Live> update, Action<string> log)
+{
+    volatile Readings readings = new();
+    volatile Track track = new(new());
+    volatile JsonObject weather = new();
+    readonly Media media = new();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+
+    public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, bool commands)
+    {
+        // With no explicit host the firmware uses the request's source IP.
+        var data = new
+        {
+            version = 2, sent_at = DateTime.UtcNow, uptime_ms = Environment.TickCount64,
+            sender = new { hostname = Environment.MachineName, uptime_s = uptime,
+                media_command_port = commands ? (int?)Remote.Port : null, media_command_path = "/media/command" },
+            sample.System, sample.Gpu, media, weather
+        };
+        return Wire.Encode(data);
+    }
+
+    async Task Refresh(string label, Func<CancellationToken, Task> action, TimeSpan interval, CancellationToken ct)
+    {
+        bool failed = false;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(label == "Weather" ? 8000 : 2500);
+                await action(timeout.Token);
+                failed = false;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                if (!failed) log(label + ": " + ex.Message);
+                failed = true;
+                if (label == "Media") track = new(new());
+                if (label == "Sensors") readings = new();
+            }
+            await Task.Delay(failed ? TimeSpan.FromSeconds(label == "Weather" ? 60 : 5) : interval, ct);
+        }
+    }
+
+    async Task Execute(string command)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(2000);
+            await media.Command(command, timeout.Token);
+        }
+        catch (Exception ex) { log("Media command: " + ex.Message); }
+    }
+
+    public async Task Run(CancellationToken cancellation)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var ct = lifetime.Token;
+        using var http = new HttpClient();
+        using var hw = new Hardware();
+        using var link = new Transport(settings, cmd => _ = Execute(cmd));
+        WebApplication? remote = null;
+        var jobs = new List<Task>();
+        try
+        {
+            if (settings.Connection.Mode != "usb_only" && settings.Security.MediaControlToken.Length > 0)
+            {
+                try { remote = await Remote.Start(media, settings.Security.MediaControlToken, ct); }
+                catch (Exception ex) { log("Wi-Fi media controls unavailable: " + ex.Message); }
+            }
+            jobs.Add(Refresh("Media", async t => track = await media.Now(t), TimeSpan.FromSeconds(2), ct));
+            if (settings.Sensors.LhmEnabled)
+                jobs.Add(Refresh("Sensors", async t => readings = await MonitorSensors.Read(http, settings.Sensors, t), TimeSpan.FromSeconds(5), ct));
+            if (settings.Weather.Enabled)
+                jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
+                    TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
+            using var ticks = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            string? cached = null, lastError = null;
+            long check = 0;
+            do
+            {
+                var sample = hw.Poll(readings);
+                var song = track;
+                string? error = null;
+                long start = Environment.TickCount64;
+                long latency = 0;
+                try
+                {
+                    await link.Send(Op.Telemetry, Payload(sample, song.Song, weather, clock.Elapsed.TotalSeconds, remote != null), ct);
+                    latency = Environment.TickCount64 - start;
+                    if (song.Cover != null && song.Song.ArtworkId is { } id)
+                    {
+                        if (Environment.TickCount64 >= check)
+                        {
+                            check = Environment.TickCount64 + 60000;
+                            cached = (string?)(await link.Status(ct))["cached_artwork_id"];
+                        }
+                        if (cached != id)
+                        {
+                            await link.Send(Op.Artwork, song.Cover, ct, id);
+                            cached = id;
+                        }
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    error = ex.Message;
+                    if (error != lastError) log("Device: " + error);
+                }
+                lastError = error;
+                update(new(sample, song, weather, link.Route, latency, error));
+            } while (await ticks.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            lifetime.Cancel();
+            if (remote != null) await remote.DisposeAsync();
+            try { await Task.WhenAll(jobs); }
+            catch (OperationCanceledException) { }
+        }
+    }
+}

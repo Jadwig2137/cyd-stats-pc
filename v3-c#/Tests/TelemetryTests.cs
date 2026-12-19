@@ -1,0 +1,50 @@
+using System.Text.Json.Nodes;
+using System.Windows.Media.Imaging;
+
+namespace CydStats.Tests;
+
+public class TelemetryTests
+{
+    [Fact]
+    public void LiveWindowsSampleProducesFirmwareFields()
+    {
+        using var hw = new Hardware();
+        var sample = hw.Poll(new(50));
+        var json = JsonNode.Parse(Sender.Payload(sample, new Song(PositionS: 45), new(), 1, true))!;
+        Assert.Equal(2, (int)json["version"]!);
+        Assert.True((long)json["system"]!["memory_total_bytes"]! > 0);
+        Assert.Equal(50, (double)json["system"]!["cpu_temperature_c"]!);
+        Assert.True(json["gpu"]!.AsObject().ContainsKey("utilization_percent"));
+        Assert.Equal(45, (double)json["media"]!["position_s"]!);
+        Assert.Equal(8765, (int)json["sender"]!["media_command_port"]!);
+    }
+
+    [Fact]
+    public void ParsesLocalizedLhmSensors()
+    {
+        var values = MonitorSensors.Parse(JsonNode.Parse("""
+            {"Children":[{"Text":"CPU Package","Value":"46,5 °C"},
+              {"Text":"GPU","Children":[{"Text":"Load","Children":[{"Text":"GPU Core","Value":"48 %"}]},
+              {"Text":"GPU Memory Used","Value":"1024 MB"}]}]}
+            """)!);
+        Assert.Equal(46.5, values.CpuTemperature);
+        Assert.Equal(48, values.Graphics!.UtilizationPercent);
+        Assert.Equal(1073741824L, values.Graphics.MemoryUsedBytes);
+    }
+
+    [Fact]
+    public void CoverIsSmallSquareJpeg()
+    {
+        var source = BitmapSource.Create(320, 180, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, new byte[320*180*3], 960);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(source));
+        using var stream = new MemoryStream();
+        png.Save(stream);
+        stream.Position = 0;
+        var jpeg = Media.Artwork(stream);
+        Assert.InRange(jpeg.Length, 2, 24576);
+        var image = new JpegBitmapDecoder(new MemoryStream(jpeg), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+        Assert.Equal(112, image.PixelWidth);
+        Assert.Equal(112, image.PixelHeight);
+    }
+}
