@@ -10,6 +10,7 @@ public partial class MainWindow : Window
     Settings saved = new();
     CancellationTokenSource? active;
     Task? sender;
+    Sender? runningSender;
     bool busy, closed, quitting;
     readonly CancellationTokenSource lifetime = new();
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -88,7 +89,7 @@ public partial class MainWindow : Window
             return;
         }
         var owner = active = new CancellationTokenSource();
-        var service = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
+        var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
         }), Log);
@@ -107,6 +108,8 @@ public partial class MainWindow : Window
     }
     void ResetSender()
     {
+        runningSender?.Requests.Stop();
+        runningSender = null;
         active?.Dispose();
         active = null;
         sender = null;
@@ -125,7 +128,7 @@ public partial class MainWindow : Window
         if (active == owner) ResetSender();
     }
 
-    async Task Operation(Func<CancellationToken, Task> work, bool resume = true)
+    async Task Operation(Func<CancellationToken, Task> work, bool resume = true, bool keepConnection = false)
     {
         if (busy || quitting) return;
         busy = true;
@@ -134,7 +137,7 @@ public partial class MainWindow : Window
         Toggle.IsEnabled = false;
         try
         {
-            await Stop();
+            if (!keepConnection) await Stop();
             await work(lifetime.Token);
         }
         catch (Exception ex)
@@ -182,20 +185,28 @@ public partial class MainWindow : Window
     });
 
     Settings DeviceSettings() => Read("connection", "security", "esp32");
-    static async Task<JsonObject> Query(Settings s, CancellationToken ct)
+    async Task<JsonObject> Query(Settings s, CancellationToken ct, Display? display = null)
     {
-        using var link = new Transport(s, _ => { });
-        return await link.Status(ct);
+        if (runningSender is { } live && live.Matches(s))
+            return await live.Requests.Submit(display, ct);
+        await Stop();
+        return await Task.Run(async () =>
+        {
+            using var link = new Transport(s, _ => { });
+            if (display == null) return await link.Status(ct);
+            await link.Send(Op.Display, display.Payload(), ct);
+            return new JsonObject();
+        }, ct);
     }
     async void Check(object sender, RoutedEventArgs e) => await Operation(async ct =>
     {
         var s = DeviceSettings();
         Log("Checking device…");
-        var status = await Task.Run(() => Query(s, ct), ct);
+        var status = await Query(s, ct);
         Select(5);
         Log(status.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         Log($"Connected to {status["model"]}   ·   Firmware {status["firmware"]}   ·   {status["free_heap"]} bytes free");
-    });
+    }, keepConnection: true);
     async void Discover(object sender, RoutedEventArgs e) => await Operation(async ct =>
     {
         var s = saved.Copy();
@@ -220,27 +231,23 @@ public partial class MainWindow : Window
     async void Sync(object sender, RoutedEventArgs e) => await Operation(async ct =>
     {
         var s = DeviceSettings();
-        var status = await Task.Run(() => Query(s, ct), ct);
+        var status = await Query(s, ct);
         var next = saved.Copy();
         next.Display = status["display"]?.Deserialize<Display>(Wire.Json)
             ?? throw new InvalidDataException("Device did not provide display settings.");
         Persist(next);
         Fill(next, "display.");
         Log("Synced display settings from the CYD.");
-    });
+    }, keepConnection: true);
     async void Apply(object sender, RoutedEventArgs e) => await Operation(async ct =>
     {
         var s = Read("connection","esp32","security","display");
-        await Task.Run(async () =>
-        {
-            using var link = new Transport(s, _ => { });
-            await link.Send(Op.Display, s.Display.Payload(), ct);
-        }, ct);
+        await Query(s, ct, s.Display);
         var next = saved.Copy();
         next.Display = s.Display;
         Persist(next);
         Log("Display settings applied and saved.");
-    });
+    }, keepConnection: true);
     void Generate(object sender, RoutedEventArgs e)
     {
         foreach (var name in new[] { "security.telemetry_token", "security.media_control_token" })

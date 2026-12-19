@@ -3,6 +3,42 @@ namespace CydStats.Tests;
 
 public class TransportTests
 {
+    sealed class ConnectedBoard : IUsb
+    {
+        public string Port => "COM3";
+        public List<Op> Calls = [];
+        public byte[] Request(Op type, byte[] data, CancellationToken ct)
+        {
+            Calls.Add(type);
+            return type == Op.StatusRequest ? """{"device":"CYD","protocol":2}"""u8.ToArray() : [];
+        }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task DiagnosticsAndDisplayWritesReuseTheStreamingPort()
+    {
+        var board = new ConnectedBoard();
+        var s = new Settings();
+        s.Connection.Mode = "usb_only";
+        int opens = 0;
+        using var transport = new Transport(s, _ => { }, factory: _ => { opens++; return board; });
+        var requests = new DeviceRequests();
+        await transport.Send(Op.Telemetry, [], default);
+        var status = requests.Submit(null, default);
+        var write = requests.Submit(new Display(), default);
+        await requests.Process(transport, default);
+        Assert.Equal("CYD", (string?)(await status)["device"]);
+        await requests.Process(transport, default);
+        await write;
+        await transport.Send(Op.Telemetry, [], default);
+        Assert.Equal(1, opens);
+        Assert.Equal([Op.Telemetry, Op.StatusRequest, Op.Display, Op.Telemetry], board.Calls);
+        var pending = requests.Submit(null, default);
+        requests.Stop();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+    }
+
     sealed class FirmwareStub : HttpMessageHandler
     {
         public readonly List<string> Calls = [];

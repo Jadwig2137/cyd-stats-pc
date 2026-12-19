@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 
 namespace CydStats;
@@ -38,8 +39,49 @@ public static class Weather
 
 public record Live(Sample Stats, Track Track, JsonObject Weather, string Route, long Latency, string? Error);
 
+// All device operations run on the sender loop so USB framing has one reader.
+public sealed class DeviceRequests
+{
+    record Request(Display? Display, TaskCompletionSource<JsonObject> Completion);
+    readonly Channel<Request> pending = Channel.CreateUnbounded<Request>();
+
+    public Task<JsonObject> Submit(Display? display, CancellationToken ct)
+    {
+        var result = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!pending.Writer.TryWrite(new(display, result)))
+            throw new IOException("Sender stopped.");
+        return result.Task.WaitAsync(ct);
+    }
+
+    public async Task Process(Transport link, CancellationToken ct)
+    {
+        if (!pending.Reader.TryRead(out var request)) return;
+        try
+        {
+            if (request.Display == null)
+                request.Completion.TrySetResult(await link.Status(ct));
+            else
+            {
+                await link.Send(Op.Display, request.Display.Payload(), ct);
+                request.Completion.TrySetResult(new());
+            }
+        }
+        catch (Exception ex) { request.Completion.TrySetException(ex); }
+    }
+
+    public void Stop()
+    {
+        pending.Writer.TryComplete();
+        while (pending.Reader.TryRead(out var request)) request.Completion.TrySetCanceled();
+    }
+}
+
 public sealed class Sender(Settings settings, Action<Live> update, Action<string> log)
 {
+    public DeviceRequests Requests { get; } = new();
+    public bool Matches(Settings other) => other.Connection.Mode == settings.Connection.Mode
+        && other.Connection.SerialPort == settings.Connection.SerialPort && other.Esp32.Ip == settings.Esp32.Ip
+        && other.Security.TelemetryToken == settings.Security.TelemetryToken;
     volatile Readings readings = new();
     volatile Track track = new(new());
     volatile JsonObject weather = new();
@@ -126,6 +168,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             long check = 0;
             do
             {
+                await Requests.Process(link, ct);
                 var sample = hw.Poll(readings);
                 var song = track;
                 string? error = null;
@@ -162,6 +205,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         finally
         {
+            Requests.Stop();
             lifetime.Cancel();
             if (remote != null) await remote.DisposeAsync();
             try { await Task.WhenAll(jobs); }
