@@ -88,7 +88,7 @@ public partial class MainWindow
         previewBody.Margin = new Thickness(0,12,0,12);
         previewBody.TextWrapping = TextWrapping.Wrap;
         previewBody.MaxHeight = 75;
-        var hint = Label("Start the sender to see this PC’s live readings.", 13, Muted);
+        var hint = Label("Local readings update every second. Start the sender to share them with your CYD.", 13, Muted);
         hint.TextWrapping = TextWrapping.Wrap;
         return new StackPanel { Children = {
             Columns(cpu.View, gpu.View, ram.View),
@@ -131,9 +131,9 @@ public partial class MainWindow
         ram.Set(s.MemoryPercent, Memory(s.MemoryUsedBytes,s.MemoryTotalBytes));
         network.Text = $"{Rate(s.NetworkRxBytesPerSec)} / {Rate(s.NetworkTxBytesPerSec)}B/s";
         disk.Text = $"{Rate(s.DiskReadBytesPerSec)} / {Rate(s.DiskWriteBytesPerSec)}B/s";
-        latency.Text = l.Error == null ? $"{l.Latency} ms" : "Retrying";
-        Connection.Text = l.Error == null ? l.Route : "Reconnecting";
-        Dot.Fill = l.Error == null ? Mint : ColorOf("#FFB77D");
+        latency.Text = active == null ? "—" : l.Error == null ? $"{l.Latency} ms" : "Retrying";
+        Connection.Text = active == null ? "Sender off" : l.Error == null ? l.Route : "Reconnecting";
+        Dot.Fill = active == null ? Muted : l.Error == null ? Mint : ColorOf("#FFB77D");
         Tray.ToolTipText = $"CYD Stats   CPU {Pct(s.CpuPercent)}   GPU {Pct(g.UtilizationPercent)}   RAM {Pct(s.MemoryPercent)}";
         var song = l.Track.Song;
         trackTitle.Text = song.Title.Length > 0 ? song.Title : "No active session";

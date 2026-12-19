@@ -50,11 +50,51 @@
    <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
   <Style TargetType="ComboBox">
-   <Setter Property="Padding" Value="9,7"/><Setter Property="Foreground" Value="#152239"/>
+   <Setter Property="Padding" Value="9,7"/><Setter Property="Foreground" Value="#F3F6FB"/>
    <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="ItemContainerStyle">
+    <Setter.Value><Style TargetType="ComboBoxItem">
+     <Setter Property="Template">
+      <Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+       <Border Background="{TemplateBinding Background}" Padding="10,8">
+        <ContentPresenter TextElement.Foreground="White"/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="#345268"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value>
+     </Setter>
+    </Style></Setter.Value>
+   </Setter>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="ComboBox">
+     <Grid>
+      <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+       <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+        <Border Background="#101721" BorderThickness="1" BorderBrush="#334156">
+         <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10" Stroke="#A3AFC3" StrokeThickness="1.5" Data="M0,0 L5,5 10,0"/>
+        </Border>
+       </ControlTemplate></ToggleButton.Template>
+      </ToggleButton>
+      <ContentPresenter x:Name="Value" Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center" Margin="10,0,30,0" IsHitTestVisible="False"/>
+      <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="1,1,30,1" BorderThickness="0" Padding="9,0"/>
+      <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True">
+       <Border Background="#1E293A" BorderBrush="#43526B" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+        <ScrollViewer MaxHeight="240"><ItemsPresenter/></ScrollViewer>
+       </Border>
+      </Popup>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsEditable" Value="True">
+       <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+       <Setter TargetName="Value" Property="Visibility" Value="Collapsed"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
   </Style>
  </Window.Resources>
- <Grid>
+ <Grid Background="#10141C">
   <Grid.ColumnDefinitions><ColumnDefinition Width="194"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Border Background="#161D28" BorderThickness="0,0,1,0" BorderBrush="#243041">
    <DockPanel Margin="14,28,14,20">

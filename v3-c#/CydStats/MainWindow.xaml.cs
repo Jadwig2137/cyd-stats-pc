@@ -44,8 +44,30 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { Log("Settings unavailable: " + ex.Message); }
         Fill(saved);
+        _ = Task.Run(() => MonitorLocal(lifetime.Token));
         if (Environment.GetCommandLineArgs().Contains("--tray"))
             Loaded += (_,_) => { Hide(); Start(); };
+    }
+
+    async Task MonitorLocal(CancellationToken ct)
+    {
+        try
+        {
+            using var hardware = new Hardware();
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            do
+            {
+                if (!await Dispatcher.InvokeAsync(() => active == null && IsVisible)) continue;
+                var sample = hardware.Poll(new());
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (active == null && !quitting)
+                        UpdateLive(new(sample, new Track(new()), new(), "", 0, null));
+                });
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log("Local monitor: " + ex.Message); }
     }
 
     void Log(string text)
