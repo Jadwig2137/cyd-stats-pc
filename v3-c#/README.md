@@ -11,7 +11,15 @@ A Windows x64 WPF client built with .NET 10 for the CYD-2432S028 and its existin
 5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
 6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
 
-Minimize to the tray and double-click its icon to restore the window. Closing the window exits. Automatic startup is optional under **Preferences** and starts the sender. Save preferences after moving the executable to update its startup path.
+## Start in the tray at Windows sign-in
+
+Choose **Preferences → Start minimized with Windows** and **Save settings**. At the next sign-in, Windows runs the saved executable with `--tray`. V3 hides the dashboard and starts telemetry using the saved connection and tokens. Double-click the tray icon to restore the dashboard. Closing the window exits the app. **Hide in the notification area when minimized** controls manual minimization separately.
+
+The sign-in command belongs to the current Windows user. It is stored as **CYD Stats v3** in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the executable, open it from its new folder and save Preferences again. The CPU service operates separately and does not launch the sender.
+
+When migrating from Python, move any `send_stats.exe.lnk` shortcut out of the user's Startup folder (`shell:startup`) before enabling v3. A convenient backup location is `%LOCALAPPDATA%\CydStats\v3\DisabledStartup`. To switch back, clear **Start minimized with Windows**, save, exit v3 and restore the old shortcut. Keep only one sender enabled to avoid competing for the serial port.
+
+To test without signing out, exit v3, then run `& '.\publish\CydStats.exe' --tray` from this directory. The dashboard should remain hidden. Restore it from the tray and verify the active transport and **Stop sender** button. On Wi-Fi-enabled boards, check that `/status` reports `stale: false` and the expected `active_transport`.
 
 ## Device and data sources
 
