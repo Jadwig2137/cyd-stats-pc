@@ -2,6 +2,14 @@ namespace CydStats;
 
 public partial class App : Application
 {
+    DesktopInstance? desktop;
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        desktop?.Dispose();
+        base.OnExit(e);
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -12,7 +20,23 @@ public partial class App : Application
         }
         if (!e.Args.Contains("--self-test"))
         {
-            new MainWindow().Show();
+            bool tray = e.Args.Contains("--tray");
+            desktop = new DesktopInstance(tray);
+            if (!desktop.IsPrimary)
+            {
+                Shutdown(0);
+                return;
+            }
+            var window = new MainWindow();
+            window.Loaded += Ready;
+            window.Show();
+
+            void Ready(object sender, RoutedEventArgs args)
+            {
+                window.Loaded -= Ready;
+                if (tray) window.StartInTray();
+                desktop.Listen(() => Dispatcher.InvokeAsync(window.RestoreDashboard));
+            }
             return;
         }
         try

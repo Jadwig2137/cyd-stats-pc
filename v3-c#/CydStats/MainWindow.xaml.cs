@@ -49,8 +49,12 @@ public partial class MainWindow : Window
         Fill(saved);
         _ = Task.Run(() => temperatures.Monitor(lifetime.Token));
         _ = Task.Run(() => MonitorLocal(lifetime.Token));
-        if (Environment.GetCommandLineArgs().Contains("--tray"))
-            Loaded += (_,_) => { Hide(); Start(); };
+    }
+
+    internal void StartInTray()
+    {
+        Hide();
+        Start();
     }
 
     async Task MonitorLocal(CancellationToken ct)
@@ -326,7 +330,14 @@ public partial class MainWindow : Window
     {
         if (WindowState == WindowState.Minimized && minimize?.IsChecked == true) Hide();
     }
-    void Restore(object sender, RoutedEventArgs e) { Show(); WindowState = WindowState.Normal; Activate(); }
+    void Restore(object sender, RoutedEventArgs e) => RestoreDashboard();
+    internal void RestoreDashboard()
+    {
+        if (quitting) return;
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
     void Exit(object sender, RoutedEventArgs e) => Close();
     async void ClosingApp(object? sender, CancelEventArgs e)
     {
