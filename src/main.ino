@@ -237,9 +237,9 @@ int pct(float value) { return isnan(value) ? 0 : constrain((int)round(value), 0,
 String formatRate(float bytesPerSecond) {
   if (isnan(bytesPerSecond)) return "--";
   float value = max(0.0f, bytesPerSecond); const char *unit = "B/s";
-  if (value >= 1073741824.0f) { value /= 1073741824.0f; unit = "GB/s"; }
-  else if (value >= 1048576.0f) { value /= 1048576.0f; unit = "MB/s"; }
-  else if (value >= 1024.0f) { value /= 1024.0f; unit = "KB/s"; }
+  if (value >= 1073741824.0f) { value /= 1073741824.0f; unit = "GiB/s"; }
+  else if (value >= 1048576.0f) { value /= 1048576.0f; unit = "MiB/s"; }
+  else if (value >= 1024.0f) { value /= 1024.0f; unit = "KiB/s"; }
   return String(value, value < 10 ? 1 : 0) + unit;
 }
 String formatMemoryGb(uint64_t bytes) {

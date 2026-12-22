@@ -50,6 +50,10 @@ To test without signing out, exit v3, then run `& '.\publish\CydStats.exe' --tra
 
 ## Device and data sources
 
+**NET RX / TX** measures bytes received and sent on the Windows internet adapter, including local traffic. If Windows has no internet profile, v3 prefers an active adapter with a gateway, then the first active non-loopback adapter. It counts only one interface to avoid counting VPN traffic twice. A dash can appear while a new baseline is established or an invalid sample is discarded.
+
+The dashboard and firmware use binary units. Earlier firmware labels MiB/s as MB/s. For example, 8 MiB/s equals 8,388,608 bytes/s or about 67.1 Mbit/s. **DISK** uses separate storage counters.
+
 - **Wi-Fi** uses the configured host with a `cyd-pc-stats.local` fallback. Discovery queries that mDNS name. **USB preferred** probes known CH340, CH9102 and CP210x bridges or the selected port and returns to USB when available. **USB only** never sends telemetry via HTTP. Choose **Enable Wi-Fi over USB** to switch a USB-only display back to Wi-Fi.
 - USB uses 921600 baud, CYD2 framing with CRC32 and a token handshake. Opening a session configures the selected mode and synchronizes time. Some boards reboot when the port opens.
 - Media uses Windows System Media Transport Controls. The active player must expose a Windows media session. Japanese readings use the bundled Lucene.NET Kuromoji dictionary. Transliterations can differ from the Python app. Covers are cropped to 112 × 112 JPEG and sent separately.

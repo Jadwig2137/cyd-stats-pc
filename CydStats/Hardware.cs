@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Management;
-using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -24,7 +23,8 @@ public sealed class Hardware : IDisposable
     struct Memory { public uint Size, Load; public long Total, Free, Page, Available, Virtual, AvailableVirtual, Extended; }
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref Memory memory);
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
-    long prevIdle, prevTotal, lastTime, lastRx, lastTx;
+    long prevIdle, prevTotal;
+    readonly NetworkMeter network = new();
     readonly Nvidia nv = new();
     readonly System.Diagnostics.PerformanceCounter? read = Disk("Read"), write = Disk("Write");
 
@@ -51,23 +51,9 @@ public sealed class Hardware : IDisposable
         }
         var ram = new Memory { Size = (uint)Marshal.SizeOf<Memory>() };
         bool ok = GlobalMemoryStatusEx(ref ram);
-        long rx = 0, tx = 0;
-        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            if (adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback || adapter.OperationalStatus != OperationalStatus.Up) continue;
-            try
-            {
-                var stats = adapter.GetIPStatistics();
-                rx += stats.BytesReceived;
-                tx += stats.BytesSent;
-            }
-            catch (NetworkInformationException) { }
-        }
-        long now = Environment.TickCount64;
-        double? Delta(long n) => lastTime != 0 && now > lastTime && n >= 0 ? Math.Min(1e12, 1000d * n / (now - lastTime)) : null;
+        var (rx, tx) = network.Poll();
         var system = new SystemStats(cpu, sensors.CpuTemperature, ok ? ram.Load : null,
-            ok ? ram.Total - ram.Free : null, ok ? ram.Total : null, Delta(rx - lastRx), Delta(tx - lastTx), Rate(read), Rate(write));
-        (lastRx, lastTx, lastTime) = (rx, tx, now);
+            ok ? ram.Total - ram.Free : null, ok ? ram.Total : null, rx, tx, Rate(read), Rate(write));
         return new(system, nv.Poll(sensors.Graphics ?? new()));
     }
     public void Dispose() { nv.Dispose(); read?.Dispose(); write?.Dispose(); }
