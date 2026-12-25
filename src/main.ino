@@ -14,6 +14,7 @@
 
 #include "ui_fonts.h"
 #include "render_scheduler.h"
+#include "touch_gate.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -158,6 +159,7 @@ uint16_t mediaCommandPort = 8765;
 unsigned long lastStatMillis = 0, lastHistoryMillis = 0, lastStaleAgeRefresh = 0;
 unsigned long lastClockUpdate = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
 unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
+TouchGate touchGate;
 unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0;
 bool timeSynced = false, backlightOff = false;
 bool otaInProgress = false;
@@ -1082,9 +1084,9 @@ String addMinutes(String value, int increment) {
 }
 
 void checkTouch() {
-  if (digitalRead(TOUCH_IRQ_PIN) == HIGH || millis() - lastTouchMillis < 180) return;
+  if (!touchGate.ready(digitalRead(TOUCH_IRQ_PIN) == LOW, millis())) return;
   uint16_t rawX = readFilteredTouch(0xD0), rawY = readFilteredTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
-  lastTouchMillis = millis();
+  touchGate.accept(); lastTouchMillis = millis();
   if (backlightOff) {
     if (!scheduledSleepActive()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
     return;

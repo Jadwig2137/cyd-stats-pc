@@ -29,6 +29,7 @@ jobs:
         working-directory: legacy/python
         env:
           PYTHONPATH: ../..
+      - run: mkdir -p build && g++ -std=c++17 -Wall -Werror -Isrc tests/firmware/touch_gate_test.cpp -o build/touch_gate_test && ./build/touch_gate_test
 
   firmware:
     runs-on: ubuntu-latest

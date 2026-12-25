@@ -16,7 +16,7 @@
 ### 2.1 Display & Touch Hardware
 - **Panel**: ILI9341 320x240 TFT (`tft.setRotation(1)`, `tft.invertDisplay(true)`), 16-bit RGB565 color space (`uint16_t`).
 - **Backlight**: PWM on `TFT_BL` (GPIO 21), `MINBRIGHT = 10`, auto LDR (`LDR_PIN = 34`) or stepped manual `20% / 40% / 60% / 80% / 100%`, idle backlight off (`AUTO_BACKLIGHT_OFF_AFTER_MS = 30000`) and scheduled sleep (`sleepEnabled`, `sleepStart`, `sleepEnd`).
-- **Touch**: XPT2046 resistive controller (`180 ms` debounce). Screen coordinate mapping clamps to display bounds: `x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319)`, `y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239)`. Touch hits on the top header (`y < 28`) are ignored except for waking a dim backlight (`backlightOff`).
+- **Touch**: XPT2046 resistive controller (one action per touch, `60 ms` release debounce). Screen coordinate mapping clamps to display bounds: `x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319)`, `y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239)`. Touch hits on the top header (`y < 28`) are ignored except for waking a dim backlight (`backlightOff`).
 
 ### 2.2 Font Assets & Smooth-Font Rendering
 Keep `src/ui_fonts.h` unchanged. All four embedded VLW smooth fonts originate from `assets/fonts/RobotoCondensed-wght.ttf` via `tools/generate_fonts.py` (359 glyphs covering Basic Latin, Latin-1, Latin Extended-A / Polish, and romanized Japanese output):
