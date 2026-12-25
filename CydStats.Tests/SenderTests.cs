@@ -198,20 +198,21 @@ public class SenderTests
     // Runs the real loop against a fake board until it has received the given number of packets.
     // Seconds are simulated unless real is set, so a busy machine does not change the times.
     static async Task<(Board Board, int Levels, List<string> Log)> Run(string capabilities, Music music, string state = "playing",
-        int packets = 3, Action<Sender>? started = null, bool real = false)
+        int packets = 3, Action<Sender>? started = null, bool real = false, Track? playing = null,
+        Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? find = null)
     {
         long now = 0;
         var settings = new Settings { Music = music, Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
         var board = new Board(capabilities, real ? () => Environment.TickCount64 : () => now);
         var log = new List<string>();
         int levels = 0;
-        var track = new Track(new Song("Title", "Artist", State: state, PositionS: 10, DurationS: 100),
+        var track = playing ?? new Track(new Song("Title", "Artist", State: state, PositionS: 10, DurationS: 100),
             Query: first, MeasuredAt: Environment.TickCount64);
         var sender = new Sender(settings, _ => { }, text => { lock (log) log.Add(text); }, () => null)
         {
             Player = _ => Task.FromResult(track),
             Connect = command => new Transport(settings, command, factory: _ => board),
-            FindLyrics = (_, _) => Task.FromResult(Lines("line")),
+            FindLyrics = find ?? ((_, _) => Task.FromResult(Lines("line"))),
             Levels = _ => { levels++; return new byte[32]; },
             Pace = real ? null : new(() => now, async (ms, ct) => { now += ms; await Task.Delay(1, ct); })
         };
@@ -223,6 +224,38 @@ public class SenderTests
         await running.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(board.Count(Op.Telemetry) >= packets);
         return (board, levels, log);
+    }
+
+    sealed class LyricsServer(ConcurrentQueue<string> urls) : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)
+        {
+            urls.Enqueue(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage
+            { Content = new System.Net.Http.StringContent("""{"syncedLyrics":"[00:01.00]これはテスト"}""") });
+        }
+    }
+
+    // LRCLIB knows Japanese songs by their Japanese names. Only the display needs Latin letters.
+    [Fact]
+    public async Task LyricsAreLookedUpByTheOriginalNamesAndShownInRomaji()
+    {
+        const string title = "試験の歌", artist = "試験歌手 (CV. 見本)", album = "見本";
+        var urls = new ConcurrentQueue<string>();
+        using var http = new System.Net.Http.HttpClient(new LyricsServer(urls));
+        var client = new LyricsClient(http);
+        var (board, _, _) = await Run("", new() { Lyrics = true }, packets: 4, find: client.Find, playing: new Track(
+            new Song(Media.Text(title), Media.Text(artist), Media.Text(album), State: "playing", PositionS: 1, DurationS: 100),
+            Query: new(title, artist, album, 100), MeasuredAt: Environment.TickCount64));
+        Assert.Equal("https://lrclib.net/api/get?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist)
+            + "&album_name=" + Uri.EscapeDataString(album) + "&duration=100", Assert.Single(urls));
+        var media = board.Telemetry[^1].Media;
+        string line = (string)media["lyrics"]!.AsArray()[0]!["text"]!;
+        foreach (var shown in new[] { (string)media["title"]!, (string)media["artist"]!, (string)media["album"]!, line })
+        {
+            Assert.NotEmpty(shown);
+            Assert.All(shown, c => Assert.InRange(c, ' ', 'ū')); // Long vowels keep their macron.
+        }
     }
 
     [Fact]
