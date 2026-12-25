@@ -52,11 +52,13 @@ public partial class MainWindow
         Preview();
     }
 
-    Border Group(string title, params UIElement[] elements)
+    Border Group(string title, params UIElement[] elements) =>
+        PanelFor(new StackPanel { Children = { Label(title, 16, bold:true), FieldGrid(elements) } });
+    static UniformGrid FieldGrid(params UIElement[] elements)
     {
         var grid = new UniformGrid { Columns = 2, Margin = new Thickness(0,6,-14,0) };
         foreach (var element in elements) grid.Children.Add(element);
-        return PanelFor(new StackPanel { Children = { Label(title, 16, bold:true), grid } });
+        return grid;
     }
     FrameworkElement Field(string path, string name, params string[] choices)
     {
@@ -71,6 +73,7 @@ public partial class MainWindow
         else input = new TextBox();
         input.Height = 36;
         input.Margin = new Thickness(0,5,0,0);
+        System.Windows.Automation.AutomationProperties.SetName(input, name);
         fields.Add(path, input);
         return new StackPanel { Margin = new Thickness(0,10,14,0), Children = { Label(name,13,Muted), input } };
     }
@@ -120,7 +123,7 @@ public partial class MainWindow
             if (key == "display.trend_seconds" && raw == "device default") parent[parts[^1]] = null;
             else if (baseline == null || baseline.GetValueKind() == JsonValueKind.Number)
             {
-                if (!int.TryParse(raw, out var n)) throw new InvalidDataException("Enter a whole number for " + key);
+                if (!int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n)) throw new InvalidDataException("Enter a whole number for " + key);
                 parent[parts[^1]] = n;
             }
             else if (fields[key] is CheckBox) parent[parts[^1]] = bool.Parse(raw);
@@ -166,9 +169,12 @@ public partial class MainWindow
             Group("Optional external sensors",Field("sensors.lhm_enabled","LibreHardwareMonitor HTTP / WMI"),Field("sensors.lhm_url","Sensor server URL")),
             Group("Open-Meteo",Field("weather.enabled","Weather"),Field("weather.location","City, country"),
                 Field("weather.units","Temperature","celsius","fahrenheit"),Field("weather.refresh_minutes","Refresh interval (minutes)")),
-            Group("Music",Field("music.lyrics","Synced lyrics"),Field("music.lyrics_offset_ms","Lyrics offset (ms, positive = later)"),
-                Field("music.spectrum","Audio spectrum")),
-            Note("Enabling lyrics sends the title, artist, album and duration of each track to lrclib.net. The spectrum works over USB only."),
+            PanelFor(new StackPanel { Children = {
+                Label("Music", 16, bold:true),
+                Note("Synced lyrics sends the title, artist, album and duration of whatever Windows reports as playing, including browser videos, to lrclib.net. The spectrum works over USB only."),
+                FieldGrid(Field("music.lyrics","Synced lyrics"),Field("music.lyrics_offset_ms","Lyrics offset (±5000 ms, positive = later)"),
+                    Field("music.spectrum","Audio spectrum"))
+            }}),
             Note("The built-in CPU reader works independently of the external sensor setting. NVIDIA readings use NVML.")
         } });
         Page("\uE950","Firmware","Build the current ESP32 firmware in a separate folder.", new StackPanel { Children = {

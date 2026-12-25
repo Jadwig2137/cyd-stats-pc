@@ -37,7 +37,11 @@ public class WindowTests
                 ((System.Windows.Controls.CheckBox)fields["music.lyrics"]).IsChecked = true;
                 ((System.Windows.Controls.CheckBox)fields["music.spectrum"]).IsChecked = false;
                 ((System.Windows.Controls.TextBox)fields["music.lyrics_offset_ms"]).Text = "-250";
+                // Hebrew writes the minus sign with a direction mark, which must not reject a plain "-250".
+                Thread.CurrentThread.CurrentCulture = new("he-IL");
                 var music = ((Settings)read.Invoke(window, [Array.Empty<string>()])!).Music;
+                Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                Assert.All(fields.Values, f => Assert.NotEmpty(System.Windows.Automation.AutomationProperties.GetName(f)));
                 Assert.True(music.Lyrics && !music.Spectrum);
                 Assert.Equal(-250, music.LyricsOffsetMs);
                 var pages = (System.Windows.Controls.Grid)window.FindName("Pages");
