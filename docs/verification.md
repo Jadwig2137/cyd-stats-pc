@@ -13,17 +13,17 @@ Verified on Linux, without a board:
   - Application flash: 1,361,869 / 1,966,080 bytes (69.3%).
   - `.pio/build/cyd-2432s028/firmware.bin`: 1,368,448 bytes; SHA-256 `4949083B6F167AF47F13602352507908CFB8901516B871CEA4CE4CBD65A41196`.
 
-Windows-only tests (`WindowTests`, `DesktopInstanceTests`, `LiveWindowsSample`, `CoverIsSmall`): pending for this commit.
+Full C# suite on Windows (GitHub Actions, commit 55524e8): **44 passed**, including `WindowTests`, `DesktopInstanceTests`, `LiveWindowsSample` and `CoverIsSmall`.
 
-Board acceptance (needs the hardware):
+Board acceptance on a CYD-2432S028 with firmware 3.0.1 built from 55524e8, checked by the owner on 2026-12-25:
 
-- Press RESET on the CYD while data is being sent over USB; data returns without any clicks, in `usb_only`: pending.
-- The same in `usb_preferred`: pending.
-- Hold Play/Pause for 2 s; the state changes once: pending.
-- Hold a settings row for 2 s; the value changes once: pending.
-- Tap a sleep-time row several times quickly; each tap changes the value once: pending.
-- Quick single touches are detected on every page: pending.
-- OTA with the correct token works: pending.
+- Press RESET on the CYD while data is being sent over USB; data returns without any clicks, in `usb_only`: passed.
+- The same in `usb_preferred`: passed.
+- Hold Play/Pause for 2 s; the state changes once: passed.
+- Hold a settings row for 2 s; the value changes once: passed.
+- Tap a sleep-time row several times quickly; each tap changes the value once: passed.
+- Quick single touches are detected on every page: passed.
+- OTA with the correct token works: passed.
 
 ## Phase 2 host, firmware & EXE verification (2026-11-28)
 
