@@ -8,6 +8,15 @@ public class LrcLyricsTests
 {
     static (double, string)[] Parse(string? text) => [.. Lrc.Parse(text).Select(l => (l.T, l.Text))];
 
+    // The display accepts only ascending times with two decimals, so it would drop the second line.
+    [Theory]
+    [InlineData("[00:05.00]\n[00:05.00]First", "First")]
+    [InlineData("[00:05.00]First\n[00:05.00]", "First")]
+    [InlineData("[00:05.001]First\n[00:05.004]Second", "First")]
+    [InlineData("[offset:9000]\n[00:05.00]First\n[00:06.00]Second", "Second")]
+    public void LinesWithOneTimeBecomeOneLine(string text, string expected) =>
+        Assert.Equal(expected, Assert.Single(Lrc.Parse(text)).Text);
+
     [Fact]
     public void ReadsEveryTimestampForm() => Assert.Equal(
         [(1, "whole"), (2.5, "tenths"), (3.25, "hundredths"), (64.125, "thousandths"), (6000, "long")],
@@ -19,8 +28,8 @@ public class LrcLyricsTests
         Parse("[00:20.00][00:05.00]chorus\n[00:10.00]verse"));
 
     [Fact]
-    public void KeepsFileOrderForEqualTimes() => Assert.Equal(
-        [(1, "b"), (1, "a"), (1, "c"), (2, "last")],
+    public void KeepsFirstOfLinesWithEqualTimes() => Assert.Equal(
+        [(1, "b"), (2, "last")],
         Parse("[00:02.00]last\n[00:01.00]b\n[00:01.00]a\n[00:01.00]c"));
 
     [Fact]
@@ -145,7 +154,7 @@ public class LrcLyricsTests
         var rows = Parse(string.Join('\n', Enumerable.Range(0, 1500).Select(i => $"[{i / 60:00}:{i % 60:00}.00]n{i}")));
         Assert.Equal(1000, rows.Length);
         Assert.Equal((999, "n999"), rows[^1]);
-        Assert.Equal(1000, Parse("[00:00.00]first\n" + string.Concat(Enumerable.Repeat("[00:01.00]", 5000)) + "again").Length);
+        Assert.Equal(1000, Parse("[00:00.00]first\n" + string.Concat(Enumerable.Range(1, 5000).Select(i => $"[{i / 60:00}:{i % 60:00}.00]")) + "again").Length);
     }
 
     [Theory]

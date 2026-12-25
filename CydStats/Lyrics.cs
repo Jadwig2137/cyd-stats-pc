@@ -47,8 +47,16 @@ public static class Lrc
         if (lost * 2 > letters || found.All(l => l.Text.Length == 0)) return [];
         var lines = new List<LyricLine>();
         foreach (var (ms, line) in found.OrderBy(l => l.Ms))
-            if (line.Length > 0 || lines.Count == 0 || lines[^1].Text.Length > 0)
-                lines.Add(new(Math.Max(0, ms - offset) / 1000d, line));
+        {
+            var t = Math.Max(0, ms - offset) / 1000d;
+            // The display needs ascending times with two decimals. Of lines moved before the start, the last one counts.
+            if (lines.Count > 0 && Math.Round(t, 2) <= Math.Round(lines[^1].T, 2))
+            {
+                if (lines[^1].Text.Length > 0 && ms > offset) continue;
+                lines.RemoveAt(lines.Count - 1);
+            }
+            if (line.Length > 0 || lines.Count == 0 || lines[^1].Text.Length > 0) lines.Add(new(t, line));
+        }
         return lines;
     }
 
