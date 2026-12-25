@@ -24,15 +24,19 @@ public interface IAudioCapture : IDisposable
 }
 
 // Levels of the sound Windows is playing. Audio never leaves this class, only 32 levels do.
-public sealed class Spectrum(Action<string> log)
+// Captures on demand: an open audio stream can keep the PC awake, so there is none unless Levels is being called.
+public sealed class Spectrum(Action<string> log, Func<long>? time = null)
 {
     public const int Bands = 32;
     const double Lowest = 40, Highest = 16000, Range = 65; // Hz, Hz, dB
     const double Tilt = 1.5;            // dB per octave around 1 kHz, music gets quieter towards the treble.
     const float FallPerMs = 255f / 600;
     const int QuietAfterMs = 100;       // Packets arrive about every 30 ms while anything plays.
+    const int ForgetAfterMs = 2000;     // Sound from before a longer gap between calls is not shown.
+    const int IdleAfterMs = 5000;       // The capture closes this long after the last call.
 
     readonly Lock gate = new();
+    readonly Func<long> clock = time ?? (() => Environment.TickCount64);
     readonly float[] shown = new float[Bands];
     WaveFormat? format;                 // Null while nothing is being captured.
     float[] ring = [], recent = [];
@@ -40,13 +44,28 @@ public sealed class Spectrum(Action<string> log)
     int position;
     bool fresh;
     long heard, last;
+    long wantedUntil = long.MinValue;
+    TaskCompletionSource wanted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task closing = Task.CompletedTask;
 
-    // Lowest band first, 0-255. Null while nothing is being captured.
+    // Lowest band first, 0-255. Null while nothing is being captured. Each call keeps the capture
+    // open or asks for it, without waiting for it.
     public byte[]? Levels(long now)
     {
         lock (gate)
         {
+            wantedUntil = clock() + IdleAfterMs;
+            wanted.TrySetResult();
+            long passed = Math.Max(0, now - last);
+            last = now;
             if (format == null) return null;
+            if (passed > ForgetAfterMs)
+            {
+                fresh = false;
+                Array.Clear(ring);
+                Array.Clear(target);
+                Array.Clear(shown);
+            }
             if (fresh)
             {
                 fresh = false;
@@ -61,8 +80,7 @@ public sealed class Spectrum(Action<string> log)
                 Array.Clear(ring);
                 Array.Clear(target);
             }
-            float fall = Math.Max(0, now - last) * FallPerMs;
-            last = now;
+            float fall = passed * FallPerMs;
             var levels = new byte[Bands];
             for (int i = 0; i < Bands; i++)
                 levels[i] = (byte)MathF.Round(shown[i] = Math.Max(target[i], shown[i] - fall));
@@ -70,48 +88,81 @@ public sealed class Spectrum(Action<string> log)
         }
     }
 
-    // Captures until cancelled and reopens the default output device after errors or device changes.
+    // Runs until cancelled. Reopens the default output device after errors or device changes.
     public Task Run(CancellationToken ct) => Task.Run(() =>
         Follow(() => new Output(), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), ct), ct);
 
-    public async Task Follow(Func<IAudioOutput> connect, TimeSpan poll, TimeSpan retry, CancellationToken ct)
+    public async Task Follow(Func<IAudioOutput> connect, TimeSpan poll, TimeSpan retry, CancellationToken ct, TimeSpan? close = null)
     {
         var logged = new HashSet<string>();
         while (true)
         {
+            // One capture at a time, so a stuck driver cannot collect threads or feed old sound into a new capture.
+            if (!closing.IsCompleted)
+            {
+                ct.ThrowIfCancellationRequested();
+                log("Spectrum: Audio capture is not stopping.");
+                await closing.WaitAsync(ct);
+            }
+            await Wanted().WaitAsync(ct);
             string? problem;
-            try { problem = await Capture(connect, poll, logged.Clear, ct); }
+            try { problem = await Capture(connect, poll, close ?? TimeSpan.FromSeconds(2), logged.Clear, ct); }
             catch (Exception ex)
             {
                 ct.ThrowIfCancellationRequested();
                 problem = Describe(ex);
             }
-            finally { lock (gate) format = null; }
             if (problem == null) continue;
             if (logged.Add(problem)) log("Spectrum: " + problem);
             await Task.Delay(retry, ct);
         }
     }
 
-    // Returns the problem that ended the capture, null when the default device changed.
-    async Task<string?> Capture(Func<IAudioOutput> connect, TimeSpan poll, Action healthy, CancellationToken ct)
+    // Completes at the next call of Levels, or at once when the last one is recent.
+    Task Wanted()
+    {
+        lock (gate)
+        {
+            if (wantedUntil <= clock() && wanted.Task.IsCompleted)
+                wanted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return wanted.Task;
+        }
+    }
+
+    // Returns the problem that ended the capture, null when it is not wanted or the default device changed.
+    async Task<string?> Capture(Func<IAudioOutput> connect, TimeSpan poll, TimeSpan close, Action healthy, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var output = connect();
         if (output.DefaultDevice() is not string device) return "No audio output device.";
-        using var capture = output.Open(device);
-        if (!Begin(capture.Format))
-            return $"Unsupported audio format ({capture.Format.Encoding}, {capture.Format.BitsPerSample} bit).";
-        var stopped = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        capture.Start(Feed, error => stopped.TrySetResult(error));
-        for (int polls = 1; await Task.WhenAny(stopped.Task, Task.Delay(poll, ct)) != stopped.Task; polls++)
+        var capture = output.Open(device);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            // Loopback silently stays on the old device.
-            if (output.DefaultDevice() != device) return null;
-            if (polls == 30) healthy(); // A later failure is news again.
+            if (!Begin(capture.Format))
+                return $"Unsupported audio format ({capture.Format.Encoding}, {capture.Format.BitsPerSample} bit).";
+            var stopped = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            capture.Start(Feed, error => stopped.TrySetResult(error));
+            for (int polls = 1; ; polls++)
+            {
+                long left;
+                lock (gate) left = wantedUntil - clock();
+                if (left <= 0) return null;
+                var wait = TimeSpan.FromMilliseconds(Math.Min(left, poll.TotalMilliseconds));
+                if (await Task.WhenAny(stopped.Task, Task.Delay(wait, ct)) == stopped.Task) break;
+                ct.ThrowIfCancellationRequested();
+                // Loopback silently stays on the old device.
+                if (output.DefaultDevice() != device) return null;
+                if (polls == 30) healthy(); // A later failure is news again.
+            }
+            return await stopped.Task is Exception ex ? Describe(ex) : "Audio capture stopped.";
         }
-        return await stopped.Task is Exception ex ? Describe(ex) : "Audio capture stopped.";
+        finally
+        {
+            lock (gate) format = null;
+            // Waits for the capture thread, which a stuck driver can hold forever. Stopping the sender must not hang then.
+            closing = Task.Run(() => { try { capture.Dispose(); } catch (Exception) { } });
+            await closing.WaitAsync(close).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     // No message text, it could name a device.
@@ -250,6 +301,8 @@ public sealed class Spectrum(Action<string> log)
         }
         public void Dispose()
         {
+            // NAudio loses a stop request that arrives while its thread is starting and then waits forever.
+            while (recorder.CaptureState == CaptureState.Starting) Thread.Sleep(5);
             recorder.Dispose();
             device.Dispose();
         }

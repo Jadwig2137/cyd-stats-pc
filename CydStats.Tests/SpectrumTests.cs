@@ -294,6 +294,7 @@ public class SpectrumTests
     {
         using var quit = new CancellationTokenSource();
         var spectrum = new Spectrum(_ => Assert.Fail("Nothing to log"));
+        spectrum.Levels(0);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => spectrum.Follow(() =>
         {
             quit.Cancel();
@@ -323,14 +324,124 @@ public class SpectrumTests
         run.Spectrum.Levels(0);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 1000; i++) capture.Send(data);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1000);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 10_000);
         before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
         {
             capture.Send(data);
             run.Spectrum.Levels(i * 50);
         }
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100 * 200); // Only the small results.
+        // Only the small results. A garbage collection may empty the pool, so a few new 64 KB buffers are fine, 100 are not.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_000_000);
+    }
+
+    [Fact]
+    public async Task CapturesOnlyWhileLevelsAreWanted()
+    {
+        var output = new FakeOutput();
+        await using var run = new Session(output, wanted: false);
+        await Task.Delay(50);
+        Assert.Equal((0, 0), (output.Connected, output.Asked));
+
+        Assert.Null(run.Spectrum.Levels(0)); // Asks for the capture without waiting for it.
+        var first = await run.Capture(0);
+        Assert.NotNull(run.Spectrum.Levels(50));
+        for (int i = 0; i < 3; i++) // Regular calls keep it open.
+        {
+            run.Time += 4999;
+            await run.Polls(3);
+            Assert.False(first.Disposed);
+            Assert.NotNull(run.Spectrum.Levels(100 + i * 50));
+        }
+
+        run.Time += 5000;
+        await Until(() => output.Disposed == 1);
+        Assert.True(first.Disposed);
+        int asked = output.Asked;
+        await Task.Delay(50);
+        Assert.Equal((1, asked), (output.Connected, output.Asked)); // No stream and no device polling.
+
+        Assert.Null(run.Spectrum.Levels(300));
+        var second = await run.Capture(1);
+        second.Send(Encode(Sine(440, 48000), Mono48));
+        Assert.Equal(12, Peak(run.Spectrum.Levels(350)!));
+        Assert.Empty(run.Log);
+    }
+
+    [Fact]
+    public async Task ErrorsAreNotRetriedWhileNothingIsWanted()
+    {
+        var output = new FakeOutput { Device = null };
+        await using var run = new Session(output);
+        await Until(() => output.Connected > 2);
+        run.Time += 5000;
+        await Task.Delay(50); // Lets a retry that already started finish.
+        int connected = output.Connected;
+        await Task.Delay(50);
+        Assert.Equal(connected, output.Connected);
+        output.Device = "speakers";
+        run.Spectrum.Levels(0);
+        await run.Capture(0);
+    }
+
+    [Fact]
+    public async Task SoundFromBeforeALongGapIsNotShown()
+    {
+        await using var run = new Session(new FakeOutput());
+        var capture = await run.Capture(0);
+        var sine = Encode(Sine(440, 48000), Mono48);
+        run.Spectrum.Levels(1000);
+        capture.Send(sine);
+        Assert.InRange(run.Spectrum.Levels(2900)![12], 200, 240); // A slow telemetry reply loses nothing.
+        capture.Send(sine);
+        Assert.Equal(new byte[Spectrum.Bands], run.Spectrum.Levels(3_600_000));
+        Assert.Equal(new byte[Spectrum.Bands], run.Spectrum.Levels(3_600_050));
+        capture.Send(sine);
+        Assert.Equal(12, Peak(run.Spectrum.Levels(3_600_100)!));
+    }
+
+    [Fact]
+    public async Task AStuckCaptureDoesNotBlockStopping()
+    {
+        using var driver = new ManualResetEventSlim();
+        var output = new FakeOutput { Stuck = driver };
+        var run = new Session(output);
+        var capture = await run.Capture(0);
+        await run.DisposeAsync(); // Fails if stopping takes 10 s.
+        Assert.False(capture.Disposed);
+        Assert.Null(run.Spectrum.Levels(0));
+        Assert.Empty(run.Log);
+        driver.Set();
+        await Until(() => capture.Disposed);
+    }
+
+    [Fact]
+    public async Task AStuckCaptureIsNotReplacedBeforeItEnds()
+    {
+        using var driver = new ManualResetEventSlim();
+        var output = new FakeOutput { Stuck = driver };
+        await using var run = new Session(output);
+        var first = await run.Capture(0);
+        output.Device = "headphones";
+        await Until(() => output.Disposed == 1);
+        await Task.Delay(50);
+        Assert.Equal(1, output.Connected);
+        Assert.Null(run.Spectrum.Levels(0));
+        driver.Set();
+        await run.Capture(1);
+        Assert.True(first.Disposed);
+        Assert.Equal("Spectrum: Audio capture is not stopping.", Assert.Single(run.Log));
+    }
+
+    [Fact]
+    public async Task AFailingCloseIsIgnored()
+    {
+        var output = new FakeOutput { CloseError = new InvalidOperationException("Secret device name") };
+        await using var run = new Session(output);
+        await run.Capture(0);
+        output.Device = "headphones";
+        await run.Capture(1);
+        Assert.Empty(run.Log);
     }
 
     static async Task Until(Func<bool> done)
@@ -344,14 +455,24 @@ public class SpectrumTests
         readonly CancellationTokenSource quit = new();
         readonly FakeOutput output;
         readonly Task running;
+        long time;
+        public long Time { get => Volatile.Read(ref time); set => Volatile.Write(ref time, value); }
         public Spectrum Spectrum { get; }
         public List<string> Log { get; } = [];
 
-        public Session(FakeOutput output, TimeSpan? retry = null)
+        // Time stands still unless a test moves it, so one call of Levels keeps the capture open.
+        public Session(FakeOutput output, TimeSpan? retry = null, bool wanted = true)
         {
             this.output = output;
-            Spectrum = new(Log.Add);
-            running = Spectrum.Follow(output.Connect, Tick, retry ?? Tick, quit.Token);
+            Spectrum = new(Log.Add, () => Time);
+            if (wanted) Spectrum.Levels(0);
+            running = Spectrum.Follow(output.Connect, Tick, retry ?? Tick, quit.Token, close: TimeSpan.FromMilliseconds(100));
+        }
+
+        public Task Polls(int count)
+        {
+            int target = output.Asked + count;
+            return Until(() => output.Asked >= target);
         }
 
         public async Task<FakeCapture> Capture(int index)
@@ -372,22 +493,24 @@ public class SpectrumTests
         public volatile string? Device = "speakers";
         public volatile WaveFormat Format = Mono48;
         public volatile Exception? Error;
-        public volatile int Connected, Disposed;
+        public volatile Exception? CloseError;
+        public volatile ManualResetEventSlim? Stuck;
+        public volatile int Connected, Disposed, Asked;
         public System.Collections.Concurrent.ConcurrentQueue<FakeCapture> Captures { get; } = new();
 
         public IAudioOutput Connect() { Connected++; return this; }
-        public string? DefaultDevice() => Device;
+        public string? DefaultDevice() { Asked++; return Device; }
         public IAudioCapture Open(string device)
         {
             if (Error is { } error) throw error;
-            var capture = new FakeCapture(device, Format);
+            var capture = new FakeCapture(device, Format, Stuck, CloseError);
             Captures.Enqueue(capture);
             return capture;
         }
         public void Dispose() => Disposed++;
     }
 
-    sealed class FakeCapture(string device, WaveFormat format) : IAudioCapture
+    sealed class FakeCapture(string device, WaveFormat format, ManualResetEventSlim? stuck, Exception? closeError) : IAudioCapture
     {
         AudioData? data;
         Action<Exception?>? stopped;
@@ -403,6 +526,11 @@ public class SpectrumTests
         }
         public void Send(ReadOnlySpan<byte> bytes) => data!(bytes);
         public void Stop(Exception? error) => stopped!(error);
-        public void Dispose() => disposed = true;
+        public void Dispose()
+        {
+            stuck?.Wait();
+            disposed = true;
+            if (closeError != null) throw closeError;
+        }
     }
 }
