@@ -74,11 +74,13 @@ On the display, open **Media** and tap the upper part of the page to open the ly
 
 Japanese lines are romanized on the PC, like titles. Lyrics in a script the display font does not cover, such as Korean or Cyrillic, count as missing. So do Chinese lyrics.
 
-Lyrics can be missing or badly timed. **Lyrics offset (ms)** corrects the timing from -5000 to 5000. A positive value shows lines later, which helps with Bluetooth headphones because they play sound with a delay.
+When LRCLIB does not know the exact title, artist and album, the app searches again without extras such as `(feat. …)` and with the first artist only. It accepts a result only if the title, artist and kind of version match and the length differs by at most 3 seconds.
+
+Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the timing from -5000 to 5000. A positive value shows lines later, which helps with Bluetooth headphones because they play sound with a delay.
 
 ### Audio spectrum
 
-**Audio spectrum** is on by default. The app analyses the system sound locally and sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
+**Audio spectrum** is on by default. The app analyses the sound of the output that the player uses, even if it is not the default one, as with SteelSeries Sonar. If it cannot recognise the player, it takes the default output, or the loudest one when the default is silent. Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
 
 ### Cover colour
 
@@ -168,6 +170,7 @@ Music view:
 - Change **Lyrics offset (ms)** and confirm that a positive value shows lines later.
 - Play a track without lyrics, skip quickly through several tracks and disconnect the internet. The rest of the view keeps working.
 - With lyrics off, confirm the view shows `Enable lyrics in Sources`.
+- Play music on an output that is not the Windows default and confirm that the spectrum moves. Switch the output during playback.
 - Over USB, the spectrum is smooth while touch and readings work normally. Over Wi-Fi, the rest of the view works without it. With reduced motion, it is hidden.
 - Compare a colourful cover, a grey cover and the `monochrome` theme.
 - Press RESET and unplug USB during playback. Data returns without any clicks.
