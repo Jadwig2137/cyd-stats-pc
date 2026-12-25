@@ -51,6 +51,9 @@ public record Frame(Op Type, ushort Sequence, byte[] Body)
     }
 }
 
+// The board no longer accepts this USB session (it restarted), so the port must be reopened.
+public sealed class DeviceSessionLostException(string message) : IOException(message);
+
 public interface IUsb : IDisposable
 {
     string Port { get; }
@@ -132,7 +135,7 @@ sealed class Usb(SerialPort port, Action<string> command) : IUsb
                 }
                 if (reply.Type == Op.Media) { command(Encoding.UTF8.GetString(reply.Body)); continue; }
                 if (reply.Sequence != sequence) continue;
-                if (reply.Type == Op.Nack) throw new InvalidDataException("CYD rejected " + type + ": " + Encoding.UTF8.GetString(reply.Body));
+                if (reply.Type == Op.Nack) throw Transport.Rejection(type, Encoding.UTF8.GetString(reply.Body));
                 if (reply.Type == (type == Op.StatusRequest ? Op.Status : Op.Ack)) return reply.Body;
             }
             buffer.Clear();
@@ -162,6 +165,12 @@ public sealed class Transport : IDisposable
         http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
             { Timeout = TimeSpan.FromSeconds(7) };
         open = factory ?? (ct => Usb.Open(s, command, ct));
+    }
+
+    public static Exception Rejection(Op type, string reason)
+    {
+        var message = "CYD rejected " + type + ": " + reason;
+        return reason == "unauthorized" ? new DeviceSessionLostException(message) : new InvalidDataException(message);
     }
 
     public async Task<byte[]> Send(Op type, byte[] data, CancellationToken ct, string? artId = null)
