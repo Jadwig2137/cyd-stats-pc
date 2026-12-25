@@ -66,7 +66,7 @@ Settings are split into three tabs so every option fits on the screen:
 
 - **Display:** theme, home layout, value smoothing, reduced motion, brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`), and trend window (`60`/`300` seconds)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
-- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode)
+- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode or when no telemetry token is configured)
 
 Changes made on the device are stored in ESP32 NVS. To preserve touchscreen edits across sender restarts, `send_stats.py` tracks the last pushed `display` configuration digest in `config/.display_sync.json` and only re-pushes `display` when `config/settings.json` changes. Use **Sync from CYD** in `pc_app.py` to pull on-device display settings back into `config/settings.json`.
 

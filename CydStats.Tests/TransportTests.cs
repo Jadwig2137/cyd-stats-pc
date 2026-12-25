@@ -153,4 +153,69 @@ public class TransportTests
             await Assert.ThrowsAsync<TimeoutException>(() => link.Send(Op.Telemetry, [], default));
         Assert.Empty(http.Calls);
     }
+
+    sealed class RebootedBoard : IUsb
+    {
+        public string Port => "COM3";
+        public bool Authenticated = true;
+        public byte[] Request(Op type, byte[] data, CancellationToken ct) =>
+            Authenticated ? [] : throw Transport.Rejection(type, "unauthorized");
+        public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(Op.Telemetry)]
+    [InlineData(Op.Artwork)]
+    public async Task BoardRestartReopensUsbSession(Op interrupted)
+    {
+        var s = new Settings();
+        s.Connection.Mode = "usb_only";
+        var boards = new List<RebootedBoard>();
+        using var link = new Transport(s, _ => { }, factory: _ => { boards.Add(new()); return boards[^1]; });
+        await link.Send(Op.Telemetry, [], default);
+        boards[0].Authenticated = false;
+        await Assert.ThrowsAsync<DeviceSessionLostException>(() => link.Send(interrupted, [], default));
+        await link.Send(Op.Telemetry, [], default);
+        Assert.Equal(2, boards.Count);
+    }
+
+    [Fact]
+    public async Task LostSessionFallsBackToWifi()
+    {
+        var s = new Settings();
+        s.Connection.Mode = "usb_preferred";
+        s.Security.TelemetryToken = "test";
+        var http = new Http();
+        var board = new RebootedBoard();
+        using var link = new Transport(s, _ => { }, http, _ => board);
+        await link.Send(Op.Telemetry, [], default);
+        board.Authenticated = false;
+        await link.Send(Op.Telemetry, [], default);
+        Assert.Single(http.Calls);
+    }
+
+    [Fact]
+    public async Task WrongTokenAfterRestartIsReported()
+    {
+        var s = new Settings();
+        s.Connection.Mode = "usb_only";
+        var http = new Http();
+        var board = new RebootedBoard { Authenticated = false };
+        int opens = 0;
+        using var link = new Transport(s, _ => { }, http,
+            _ => ++opens == 1 ? board : throw new IOException("CYD rejected Hello: unauthorized"));
+        await Assert.ThrowsAsync<DeviceSessionLostException>(() => link.Send(Op.Telemetry, [], default));
+        var error = await Assert.ThrowsAsync<IOException>(() => link.Send(Op.Telemetry, [], default));
+        Assert.Contains("unauthorized", error.Message);
+        Assert.Equal(2, opens);
+        Assert.Empty(http.Calls);
+    }
+
+    [Fact]
+    public void OnlyLostSessionsCloseThePort()
+    {
+        Assert.IsType<DeviceSessionLostException>(Transport.Rejection(Op.Telemetry, "unauthorized"));
+        Assert.IsType<InvalidDataException>(Transport.Rejection(Op.Artwork, "invalid artwork"));
+        Assert.Contains("unauthorized", Transport.Rejection(Op.Hello, "unauthorized").Message);
+    }
 }

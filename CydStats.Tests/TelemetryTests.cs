@@ -27,6 +27,24 @@ public class TelemetryTests
         Assert.Equal(46, readings.CpuTemperature);
     }
 
+    [Fact]
+    public void SensorFailureYieldsEmptySampleAndLogsOnce()
+    {
+        var log = new List<string>();
+        string? last = null;
+        Sample Fail() => throw new System.ComponentModel.Win32Exception(5);
+        Assert.Equal(Sample.Empty, Hardware.PollSafely(Fail, ref last, log.Add));
+        Assert.Equal(Sample.Empty, Hardware.PollSafely(Fail, ref last, log.Add));
+        Assert.StartsWith("Local sensors: ", Assert.Single(log));
+        var good = Sample.Empty with { Gpu = new(15) };
+        Assert.Equal(good, Hardware.PollSafely(() => good, ref last, log.Add));
+        Hardware.PollSafely(Fail, ref last, log.Add);
+        Assert.Equal(2, log.Count);
+        Hardware.PollSafely(() => throw new InvalidOperationException("another failure"), ref last, log.Add);
+        Assert.Equal("Local sensors: another failure", log[^1]);
+        Assert.Equal(3, log.Count);
+    }
+
     [Theory]
     [InlineData("Mötley Crüe – déjà vu", "Mötley Crüe - déjà vu")]
     [InlineData("Żółć gęślą jaźń", "Żółć gęślą jaźń")]

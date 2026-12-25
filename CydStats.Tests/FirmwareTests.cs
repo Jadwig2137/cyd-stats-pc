@@ -23,7 +23,7 @@ public class FirmwareTests
             var src = folder.CreateSubdirectory("src");
             var old = Path.Combine(src.FullName, "config.local.h");
             File.WriteAllText(old, "old");
-            foreach (var name in new[] { "main.ino", "ui_fonts.h", "render_scheduler.h" })
+            foreach (var name in new[] { "main.ino", "ui_fonts.h", "render_scheduler.h", "touch_gate.h" })
                 File.WriteAllText(Path.Combine(src.FullName, name), name);
             File.WriteAllText(Path.Combine(folder.FullName, "platformio.ini"), "test");
             var settings = new Settings();
@@ -31,6 +31,7 @@ public class FirmwareTests
             settings.Connection.Mode = "usb_preferred";
             var file = Firmware.Stage(settings, folder.FullName, Path.Combine(folder.FullName, "out"));
             Assert.Equal("old", File.ReadAllText(old));
+            Assert.True(File.Exists(Path.Combine(folder.FullName, "out", "src", "touch_gate.h")));
             Assert.Contains("x\\042\\134\\012", File.ReadAllText(file));
             Assert.Contains("#define CYD_DEFAULT_TRANSPORT_MODE \"usb_preferred\"", File.ReadAllText(file));
         }

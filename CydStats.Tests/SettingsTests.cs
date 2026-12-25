@@ -46,6 +46,66 @@ public class SettingsTests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void UnreadableSettingsArePreservedOnce()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var path = Path.Combine(folder, "settings.json");
+            File.WriteAllText(path, "{broken");
+            var copy = Assert.IsType<string>(Store.PreserveInvalid(path));
+            Assert.Equal(folder, Path.GetDirectoryName(copy));
+            Assert.Matches(@"^settings\.invalid-[0-9a-f]{8}\.json$", Path.GetFileName(copy));
+            Assert.Equal("{broken", File.ReadAllText(copy));
+            Assert.Equal("{broken", File.ReadAllText(path));
+
+            Assert.Equal(copy, Store.PreserveInvalid(path));
+            Assert.Equal(2, Directory.GetFiles(folder).Length);
+
+            File.WriteAllText(path, "{broken again");
+            Assert.NotEqual(copy, Store.PreserveInvalid(path));
+            Assert.Equal(3, Directory.GetFiles(folder).Length);
+
+            Assert.Null(Store.PreserveInvalid(Path.Combine(folder, "missing.json")));
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Null(Store.PreserveInvalid(path));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void LockedSettingsAreNotOverwrittenBeforeTheyAreBackedUp()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var path = Path.Combine(folder, "settings.json");
+            File.WriteAllText(path, "original");
+            var next = new Settings();
+            next.Wifi.Ssid = "next";
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var error = Assert.Throws<IOException>(() => Store.SaveAfterFailedLoad(next, path));
+                Assert.Equal("The existing settings.json could not be read or backed up, so it was not overwritten. " +
+                    "Close programs using it and save again.", error.Message);
+            }
+            Assert.Equal("original", File.ReadAllText(path));
+            Assert.Single(Directory.GetFiles(folder));
+
+            var invalid = next.Copy();
+            invalid.Display.ManualBrightness = 101;
+            Assert.Throws<InvalidDataException>(() => Store.SaveAfterFailedLoad(invalid, path));
+            Assert.Equal("original", File.ReadAllText(path));
+            Assert.Single(Directory.GetFiles(folder));
+
+            Store.SaveAfterFailedLoad(next, path);
+            Assert.Equal("next", Store.Load(path).Wifi.Ssid);
+            Assert.Equal("original", File.ReadAllText(Assert.Single(Directory.GetFiles(folder, "settings.invalid-*.json"))));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     [Theory]
     [InlineData(60)]
     [InlineData(300)]

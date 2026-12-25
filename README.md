@@ -83,7 +83,7 @@ The HTTP/WMI checkbox controls only external sensors. A valid built-in reading t
 
 ## Storage and firmware
 
-Settings live in `%LOCALAPPDATA%\CydStats\v3\settings.json`. Wi-Fi credentials and tokens are stored in plaintext. Keep settings, staged firmware and binaries containing these values private.
+Settings live in `%LOCALAPPDATA%\CydStats\v3\settings.json`. Wi-Fi credentials and tokens are stored in plaintext. Keep settings, staged firmware and binaries containing these values private. If the app cannot load `settings.json`, it keeps a copy next to it as `settings.invalid-*.json`; these copies also contain the passwords and tokens. Build firmware with the app version from the same release, because an older app does not stage newer firmware files.
 
 Firmware actions require PlatformIO. V3 checks the repository’s `.venv\Scripts`, then `%LOCALAPPDATA%\CydStatsDev\platformio\Scripts`, then PATH. A standalone executable outside the repository prompts for the folder containing `platformio.ini`. The initial build downloads toolchain packages into `%USERPROFILE%\.pio-cyd3`.
 

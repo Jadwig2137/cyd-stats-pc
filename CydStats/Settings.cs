@@ -4,6 +4,7 @@ global using System.Text.Json;
 global using System.Text.Json.Nodes;
 global using System.Text;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
 namespace CydStats;
@@ -181,6 +182,34 @@ public static class Store
         var settings = Wire.Parse<Settings>(File.ReadAllText(path));
         settings.Validate();
         return settings;
+    }
+    public static string? PreserveInvalid(string path)
+    {
+        try
+        {
+            var content = File.ReadAllBytes(path);
+            var copy = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,
+                $"{Path.GetFileNameWithoutExtension(path)}.invalid-{Convert.ToHexStringLower(SHA256.HashData(content))[..8]}.json");
+            if (File.Exists(copy)) return copy;
+            var temp = copy + "." + Guid.NewGuid() + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temp, content);
+                File.Move(temp, copy, true);
+            }
+            finally { File.Delete(temp); }
+            return copy;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+    // For a file that could not be loaded or copied at startup: never replace it without a backup.
+    public static void SaveAfterFailedLoad(Settings settings, string path)
+    {
+        settings.Validate();
+        if (File.Exists(path) && PreserveInvalid(path) == null)
+            throw new IOException("The existing settings.json could not be read or backed up, so it was not overwritten. " +
+                "Close programs using it and save again.");
+        Save(settings, path);
     }
     public static void Save(Settings settings, string path)
     {

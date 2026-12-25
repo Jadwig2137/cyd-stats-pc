@@ -12,7 +12,7 @@ The interface is designed for landscape orientation. This board's touch wiring i
 
 ## On-device interface
 
-The bottom bar always provides large Home, Trends, Media, and Settings touch targets.
+The bottom bar always provides large Home, Trends, Media, and Settings touch targets. One touch triggers one action; holding a finger on the screen does not repeat it.
 
 ### Home
 
@@ -38,9 +38,13 @@ Settings are split into three tabs so every option fits on the screen:
 
 - **Display:** theme, home layout, value smoothing, reduced motion, brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`), and trend window (`60`/`300` seconds)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
-- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode)
+- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode or when no telemetry token is configured)
 
 On-device changes persist across restarts. Choose **Display → Sync from CYD** in the Windows app to copy them to the PC.
+
+## OTA updates
+
+Over-the-air updates require a telemetry token: it is the password for ArduinoOTA and for ElegantOTA (user `admin`). Firmware built without a token has OTA off: ElegantOTA is not started and ArduinoOTA, which also provides mDNS, is locked with a random password that is never shown. Flash such a board over USB.
 
 ## API
 

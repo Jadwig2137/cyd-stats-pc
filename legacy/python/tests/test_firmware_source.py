@@ -116,6 +116,10 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('display["trend_seconds"] = displayConfig.trendSeconds;', self.source)
         self.assertIn("DynamicJsonDocument doc(3072);", self.source)
 
+    def test_ota_off_is_shown_without_a_telemetry_token(self):
+        heap_text = self.source.split("String heapText()", 1)[1].split("\n", 1)[0]
+        self.assertIn("!strlen(configuredTelemetryToken())", heap_text)
+
     def test_status_exposes_additive_performance_diagnostics(self):
         self.assertIn('doc.createNestedObject("performance")', self.source)
         for key in (
@@ -132,7 +136,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "3.0.0"', self.source)
+        self.assertIn('FIRMWARE_VERSION = "3.0.1"', self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
@@ -171,6 +175,12 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_ntp_sync_timer_updates_and_unknown_media_state_accepted(self):
         self.assertIn("if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now;", self.source)
         self.assertIn('state != "none" && state != "unknown"', self.source)
+
+    def test_ota_is_never_open_without_token(self):
+        setup = self.source.split("void setupOTA() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("ElegantOTA.begin(&server);", setup)
+        self.assertIn("esp_random()", setup)
+        self.assertEqual(setup.count("ArduinoOTA.setPassword("), 2)
 
     def test_ota_and_ir_require_auth_and_ota_pauses_loop_work(self):
         self.assertIn("ArduinoOTA.setPassword(otaSecret);", self.source)

@@ -1,5 +1,30 @@
 # Verification snapshot
 
+## 3.0.1 (2026-12-25)
+
+Verified on Linux, without a board:
+
+- Python host and firmware source tests: **102 passed** (`unittest discover -s tests -p "test_*.py"` from `legacy/python`).
+- C# tests that need neither WPF nor Win32: **38 passed**.
+- `dotnet build CydStats.slnx -c Release -p:EnableWindowsTargeting=true`: succeeded with 0 warnings and 0 errors.
+- Touch gate host test (`tests/firmware/touch_gate_test.cpp`): passed.
+- Firmware build (`cyd-2432s028`): **SUCCESS**.
+  - RAM: 67,296 / 327,680 bytes (20.5%).
+  - Application flash: 1,361,869 / 1,966,080 bytes (69.3%).
+  - `.pio/build/cyd-2432s028/firmware.bin`: 1,368,448 bytes; SHA-256 `4949083B6F167AF47F13602352507908CFB8901516B871CEA4CE4CBD65A41196`.
+
+Full C# suite on Windows (GitHub Actions, commit 55524e8): **44 passed**, including `WindowTests`, `DesktopInstanceTests`, `LiveWindowsSample` and `CoverIsSmall`.
+
+Board acceptance on a CYD-2432S028 with firmware 3.0.1 built from 55524e8, checked by the owner on 2026-12-25:
+
+- Press RESET on the CYD while data is being sent over USB; data returns without any clicks, in `usb_only`: passed.
+- The same in `usb_preferred`: passed.
+- Hold Play/Pause for 2 s; the state changes once: passed.
+- Hold a settings row for 2 s; the value changes once: passed.
+- Tap a sleep-time row several times quickly; each tap changes the value once: passed.
+- Quick single touches are detected on every page: passed.
+- OTA with the correct token works: passed.
+
 ## Phase 2 host, firmware & EXE verification (2026-11-28)
 
 Verified on 2026-11-28 via `.\scripts\verify.ps1` and `.\dist\send_stats.exe --self-test` using Python 3.14.8, PlatformIO Core 6.2.0, Espressif32 7.0.1, Arduino-ESP32 2.0.17, TFT_eSPI 2.5.43, ElegantOTA 3.1.7, ArduinoJson 6.21.6, IRremoteESP8266 2.9.0, and TJpg_Decoder 1.1.0:

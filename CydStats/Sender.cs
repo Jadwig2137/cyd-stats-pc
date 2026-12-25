@@ -164,14 +164,15 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
             using var ticks = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            string? cached = null, lastError = null, confirmedCpuRoute = null;
+            string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;
             long check = 0;
+            var artwork = new ArtworkRetry();
             do
             {
                 await Requests.Process(link, ct);
                 var localCpu = cpuTemperature();
                 if (localCpu == null) confirmedCpuRoute = null;
-                var sample = hw.Poll(readings.WithCpu(localCpu));
+                var sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
                 var song = track;
                 string? error = null;
                 long start = Environment.TickCount64;
@@ -181,12 +182,28 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     await link.Send(Op.Telemetry, Payload(sample, song.Song, weather, clock.Elapsed.TotalSeconds,
                         remote == null ? null : endpoint.CommandPort), ct);
                     latency = Environment.TickCount64 - start;
-                    if (localCpu is > 0 and <= 150 && confirmedCpuRoute != link.Route)
+                    // A restart hidden by the Wi-Fi fallback loses the cover too, so read the cache again.
+                    if (route != link.Route) (cached, check) = (null, 0);
+                    route = link.Route;
+                    if (localCpu is > 0 and <= 150 && sample.System.CpuTemperatureC != null
+                        && confirmedCpuRoute != link.Route)
                     {
                         confirmedCpuRoute = link.Route;
                         log($"CYD acknowledged telemetry with built-in CPU temperature {localCpu:0.0} °C over {link.Route}.");
                     }
-                    if (song.Cover != null && song.Song.ArtworkId is { } id)
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    error = ex.Message;
+                    if (error != lastError) log("Device: " + error);
+                    // The board may have restarted and lost its cover, so read its cache again.
+                    (cached, check) = (null, 0);
+                    artwork.Reset();
+                }
+                if (error == null && song.Cover != null && song.Song.ArtworkId is { } id
+                    && artwork.Ready(id, Environment.TickCount64))
+                {
+                    try
                     {
                         if (Environment.TickCount64 >= check)
                         {
@@ -198,12 +215,14 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                             await link.Send(Op.Artwork, song.Cover, ct, id);
                             cached = id;
                         }
+                        artwork.Reset();
                     }
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
-                {
-                    error = ex.Message;
-                    if (error != lastError) log("Device: " + error);
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        artwork.Failed(id, Environment.TickCount64);
+                        log("Artwork: " + ex.Message);
+                        (cached, check) = (null, 0);
+                    }
                 }
                 lastError = error;
                 update(new(sample, song, weather, link.Route, latency, error));
