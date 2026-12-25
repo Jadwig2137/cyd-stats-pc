@@ -17,6 +17,9 @@ public static class Lrc
     const string Time = @"[0-9]{1,3}:[0-9]{2}(?:\.[0-9]{1,3})?";
     static readonly Regex Stamps = new(@"^[\s\uFEFF]*(?:\[(" + Time + @")\]\s*)+");
     static readonly Regex Words = new("<" + Time + ">");
+    // U+2669-266F and the emoji U+1F3B5 and U+1F3B6, with an optional variation selector.
+    static readonly Regex Notes = new(@"(?:[\u2669-\u266F]|\uD83C[\uDFB5\uDFB6])[\uFE0E\uFE0F]?");
+    static readonly Regex Filler = new(@"^[\s.\u2026\u00B7\u30FB\p{Pd}\uFE0E\uFE0F]*$");
     static readonly Regex Offset = new(@"^[\s\uFEFF]*\[offset:\s*([+-]?[0-9]{1,8})\s*\]", RegexOptions.IgnoreCase);
 
     // Sorted, display-ready lines. Empty when nothing in the text can be shown.
@@ -30,7 +33,10 @@ public static class Lrc
         {
             if (Offset.Match(row) is { Success: true } tag) offset = long.Parse(tag.Groups[1].Value, CultureInfo.InvariantCulture);
             if (found.Count == MaxLines || Stamps.Match(row) is not { Success: true } stamps) continue;
-            var words = Clean(Words.Replace(row[stamps.Length..], ""));
+            var raw = Words.Replace(row[stamps.Length..], "");
+            var words = Clean(Notes.Replace(raw, ""));
+            // Dots and dashes between music symbols are part of an instrumental break.
+            if (Filler.IsMatch(words) && Notes.IsMatch(raw)) words = "";
             var shown = Media.Text(words);
             // Only letters are compared, so punctuation and genuine question marks do not count as lost.
             var spelled = Regex.Replace(words, @"\P{L}+", " ");

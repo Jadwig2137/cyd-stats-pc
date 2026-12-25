@@ -50,7 +50,7 @@ public class LrcLyricsTests
     [Fact]
     public void PreparesTextForTheDisplay()
     {
-        Assert.Equal([(1, "It's déjà vu - ?")], Parse("[00:01.00]It’s  déjà vu – ♫"));
+        Assert.Equal([(1, "It's déjà vu - ?")], Parse("[00:01.00]It’s  déjà vu – ж"));
         var line = Assert.Single(Parse("[00:01.00]今日は天気がいい")).Item2;
         Assert.Contains("tenki", line);
         Assert.DoesNotContain("?", line);
@@ -60,6 +60,37 @@ public class LrcLyricsTests
     public void KeepsOneEmptyLinePerBreak() => Assert.Equal(
         [(1, "a"), (2, ""), (5, "b"), (6, "")],
         Parse("[00:01.00]a\n[00:02.00]\n[00:04.00]\n[00:05.00]b\n[00:06.00]  \n[00:03.00]"));
+
+    [Theory]
+    [InlineData("♪ one ♫ two ♬", "one two")]
+    [InlineData("🎵 one 🎶\ufe0f two ♪\ufe0e", "one two")]
+    [InlineData("♩♭♮♯one", "one")]
+    [InlineData("♪ ... one - two", "... one - two")]
+    [InlineData("♪", "")]
+    [InlineData("♪♫ 🎵\ufe0f 🎶", "")]
+    [InlineData("♪ ... ♪", "")]
+    [InlineData("– ♪… — ・♫·-", "")]
+    [InlineData("...", "...")]
+    [InlineData("-", "-")]
+    public void RemovesMusicSymbols(string text, string expected) => Assert.Equal(
+        [(1, "before"), (2, expected), (3, "after")],
+        Parse($"[00:01.00]before\n[00:02.00]{text}\n[00:03.00]after"));
+
+    [Fact]
+    public void MusicSymbolsAreInstrumentalBreaks()
+    {
+        Assert.Equal([(1, "a"), (2, ""), (5, "b")],
+            Parse("[00:01.00]a\n[00:02.00]♪\n[00:03.00]\n[00:04.00]🎶 ♪\n[00:05.00]b"));
+        Assert.Empty(Parse("[00:01.00]♪\n[00:02.00]♫ ♫"));
+    }
+
+    [Fact]
+    public void MusicSymbolsDoNotCountAsLetters()
+    {
+        Assert.Equal([(1, "ok")], Parse("[00:01.00]♪♪♪♪♪♪♪♪♪♪ ok 🎵🎵🎵"));
+        Assert.Empty(Parse("[00:01.00]♪♪♪♪♪♪♪♪♪♪\n[00:02.00]♪ погода ♪"));
+        Assert.Equal([(1, new string('x', 180))], Parse("[00:01.00]" + string.Concat(Enumerable.Repeat("🎵", 200)) + new string('x', 200)));
+    }
 
     [Theory]
     [InlineData("[00:01.00]오늘은 날씨가 좋다\n[00:02.00]산책하러 가자")]
