@@ -29,7 +29,12 @@ jobs:
         working-directory: legacy/python
         env:
           PYTHONPATH: ../..
-      - run: mkdir -p build && g++ -std=c++17 -Wall -Werror -Isrc tests/firmware/touch_gate_test.cpp -o build/touch_gate_test && ./build/touch_gate_test
+      - run: |
+          mkdir -p build
+          for name in touch_gate lyrics_window spectrum_bars; do
+            g++ -std=c++17 -Wall -Werror -Isrc "tests/firmware/${name}_test.cpp" -o "build/${name}_test"
+            "./build/${name}_test"
+          done
 
   firmware:
     runs-on: ubuntu-latest

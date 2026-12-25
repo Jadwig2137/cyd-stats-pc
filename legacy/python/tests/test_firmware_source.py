@@ -75,6 +75,9 @@ class FirmwareSourceTests(unittest.TestCase):
             "RENDER_MEDIA_ARTWORK",
             "RENDER_MEDIA_PROGRESS",
             "RENDER_SETTINGS",
+            "RENDER_MEDIA_LYRICS = 1 << 8",
+            "RENDER_MEDIA_FRAME = 1 << 9",
+            "RENDER_MEDIA_SPECTRUM = 1 << 10",
             "RENDER_FULL",
             "class RenderScheduler",
             "void request(uint16_t regions)",
@@ -136,7 +139,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "3.0.1"', self.source)
+        self.assertIn('FIRMWARE_VERSION = "4.0.0"', self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
@@ -264,6 +267,120 @@ class FirmwareSourceTests(unittest.TestCase):
             ("auto", "0xFFF00F"), ("fade_7", "0xFFE01F"),
         ):
             self.assertIn(f'{{"{cmd}", {code}}}', self.source)
+
+    def function(self, signature):
+        return self.source.split(signature + " {", 1)[1].split("\n}", 1)[0]
+
+    def test_lyrics_are_optional_and_never_reject_a_packet(self):
+        self.assertNotIn("lyrics", self.function("bool validTelemetry(JsonDocument &doc)"))
+        self.assertNotIn("accent", self.function("bool validTelemetry(JsonDocument &doc)"))
+        parser = self.function("void applyLyrics(JsonVariantConst incoming)")
+        self.assertIn("if (!incoming.is<JsonArrayConst>()) { lyricsState = LYRICS_OFF; return; }", parser)
+        self.assertIn('validNumber(line["t"], -10, 604800, false)', parser)
+        self.assertIn("lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;", parser)
+        self.assertNotIn("String", parser)
+        self.assertIn('applyLyrics(incomingMedia["lyrics"]);', self.source)
+        self.assertIn("LyricsState lyricsState = LYRICS_OFF;", self.source)
+
+    def test_lyrics_view_geometry_and_messages(self):
+        view = self.function("void drawLyricsView()")
+        self.assertIn("drawArtwork(8, 32, 56);", view)
+        self.assertIn("memset(drawnLyricKeys, 0, sizeof(drawnLyricKeys));", view)
+        self.assertIn("memset(drawnSpectrum, 0, sizeof(drawnSpectrum));", view)
+        self.assertNotIn("drawMediaControls", view)
+        track = self.function("void drawLyricsTrack()")
+        self.assertIn("tft.fillRect(71, 31, 241, 42, colors.background);", track)
+        self.assertIn("72, 32, 240, FONT_VALUE, colors.text", track)
+        self.assertIn("72, 56, 240, FONT_BODY, colors.muted", track)
+        progress = self.function("void drawLyricsProgress()")
+        self.assertIn("drawBar(72, 80, 160, 5,", progress)
+        self.assertIn("311, 76, 75, FONT_SMALL, colors.muted, TR_DATUM", progress)
+        rows = self.function("void drawLyricRows()")
+        self.assertIn("rowTop[] = {91, 111, 161}, rowHeight[] = {18, 50, 18};", rows)
+        self.assertIn("tft.fillRect(7, rowTop[i], 305, rowHeight[i], colors.background);", rows)
+        self.assertLess(rows.index("continue;"), rows.index("tft.fillRect("))
+        current = self.function("void drawCurrentLyric(const char *text, uint16_t color)")
+        for row in ("8, 112, 304, FONT_VALUE", "8, 124, 304, FONT_VALUE", "8, 136, 304, FONT_VALUE"):
+            self.assertIn(row, current)
+        self.assertIn("wrapLine(text, 304,", current)
+        self.assertIn('"Enable lyrics in Sources"', self.source)
+        self.assertIn('"No synced lyrics"', self.source)
+        self.assertIn('lyricsView ? "MEDIA // LYRICS" : "MEDIA // CONTROL"', self.source)
+
+    def test_lyrics_switch_between_packets_and_repaint_only_on_change(self):
+        rows = self.function("LyricRows lyricRows()")
+        self.assertIn("lyrics.select(lyricsClock.follow(liveMediaPosition()))", rows)
+        self.assertIn(
+            "if (lyricsViewActive() && !backlightOff && lyricRowsChanged()) renderScheduler.request(RENDER_MEDIA_LYRICS);",
+            self.function("void loop()"),
+        )
+
+    def test_lyrics_view_choice_is_kept_on_the_device_only(self):
+        self.assertIn('lyricsView = preferences.getBool("lyricsView", false);', self.source)
+        setter = self.function("void setLyricsView(bool enabled)")
+        self.assertLess(setter.index("if (lyricsView == enabled) return;"), setter.index("putBool"))
+        self.assertIn('preferences.begin("cyd-display", false); preferences.putBool("lyricsView", lyricsView);', setter)
+        self.assertNotIn("lyricsView", self.function("bool applyDisplayConfig(JsonDocument &doc)"))
+        self.assertNotIn("lyricsView", self.function("void saveDisplayConfig()"))
+        self.assertNotIn("lyricsView", self.function("void populateStatus(JsonDocument &doc)"))
+
+    def test_lyrics_view_touches_never_send_media_commands(self):
+        touch = self.function("void checkTouch()")
+        toggle = "if (currentPage == 2 && (lyricsView || y < 150)) { setLyricsView(!lyricsView); redrawNow(); return; }"
+        self.assertIn(toggle, touch)
+        self.assertLess(touch.index("if (y >= 204)"), touch.index(toggle))
+        self.assertLess(touch.index(toggle), touch.index("requestMediaControl(action)"))
+
+    def test_cover_accent_is_validated_and_limited_to_media(self):
+        accent = self.function("uint16_t mediaAccent(uint16_t fallback)")
+        self.assertIn("media.accent && !isMonochrome() ? media.accent : fallback", accent)
+        self.assertIn('media.accent = incomingMedia["accent"] | (uint16_t)0;', self.source)
+        for signature in (
+            "void drawArtworkFrame(int x, int y, int size)",
+            "void drawMediaProgressCard(int barY, int barH)",
+            "void drawMediaControls()",
+            "void drawLyricsProgress()",
+            "LyricRows lyricRows()",
+            "void drawSpectrum()",
+        ):
+            self.assertIn("mediaAccent(", self.function(signature))
+        for signature in (
+            "void drawMediaSummaryBay(int y)", "void drawNav()", "void drawHeaderContent(const String &title)",
+            "void drawHomeMediaMetrics()", "void drawWeatherBay(int y)",
+        ):
+            self.assertNotIn("mediaAccent(", self.function(signature))
+
+    def test_spectrum_frames_are_never_answered(self):
+        self.assertIn("SERIAL_SPECTRUM = 12", self.source)
+        frame = self.function("void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length)")
+        spectrum = frame.split("if (type == SERIAL_SPECTRUM) {", 1)[1].split("return;", 1)[0]
+        self.assertIn("serialAuthenticated && length == SpectrumBars::kBars", spectrum)
+        self.assertNotIn("sendSerial", spectrum)
+        self.assertNotIn("serialRejectedFrames", spectrum)
+        self.assertLess(frame.index("SERIAL_SPECTRUM"), frame.index("if (!serialAuthenticated)"))
+        receiver = self.function("void handleSerial()")
+        self.assertNotIn("sendSerialNack(", receiver)
+        self.assertEqual(receiver.count('rejectSerialFrame("CRC mismatch")'), 2)
+        self.assertIn(
+            "if (serialReceiver.type != SERIAL_SPECTRUM) sendSerialNack(serialReceiver.sequence, message);",
+            self.function("void rejectSerialFrame(const char *message)"),
+        )
+
+    def test_spectrum_draws_only_changed_parts_and_yields_to_serial(self):
+        draw = self.function("void drawSpectrum()")
+        self.assertIn("stale() || displayConfig.reducedMotion", draw)
+        self.assertIn("if (height == drawn) continue;", draw)
+        self.assertEqual(self.source.count("int spectrumX(int bar) { return 17 + bar * 9; }"), 1)
+        loop = self.function("void loop()")
+        step = loop.split("if (millis() - lastSpectrumStep >= 50) {", 1)[1]
+        self.assertIn("if (lyricsViewActive() && !backlightOff) { drawSpectrum(); handleSerial(); }", step)
+        self.assertNotIn("lastDisplayUpdate", step)
+        self.assertIn("now - lastDisplayUpdate >= 80", loop)
+
+    def test_status_lists_music_capabilities(self):
+        status = self.function("void populateStatus(JsonDocument &doc)")
+        for capability in ("media_lyrics", "media_accent", "audio_spectrum"):
+            self.assertIn(f'capabilities.add("{capability}");', status)
 
 
 if __name__ == "__main__":

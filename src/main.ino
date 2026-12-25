@@ -15,6 +15,8 @@
 #include "ui_fonts.h"
 #include "render_scheduler.h"
 #include "touch_gate.h"
+#include "lyrics_window.h"
+#include "spectrum_bars.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -66,7 +68,7 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "3.0.1";
+static const char *FIRMWARE_VERSION = "4.0.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
@@ -74,7 +76,7 @@ static const uint16_t HISTORY_SIZE = 300;
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
 static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
-enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11 };
+enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12 };
 
 WebServer server(80);
 TFT_eSPI tft;
@@ -130,8 +132,19 @@ struct Media {
   String title, artist, album, source, state, artworkId;
   bool playing = false;
   float position = NAN, duration = NAN;
+  uint16_t accent = 0;  // RGB565 taken from the cover, 0 = none.
   unsigned long receivedAt = 0;
 } media;
+
+enum LyricsState : uint8_t { LYRICS_OFF, LYRICS_NONE, LYRICS_READY };
+LyricsState lyricsState = LYRICS_OFF;
+LyricsWindow lyrics;
+LyricsClock lyricsClock;
+struct LyricRows { const char *text[3]; uint16_t color; uint32_t key[3]; };
+uint32_t drawnLyricKeys[3] = {};  // Rows on the screen, 0 = nothing drawn yet.
+bool lyricsView = false;          // Chosen by touch and kept on the device only.
+SpectrumBars spectrum;
+uint8_t drawnSpectrum[SpectrumBars::kBars] = {};  // Bar heights on the screen.
 
 struct Weather {
   float temperature = NAN, apparentTemperature = NAN, windKmh = NAN;
@@ -160,7 +173,7 @@ unsigned long lastStatMillis = 0, lastHistoryMillis = 0, lastStaleAgeRefresh = 0
 unsigned long lastClockUpdate = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
 unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
 TouchGate touchGate;
-unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0;
+unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0, lastSpectrumStep = 0;
 bool timeSynced = false, backlightOff = false;
 bool otaInProgress = false;
 bool telemetryAnimationActive = false;
@@ -191,6 +204,8 @@ Theme theme() {
   }
   return {0x0862, 0x10C4, 0x1926, 0x373F, 0xFDA6, 0xC6DC, 0xEFBE, 0x9D56, 0x4733, 0xFDA6, 0xFB2F, 0x63B1};
 }
+
+uint16_t mediaAccent(uint16_t fallback) { return media.accent && !isMonochrome() ? media.accent : fallback; }
 
 const uint8_t *fontData(FontRole role) {
   if (role == FONT_SMALL) return RobotoCondensedRegular10;
@@ -316,6 +331,7 @@ void loadDisplayConfig() {
   displayConfig.gpuTempAlert = preferences.getInt("tempAlert", 75);
   displayConfig.memoryAlert = preferences.getInt("memAlert", 90);
   displayConfig.trendSeconds = preferences.getUShort("trend", 300);
+  lyricsView = preferences.getBool("lyricsView", false);
   preferences.end();
   preferences.begin("cyd-link", true);
   transportMode = preferences.getString("mode", configuredDefaultTransportMode());
@@ -336,6 +352,12 @@ void saveDisplayConfig() {
   preferences.putInt("cpuAlert", displayConfig.cpuAlert); preferences.putInt("gpuAlert", displayConfig.gpuAlert);
   preferences.putInt("tempAlert", displayConfig.gpuTempAlert); preferences.putInt("memAlert", displayConfig.memoryAlert);
   preferences.putUShort("trend", displayConfig.trendSeconds); preferences.end();
+}
+
+void setLyricsView(bool enabled) {
+  if (lyricsView == enabled) return;
+  lyricsView = enabled;
+  preferences.begin("cyd-display", false); preferences.putBool("lyricsView", lyricsView); preferences.end();
 }
 
 void drawBar(int x, int y, int width, int height, int value, uint16_t color, int32_t background = -1, int threshold = -1) {
@@ -359,7 +381,7 @@ void drawBar(int x, int y, int width, int height, int value, uint16_t color, int
 String currentHeaderTitle() {
   if (currentPage == 0) return "CYD // HOME";
   if (currentPage == 1) return "TRENDS // " + String(displayConfig.trendSeconds) + "S";
-  if (currentPage == 2) return "MEDIA // CONTROL";
+  if (currentPage == 2) return lyricsView ? "MEDIA // LYRICS" : "MEDIA // CONTROL";
   return "SETTINGS // " + String(settingsSection == 0 ? "DISPLAY" : settingsSection == 1 ? "ALERTS" : "DEVICE");
 }
 
@@ -459,6 +481,11 @@ bool jpgOutput(int16_t x, int16_t y, uint16_t width, uint16_t height, uint16_t *
 
 bool artworkReady() { return artworkData && artworkLength && media.artworkId.length() && media.artworkId == cachedArtworkId; }
 
+void drawArtworkFrame(int x, int y, int size) {
+  Theme colors = theme();
+  tft.drawRect(x, y, size, size, media.playing ? mediaAccent(colors.primary) : colors.grid);
+}
+
 void drawArtwork(int x, int y, int size) {
   Theme colors = theme();
   tft.fillRect(x, y, size, size, colors.panelAlt);
@@ -476,7 +503,7 @@ void drawArtwork(int x, int y, int size) {
     tft.fillCircle(cx, cy, 4, colors.primary);
     drawText("NO ART", cx, y + size - 18, size - 12, FONT_SMALL, colors.muted, TC_DATUM, colors.panelAlt);
   }
-  tft.drawRect(x, y, size, size, media.playing ? colors.primary : colors.grid);
+  drawArtworkFrame(x, y, size);
 }
 
 String tempRightLabel(float temp) { return isnan(temp) ? "--C" : number(temp) + "C"; }
@@ -698,12 +725,15 @@ void drawHomeMediaMetrics() {
 
 String timeText(float seconds) { if (isnan(seconds)) return "--:--"; int value = max(0, (int)seconds); return String(value / 60) + ":" + (value % 60 < 10 ? "0" : "") + String(value % 60); }
 
+int mediaProgress(float livePosition) {
+  return (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) ? constrain((int)(livePosition * 100 / media.duration), 0, 100) : 0;
+}
+
 void drawMediaProgressCard(int barY, int barH) {
   Theme colors = theme();
   tft.fillRect(133, 117, 172, 24, colors.panel);
   float livePosition = liveMediaPosition();
-  int progress = (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) ? constrain((int)(livePosition * 100 / media.duration), 0, 100) : 0;
-  drawBar(133, barY, 172, barH, progress, isMonochrome() ? colors.primary : colors.secondary, colors.background);
+  drawBar(133, barY, 172, barH, mediaProgress(livePosition), mediaAccent(isMonochrome() ? colors.primary : colors.secondary), colors.background);
   drawText(timeText(livePosition), 133, 129, 75, FONT_SMALL, colors.text, TL_DATUM, colors.panel);
   drawText(timeText(media.duration), 305, 129, 75, FONT_SMALL, colors.muted, TR_DATUM, colors.panel);
 }
@@ -927,25 +957,128 @@ void drawTrends() {
 
 void drawMediaControls() {
   Theme colors = theme();
+  uint16_t accent = mediaAccent(colors.primary);
   const char *buttons[] = {"PREV", media.playing ? "PAUSE" : "PLAY", "NEXT"};
   for (int i = 0; i < 3; i++) {
     int bx = 8 + i * 104;
     bool center = (i == 1);
     uint16_t bg = (center && isMonochrome()) ? colors.primary : (center ? colors.panelAlt : colors.panel);
-    uint16_t border = center ? colors.primary : colors.grid;
-    uint16_t fg = (center && isMonochrome()) ? colors.background : (center ? colors.primary : colors.text);
+    uint16_t border = center ? accent : colors.grid;
+    uint16_t fg = (center && isMonochrome()) ? colors.background : (center ? accent : colors.text);
     tft.fillRoundRect(bx, 154, 96, 44, 2, bg);
     tft.drawRoundRect(bx, 154, 96, 44, 2, border);
-    if (center && !isMonochrome()) tft.fillRect(bx + 12, 154, 72, 2, colors.primary);
+    if (center && !isMonochrome()) tft.fillRect(bx + 12, 154, 72, 2, accent);
     drawText(buttons[i], bx + 48, 168, 84, FONT_BODY, fg, TC_DATUM, bg);
   }
 }
 
+bool lyricsViewActive() { return currentPage == 2 && lyricsView; }
+
+void drawLyricsTrack() {
+  Theme colors = theme();
+  tft.fillRect(71, 31, 241, 42, colors.background);
+  drawText(media.title.length() ? media.title : "No active track", 72, 32, 240, FONT_VALUE, colors.text, TL_DATUM, colors.background);
+  drawText(media.artist.length() ? media.artist : "Play audio on PC to sync", 72, 56, 240, FONT_BODY, colors.muted, TL_DATUM, colors.background);
+}
+
+void drawLyricsProgress() {
+  Theme colors = theme();
+  float livePosition = liveMediaPosition();
+  drawBar(72, 80, 160, 5, mediaProgress(livePosition), mediaAccent(isMonochrome() ? colors.primary : colors.secondary), colors.background);
+  tft.fillRect(236, 76, 76, 13, colors.background);
+  drawText(timeText(livePosition) + " / " + timeText(media.duration), 311, 76, 75, FONT_SMALL, colors.muted, TR_DATUM, colors.background);
+}
+
+// FNV-1a. Never 0, which stands for a row that is not drawn yet.
+uint32_t lyricKey(const char *text, uint16_t color) {
+  uint32_t key = 2166136261u ^ color;
+  while (*text) key = (key ^ (uint8_t)*text++) * 16777619u;
+  return key | 1;
+}
+
+// Previous, current and next line for the present moment.
+LyricRows lyricRows() {
+  Theme colors = theme();
+  LyricsSelection shown = lyrics.select(lyricsClock.follow(liveMediaPosition()));
+  LyricRows rows;
+  rows.text[0] = lyrics.text(shown.previous); rows.text[1] = lyrics.text(shown.current); rows.text[2] = lyrics.text(shown.next);
+  rows.color = mediaAccent(colors.primary);
+  if (lyricsState != LYRICS_READY) {
+    rows.text[1] = lyricsState == LYRICS_OFF ? "Enable lyrics in Sources" : "No synced lyrics";
+    rows.color = colors.muted;
+  }
+  for (int i = 0; i < 3; i++) rows.key[i] = lyricKey(rows.text[i], i == 1 ? rows.color : colors.muted);
+  return rows;
+}
+
+bool lyricRowsChanged() {
+  LyricRows rows = lyricRows();
+  return memcmp(rows.key, drawnLyricKeys, sizeof(drawnLyricKeys)) != 0;
+}
+
+void drawCurrentLyric(const char *text, uint16_t color) {
+  Theme colors = theme();
+  useFont(FONT_VALUE);
+  size_t rest = 0;
+  size_t length = wrapLine(text, 304, [text](size_t bytes) { return (int)tft.textWidth(String(text, bytes)); }, rest);
+  String firstLine(text, length);
+  if (!text[rest]) { drawText(firstLine, 8, 124, 304, FONT_VALUE, color, TL_DATUM, colors.background); return; }
+  drawText(firstLine, 8, 112, 304, FONT_VALUE, color, TL_DATUM, colors.background);
+  drawText(text + rest, 8, 136, 304, FONT_VALUE, color, TL_DATUM, colors.background);
+}
+
+void drawLyricRows() {
+  static const int rowTop[] = {91, 111, 161}, rowHeight[] = {18, 50, 18};
+  Theme colors = theme();
+  LyricRows rows = lyricRows();
+  for (int i = 0; i < 3; i++) {
+    if (rows.key[i] == drawnLyricKeys[i]) continue;
+    drawnLyricKeys[i] = rows.key[i];
+    tft.fillRect(7, rowTop[i], 305, rowHeight[i], colors.background);
+    if (i == 1) drawCurrentLyric(rows.text[i], rows.color);
+    else drawText(rows.text[i], 8, rowTop[i] + 1, 304, FONT_BODY, colors.muted, TL_DATUM, colors.background);
+  }
+}
+
+int spectrumX(int bar) { return 17 + bar * 9; }
+
+// Paints only the part of each bar that grew or shrank, so nothing flickers.
+void drawSpectrum() {
+  Theme colors = theme();
+  uint16_t color = mediaAccent(colors.primary);
+  bool hidden = stale() || displayConfig.reducedMotion;
+  for (int i = 0; i < SpectrumBars::kBars; i++) {
+    int height = hidden ? 0 : spectrum.height(i), drawn = drawnSpectrum[i];
+    if (height == drawn) continue;
+    if (height > drawn) tft.fillRect(spectrumX(i), 201 - height, 7, height - drawn, color);
+    else tft.fillRect(spectrumX(i), 201 - drawn, 7, drawn - height, colors.background);
+    drawnSpectrum[i] = height;
+  }
+}
+
+void recolorSpectrum() {
+  uint16_t color = mediaAccent(theme().primary);
+  for (int i = 0; i < SpectrumBars::kBars; i++) if (drawnSpectrum[i]) tft.fillRect(spectrumX(i), 201 - drawnSpectrum[i], 7, drawnSpectrum[i], color);
+}
+
+// Expects a cleared content area.
+void drawLyricsView() {
+  drawArtwork(8, 32, 56);
+  drawLyricsTrack();
+  drawLyricsProgress();
+  memset(drawnLyricKeys, 0, sizeof(drawnLyricKeys));
+  drawLyricRows();
+  memset(drawnSpectrum, 0, sizeof(drawnSpectrum));
+}
+
 void drawMedia() {
-  drawHeader("MEDIA // CONTROL");
-  drawArtwork(8, 34, 112);
-  drawMediaDetails();
-  drawMediaControls();
+  drawHeader(currentHeaderTitle());
+  if (lyricsView) drawLyricsView();
+  else {
+    drawArtwork(8, 34, 112);
+    drawMediaDetails();
+    drawMediaControls();
+  }
   drawNav();
 }
 
@@ -1039,11 +1172,20 @@ void renderFrame(uint16_t dirty) {
       bool artworkDrawn = false;
       if (dirty & RENDER_HOME) artworkDrawn = redrawDynamicHome();
       if ((dirty & RENDER_MEDIA_ARTWORK) && !artworkDrawn && targetHomeViewState() == HOME_VIEW_MEDIA) drawArtwork(8, 34, 112);
+      else if ((dirty & RENDER_MEDIA_FRAME) && !artworkDrawn && targetHomeViewState() == HOME_VIEW_MEDIA) drawArtworkFrame(8, 34, 112);
       if (!(dirty & RENDER_HOME) && (dirty & RENDER_HOME_METRICS) && lastStatMillis > 0 && !stale()) drawHomeMetrics();
       if (!(dirty & RENDER_HOME) && (dirty & RENDER_MEDIA_PROGRESS) && targetHomeViewState() == HOME_VIEW_MEDIA && media.playing && !stale()) drawHomeMediaProgress();
     } else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
-    else if (currentPage == 2) {
+    else if (lyricsViewActive()) {
+      if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(8, 32, 56);
+      else if (dirty & RENDER_MEDIA_FRAME) drawArtworkFrame(8, 32, 56);
+      if (dirty & RENDER_MEDIA_DETAILS) drawLyricsTrack();
+      if (dirty & (RENDER_MEDIA_DETAILS | RENDER_MEDIA_PROGRESS)) drawLyricsProgress();
+      if (dirty & RENDER_MEDIA_LYRICS) drawLyricRows();
+      if (dirty & RENDER_MEDIA_SPECTRUM) recolorSpectrum();
+    } else if (currentPage == 2) {
       if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(8, 34, 112);
+      else if (dirty & RENDER_MEDIA_FRAME) drawArtworkFrame(8, 34, 112);
       if (dirty & RENDER_MEDIA_DETAILS) { drawMediaDetails(); drawMediaControls(); }
       else if (dirty & RENDER_MEDIA_PROGRESS) drawMediaProgress();
     } else if (currentPage == 3 && (dirty & RENDER_SETTINGS)) drawSettingsContent();
@@ -1069,10 +1211,13 @@ uint16_t readFilteredTouch(uint8_t command) {
 }
 
 void requestMediaControl(const char *action);
+void redrawNow() {
+  renderScheduler.take();
+  renderFrame(RENDER_FULL); lastDisplayUpdate = millis();
+}
 void setPage(uint8_t page) {
   if (page == currentPage) return;
-  currentPage = page; renderScheduler.take();
-  renderFrame(RENDER_FULL); lastDisplayUpdate = millis();
+  currentPage = page; redrawNow();
 }
 
 int nextPercentThreshold(int value) { value += 5; return value > 100 ? 50 : value; }
@@ -1104,7 +1249,8 @@ void checkTouch() {
     } else trendGroup = 1 - trendGroup;
     renderScheduler.request(RENDER_FULL); return;
   }
-  if (currentPage == 2 && y >= 150) {
+  if (currentPage == 2 && (lyricsView || y < 150)) { setLyricsView(!lyricsView); redrawNow(); return; }
+  if (currentPage == 2) {
     const char *action = x < 108 ? "previous" : (x < 212 ? "play_pause" : "next");
     requestMediaControl(action); return;
   }
@@ -1181,13 +1327,24 @@ bool validTelemetry(JsonDocument &doc) {
   return true;
 }
 
+// Lines that cannot be used are skipped; they never reject the packet.
+void applyLyrics(JsonVariantConst incoming) {
+  lyrics.clear();
+  if (!incoming.is<JsonArrayConst>()) { lyricsState = LYRICS_OFF; return; }
+  for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
+    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>());
+  }
+  lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;
+}
+
 bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) {
   if (!validTelemetry(doc)) return false;
   JsonObject system = doc["system"], gpu = doc["gpu"], incomingMedia = doc["media"];
   String nextTitle = incomingMedia["title"] | "", nextArtist = incomingMedia["artist"] | "", nextAlbum = incomingMedia["album"] | "";
   String nextSource = incomingMedia["source"] | "", nextState = incomingMedia["state"] | "none", nextArtworkId = incomingMedia["artwork_id"] | "";
   bool mediaDetailsChanged = media.title != nextTitle || media.artist != nextArtist || media.album != nextAlbum || media.source != nextSource || media.state != nextState;
-  bool mediaArtworkChanged = media.artworkId != nextArtworkId;
+  bool mediaArtworkChanged = media.artworkId != nextArtworkId, playingChanged = media.playing != (nextState == "playing");
+  uint16_t previousAccent = mediaAccent(0);
   bool wasStale = stale();
   bool wasBoot = lastStatMillis == 0;
   bool prevUsb = mediaOverUsb;
@@ -1200,6 +1357,9 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   stats.gpuMemoryUsed = jsonUInt(gpu["memory_used_bytes"]); stats.gpuMemoryTotal = jsonUInt(gpu["memory_total_bytes"]);
   media.title = nextTitle; media.artist = nextArtist; media.album = nextAlbum; media.source = nextSource;
   media.state = nextState; media.playing = media.state == "playing"; media.position = jsonFloat(incomingMedia["position_s"]); media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
+  media.accent = incomingMedia["accent"] | (uint16_t)0;
+  applyLyrics(incomingMedia["lyrics"]);
+  bool accentChanged = mediaAccent(0) != previousAccent;
   JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
@@ -1216,6 +1376,8 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
     if (mediaDetailsChanged || wasStale) renderScheduler.request(RENDER_MEDIA_DETAILS);
     if (mediaArtworkChanged) renderScheduler.request(RENDER_MEDIA_ARTWORK);
   }
+  if (accentChanged && currentPage == 2) renderScheduler.request(lyricsView ? RENDER_MEDIA_SPECTRUM : RENDER_MEDIA_DETAILS);
+  if ((accentChanged || playingChanged) && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_FRAME);
   if (wasStale || prevUsb != mediaOverUsb) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
   telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
   if (backlightOff && !scheduledSleepActive()) setBacklight(true);
@@ -1353,6 +1515,7 @@ void populateStatus(JsonDocument &doc) {
   sleep["start"] = displayConfig.sleepStart;
   sleep["end"] = displayConfig.sleepEnd;
   JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("extended_trends"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
+  capabilities.add("media_lyrics"); capabilities.add("media_accent"); capabilities.add("audio_spectrum");
 }
 
 bool setTransportMode(const String &mode, bool persist) {
@@ -1375,6 +1538,10 @@ void resetSerialReceiver() {
 }
 
 void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length) {
+  if (type == SERIAL_SPECTRUM) {
+    if (serialAuthenticated && length == SpectrumBars::kBars) spectrum.receive(payload, millis());
+    return;
+  }
   if (type == SERIAL_HELLO) {
     DynamicJsonDocument doc(256); if (deserializeJson(doc, payload, length)) { sendSerialNack(sequence, "invalid hello"); return; }
     const char *expectedToken = configuredTelemetryToken();
@@ -1423,6 +1590,11 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   sendSerialNack(sequence, "unknown frame type");
 }
 
+// The sender never waits for an answer to a spectrum frame, so a bad one is dropped silently.
+void rejectSerialFrame(const char *message) {
+  if (serialReceiver.type != SERIAL_SPECTRUM) sendSerialNack(serialReceiver.sequence, message);
+}
+
 void handleSerial() {
   if (serialReceiver.headerLength && millis() - serialReceiver.lastByteAt > 1000) { serialRejectedFrames++; resetSerialReceiver(); }
   while (Serial.available()) {
@@ -1437,10 +1609,10 @@ void handleSerial() {
       if (serialReceiver.headerLength == sizeof(serialReceiver.header)) {
         if (serialReceiver.header[4] != 1) { serialRejectedFrames++; resetSerialReceiver(); continue; }
         serialReceiver.type = serialReceiver.header[5]; serialReceiver.sequence = readU16(serialReceiver.header + 6); serialReceiver.payloadLength = readU32(serialReceiver.header + 8); serialReceiver.expectedCrc = readU32(serialReceiver.header + 12);
-        if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { sendSerialNack(serialReceiver.sequence, "payload too large"); resetSerialReceiver(); continue; }
-        if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { sendSerialNack(serialReceiver.sequence, "out of memory"); resetSerialReceiver(); continue; } }
+        if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { rejectSerialFrame("payload too large"); resetSerialReceiver(); continue; }
+        if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { rejectSerialFrame("out of memory"); resetSerialReceiver(); continue; } }
         else {
-          if (serialReceiver.expectedCrc != serialCrc32(nullptr, 0)) { serialCrcErrors++; sendSerialNack(serialReceiver.sequence, "CRC mismatch"); }
+          if (serialReceiver.expectedCrc != serialCrc32(nullptr, 0)) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
           else processSerialFrame(serialReceiver.type, serialReceiver.sequence, nullptr, 0);
           resetSerialReceiver();
         }
@@ -1450,7 +1622,7 @@ void handleSerial() {
     if (serialReceiver.payload && serialReceiver.payloadRead < serialReceiver.payloadLength) {
       serialReceiver.payload[serialReceiver.payloadRead++] = value;
       if (serialReceiver.payloadRead == serialReceiver.payloadLength) {
-        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) { serialCrcErrors++; sendSerialNack(serialReceiver.sequence, "CRC mismatch"); }
+        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
         else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
         resetSerialReceiver();
       }
@@ -1616,7 +1788,13 @@ void loop() {
     lastClockUpdate = now; String currentClock = clockText();
     if (currentClock != lastRenderedClock || isStale != lastRenderedStale || mediaOverUsb != lastRenderedUsb) renderScheduler.request(RENDER_HEADER);
   }
+  if (lyricsViewActive() && !backlightOff && lyricRowsChanged()) renderScheduler.request(RENDER_MEDIA_LYRICS);
   if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) {
     lastDisplayUpdate = now; renderFrame(renderScheduler.take()); handleSerial();
+  }
+  // The spectrum has its own pace; every other region keeps the 80 ms limit above.
+  if (millis() - lastSpectrumStep >= 50) {
+    lastSpectrumStep = millis(); spectrum.fade(lastSpectrumStep);
+    if (lyricsViewActive() && !backlightOff) { drawSpectrum(); handleSerial(); }
   }
 }
