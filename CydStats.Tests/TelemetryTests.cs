@@ -318,4 +318,21 @@ public class TelemetryTests
         Assert.False(Playing(60, state: "paused").Jumped(Playing(60, state: "paused") with { MeasuredAt = 1 }, 60000));
         Assert.True(Playing(90, state: "paused").Jumped(Playing(60, state: "paused"), 60000));
     }
+
+    [Fact]
+    public void SentLyricTimesAscendAfterRounding()
+    {
+        LyricLine[] lines = [new(1.01, "a"), new(1.02, "b"), new(1.03, "c"), new(1.034, "d"), new(1.5, "e")];
+        for (int offset = -5000; offset <= 5000; offset++)
+        {
+            var sent = Sender.Outgoing(Playing(), lines, offset, 10000, (all, _) => all).Lyrics!;
+            Assert.Equal(lines.Select(x => x.Text), sent.Select(x => x.Text));
+            for (int i = 0; i < sent.Count; i++)
+            {
+                if (i > 0) Assert.True(sent[i].T > sent[i - 1].T, $"{sent[i - 1].T} and {sent[i].T} with {offset} ms");
+                Assert.InRange(sent[i].T - lines[i].T - offset / 1000d, -0.03, 0.03);
+                Assert.Equal(Math.Round(sent[i].T, 2), sent[i].T);
+            }
+        }
+    }
 }

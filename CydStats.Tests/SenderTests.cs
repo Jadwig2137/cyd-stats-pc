@@ -177,29 +177,32 @@ public class SenderTests
         });
     }
 
-    sealed class Board(string capabilities) : IUsb
+    // At is the clock of the pacer, Real the one of the player's position.
+    sealed class Board(string capabilities, Func<long> clock) : IUsb
     {
         public string Port => "COM3";
-        public readonly ConcurrentQueue<(Op Type, byte[] Data, long At)> Calls = [];
+        public readonly ConcurrentQueue<(Op Type, byte[] Data, long At, long Real)> Calls = [];
         public int Count(Op type) => Calls.Count(x => x.Type == type);
-        public (JsonNode Media, long At)[] Telemetry => [.. Calls.Where(x => x.Type == Op.Telemetry)
-            .Select(x => (JsonNode.Parse(x.Data)!["media"]!, x.At))];
+        public (JsonNode Media, long At, long Real)[] Telemetry => [.. Calls.Where(x => x.Type == Op.Telemetry)
+            .Select(x => (JsonNode.Parse(x.Data)!["media"]!, x.At, x.Real))];
         public byte[] Request(Op type, byte[] data, CancellationToken ct)
         {
-            Calls.Enqueue((type, data, Environment.TickCount64));
+            Calls.Enqueue((type, data, clock(), Environment.TickCount64));
             return type == Op.StatusRequest
                 ? System.Text.Encoding.UTF8.GetBytes($$"""{"device":"CYD","protocol":2,"capabilities":[{{capabilities}}]}""") : [];
         }
-        public void Post(Op type, byte[] data) => Calls.Enqueue((type, data, Environment.TickCount64));
+        public void Post(Op type, byte[] data) => Calls.Enqueue((type, data, clock(), Environment.TickCount64));
         public void Dispose() { }
     }
 
     // Runs the real loop against a fake board until it has received the given number of packets.
+    // Seconds are simulated unless real is set, so a busy machine does not change the times.
     static async Task<(Board Board, int Levels, List<string> Log)> Run(string capabilities, Music music, string state = "playing",
-        int packets = 3, Action<Sender>? started = null)
+        int packets = 3, Action<Sender>? started = null, bool real = false)
     {
+        long now = 0;
         var settings = new Settings { Music = music, Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
-        var board = new Board(capabilities);
+        var board = new Board(capabilities, real ? () => Environment.TickCount64 : () => now);
         var log = new List<string>();
         int levels = 0;
         var track = new Track(new Song("Title", "Artist", State: state, PositionS: 10, DurationS: 100),
@@ -209,7 +212,8 @@ public class SenderTests
             Player = _ => Task.FromResult(track),
             Connect = command => new Transport(settings, command, factory: _ => board),
             FindLyrics = (_, _) => Task.FromResult(Lines("line")),
-            Levels = _ => { levels++; return new byte[32]; }
+            Levels = _ => { levels++; return new byte[32]; },
+            Pace = real ? null : new(() => now, async (ms, ct) => { now += ms; await Task.Delay(1, ct); })
         };
         using var stop = new CancellationTokenSource();
         var running = Task.Run(() => sender.Run(stop.Token));
@@ -224,18 +228,22 @@ public class SenderTests
     [Fact]
     public async Task LoopSendsSpectrumBetweenTelemetry()
     {
+        long started = Environment.TickCount64;
         var (board, _, log) = await Run("\"audio_spectrum\"", new() { Lyrics = true }, packets: 4);
         var telemetry = board.Telemetry;
-        var elapsed = telemetry[^1].At - telemetry[0].At;
-        Assert.InRange(elapsed / (telemetry.Length - 1), 900, 1300);
-        Assert.InRange(board.Count(Op.Spectrum), elapsed / 120, elapsed / 40);
+        Assert.Equal(Enumerable.Range(0, telemetry.Length).Select(i => i * 1000L), telemetry.Select(x => x.At));
+        var frames = board.Calls.Where(x => x.Type == Op.Spectrum).Select(x => x.At).ToArray();
+        Assert.Equal(Enumerable.Range(0, frames.Length).Select(i => i * 50L), frames);
+        Assert.InRange(frames.Length, 60, 80);
         Assert.All(board.Calls.Where(x => x.Type == Op.Spectrum), x => Assert.Equal(32, x.Data.Length));
         Assert.Equal(1, board.Count(Op.StatusRequest));
         Assert.All(telemetry, x => Assert.IsType<JsonArray>(x.Media["lyrics"]));
         // The track is measured once, so its position can only move in the outgoing copy.
-        var last = telemetry.Where(x => (double)x.Media["position_s"]! > 10).ToArray();
-        Assert.InRange((double)last[^1].Media["position_s"]! - (double)last[^2].Media["position_s"]!
-            - (last[^1].At - last[^2].At) / 1000d, -0.2, 0.2);
+        // Each position was taken after the previous packet and before its own arrived.
+        var taken = telemetry.Select(x => (double)x.Media["position_s"]! * 1000).ToArray();
+        for (int i = 1; i < telemetry.Length; i++)
+            for (int j = 0; j < i; j++)
+                Assert.InRange(taken[i] - taken[j], telemetry[i - 1].Real - telemetry[j].Real - 1, telemetry[i].Real - (j == 0 ? started : telemetry[j - 1].Real) + 1);
         Assert.DoesNotContain(log, x => x.StartsWith("Device: "));
     }
 
@@ -256,7 +264,12 @@ public class SenderTests
     public async Task RequestsAreServedWhileSpectrumRuns()
     {
         Task<JsonObject>? status = null;
-        await Run("\"audio_spectrum\"", new(), started: sender => status = sender.Requests.Submit(null, default));
+        long started = Environment.TickCount64;
+        // Also the only run of the default pacer with spectrum: a busy machine makes it late, but it is never early.
+        var (board, _, _) = await Run("\"audio_spectrum\"", new(), started: sender => status = sender.Requests.Submit(null, default), real: true);
+        var telemetry = board.Telemetry;
+        for (int i = 0; i < telemetry.Length; i++) Assert.True(telemetry[i].At - started >= i * 1000);
+        Assert.InRange(board.Calls.Count(x => x.Type == Op.Spectrum && x.At <= telemetry[^1].At), 1, (telemetry[^1].At - started) / 50 + 2);
         Assert.True(status!.IsCompletedSuccessfully);
         Assert.Equal("CYD", (string?)(await status)["device"]);
     }

@@ -249,7 +249,10 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 {
                     var text = line.Text.Length > 180 ? line.Text[..180] : line.Text;
                     if ((room -= text.Length) < 0) break;
-                    lyrics.Add(new(Math.Round(line.T + offset, 2), text));
+                    // The display drops a line that is not later than the one before it.
+                    var t = Math.Round(line.T + offset, 2);
+                    if (lyrics.Count > 0 && t <= lyrics[^1].T) t = Math.Round(lyrics[^1].T + 0.01, 2);
+                    lyrics.Add(new(t, text));
                 }
         }
         // Telemetry goes out even if the lyrics cannot be used.
