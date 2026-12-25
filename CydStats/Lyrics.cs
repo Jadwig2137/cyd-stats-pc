@@ -1,3 +1,8 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
+
 namespace CydStats;
 
 // Original metadata as reported by the player, before Media.Text romanizes it for the display.
@@ -8,16 +13,145 @@ public record LyricLine(double T, string Text);
 
 public static class Lrc
 {
+    const int MaxBytes = 200 * 1024, MaxLines = 1000, MaxChars = 180;
+    const string Time = @"[0-9]{1,3}:[0-9]{2}(?:\.[0-9]{1,3})?";
+    static readonly Regex Stamps = new(@"^[\s\uFEFF]*(?:\[(" + Time + @")\]\s*)+");
+    static readonly Regex Words = new("<" + Time + ">");
+    static readonly Regex Offset = new(@"^[\s\uFEFF]*\[offset:\s*([+-]?[0-9]{1,8})\s*\]", RegexOptions.IgnoreCase);
+
     // Sorted, display-ready lines. Empty when nothing in the text can be shown.
-    public static IReadOnlyList<LyricLine> Parse(string? text) => [];
+    public static IReadOnlyList<LyricLine> Parse(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > MaxBytes) return [];
+        var found = new List<(long Ms, string Text)>();
+        long offset = 0;
+        int letters = 0, lost = 0;
+        foreach (var row in text.Split('\n', '\r'))
+        {
+            if (Offset.Match(row) is { Success: true } tag) offset = long.Parse(tag.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (found.Count == MaxLines || Stamps.Match(row) is not { Success: true } stamps) continue;
+            var words = Clean(Words.Replace(row[stamps.Length..], ""));
+            var shown = Media.Text(words);
+            // Only letters are compared, so punctuation and genuine question marks do not count as lost.
+            var spelled = Regex.Replace(words, @"\P{L}+", " ");
+            letters += spelled.Count(char.IsLetter);
+            if (shown.Contains('?')) lost += Media.Text(spelled).Count(c => c == '?');
+            foreach (Capture stamp in stamps.Groups[1].Captures.Take(MaxLines - found.Count)) found.Add((Milliseconds(stamp.Value), shown));
+        }
+        if (lost * 2 > letters || found.All(l => l.Text.Length == 0)) return [];
+        var lines = new List<LyricLine>();
+        foreach (var (ms, line) in found.OrderBy(l => l.Ms))
+            if (line.Length > 0 || lines.Count == 0 || lines[^1].Text.Length > 0)
+                lines.Add(new(Math.Max(0, ms - offset) / 1000d, line));
+        return lines;
+    }
+
+    static long Milliseconds(string stamp)
+    {
+        int colon = stamp.IndexOf(':');
+        return int.Parse(stamp[..colon], CultureInfo.InvariantCulture) * 60000L
+            + (long)(decimal.Parse(stamp[(colon + 1)..], CultureInfo.InvariantCulture) * 1000);
+    }
+
+    // Normalize throws on lone surrogates and U+FFFE. Media.Text returns at most 180 characters, so the rest needs no romanization.
+    static string Clean(string line) =>
+        string.Concat((line.Length > MaxChars ? line[..MaxChars] : line).EnumerateRunes()).Replace('\uFFFE', '\uFFFD').Normalize();
 
     // Up to six lines starting one before the line current at the position.
-    public static IReadOnlyList<LyricLine> Window(IReadOnlyList<LyricLine> lines, double position) => [];
+    public static IReadOnlyList<LyricLine> Window(IReadOnlyList<LyricLine> lines, double position)
+    {
+        int next = 0;
+        for (int end = lines.Count; next < end;)
+        {
+            int middle = (next + end) / 2;
+            if (lines[middle].T <= position) next = middle + 1; else end = middle;
+        }
+        return [.. lines.Skip(Math.Max(0, next - 2)).Take(6)];
+    }
 }
 
 public sealed class LyricsClient(HttpClient http, Func<long>? clock = null)
 {
+    record Reply(bool? Instrumental, string? SyncedLyrics);
+
+    const int CacheSize = 20, MaxBody = 1 << 20;
+    static readonly ProductInfoHeaderValue Agent = new(
+        new ProductHeaderValue("CydStats", typeof(LyricsClient).Assembly.GetName().Version!.ToString(3)));
+    readonly Func<long> clock = clock ?? (() => Environment.TickCount64);
+    readonly SemaphoreSlim gate = new(1);
+    // Most recently used last.
+    readonly List<(string Url, IReadOnlyList<LyricLine> Lines)> cache = [];
+    long blockedUntil = long.MinValue;
+
+    // Replaceable so that tests do not wait.
+    public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
     // Empty when the track has no synced lyrics. Throws IOException or HttpRequestException when it is worth retrying.
-    public Task<IReadOnlyList<LyricLine>> Find(TrackQuery track, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<LyricLine>>([]);
+    public async Task<IReadOnlyList<LyricLine>> Find(TrackQuery track, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(track.Title) || string.IsNullOrWhiteSpace(track.Artist)) return [];
+        bool album = !string.IsNullOrWhiteSpace(track.Album);
+        var url = Url(track, album);
+        await gate.WaitAsync(ct);
+        try
+        {
+            int hit = cache.FindIndex(e => e.Url == url);
+            if (hit >= 0)
+            {
+                var entry = cache[hit];
+                cache.RemoveAt(hit);
+                cache.Add(entry);
+                return entry.Lines;
+            }
+            var reply = await Get(url, ct);
+            if (reply == null && album)
+            {
+                // LRCLIB asks for 200-500 ms between requests.
+                await Delay(TimeSpan.FromMilliseconds(300), ct);
+                reply = await Get(Url(track, false), ct);
+            }
+            var lines = reply is { Instrumental: not true } ? Lrc.Parse(reply.SyncedLyrics) : [];
+            if (cache.Count == CacheSize) cache.RemoveAt(0);
+            cache.Add((url, lines));
+            return lines;
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested) { throw new IOException("LRCLIB timed out.", ex); }
+        finally { gate.Release(); }
+    }
+
+    static string Url(TrackQuery track, bool album)
+    {
+        var url = $"https://lrclib.net/api/get?track_name={Uri.EscapeDataString(track.Title)}&artist_name={Uri.EscapeDataString(track.Artist)}";
+        if (album) url += "&album_name=" + Uri.EscapeDataString(track.Album);
+        if (track.DurationS is { } s && Math.Round(s) is >= 1 and <= 3600 and var seconds)
+            url += "&duration=" + seconds.ToString(CultureInfo.InvariantCulture);
+        return url;
+    }
+
+    // Null when LRCLIB does not know the track.
+    async Task<Reply?> Get(string url, CancellationToken ct)
+    {
+        if (clock() < blockedUntil) throw new IOException("LRCLIB rate limit is active.");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.Add(Agent);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retry = response.Headers.RetryAfter;
+            // The server's own date keeps a wrong PC clock out of the calculation.
+            var wait = retry?.Delta ?? retry?.Date - (response.Headers.Date ?? DateTimeOffset.UtcNow) ?? TimeSpan.FromMinutes(1);
+            blockedUntil = clock() + (long)Math.Clamp(wait.TotalMilliseconds, 0, 3600000);
+            throw new IOException("LRCLIB rate limit reached.");
+        }
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(MaxBody, ct);
+        try
+        {
+            using var body = await response.Content.ReadAsStreamAsync(ct);
+            return await JsonSerializer.DeserializeAsync<Reply>(body, JsonSerializerOptions.Web, ct)
+                ?? throw new IOException("LRCLIB returned no data.");
+        }
+        catch (JsonException ex) { throw new IOException("LRCLIB returned malformed data.", ex); }
+    }
 }
