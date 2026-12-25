@@ -285,7 +285,7 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_lyrics_are_applied_only_after_validation(self):
         apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
         validated = apply.index("if (!validTelemetry(doc)) return false;")
-        for change in ("trackChangedAt = millis();", "media.accent = ", "applyLyrics("):
+        for change in ("trackChangedAt = millis();", "media.accent = ", "playback.receive(", "applyLyrics("):
             self.assertEqual(apply.count(change), 1)
             self.assertLess(validated, apply.index(change))
         self.assertEqual(self.source.count("applyLyrics("), 2)
@@ -310,7 +310,16 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertLess(waiting, off)
         self.assertLess(off, searching)
         self.assertIn("LYRICS_SEARCH_MS = 9000;", self.source)
-        self.assertIn("if (media.title != nextTitle || media.artist != nextArtist) trackChangedAt = millis();", self.source)
+        self.assertIn("bool trackChanged = media.title != nextTitle || media.artist != nextArtist;", self.source)
+        self.assertIn("if (trackChanged) trackChangedAt = millis();", self.source)
+
+    def test_playback_clock_restarts_on_track_change_and_after_stale(self):
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        receive = 'playback.receive(jsonFloat(incomingMedia["position_s"]), media.playing, trackChanged || wasStale, media.receivedAt);'
+        self.assertIn(receive, apply)
+        self.assertLess(apply.index("bool wasStale = stale();"), apply.index(receive))
+        self.assertLess(apply.index("bool trackChanged = "), apply.index("media.title = nextTitle;"))
+        self.assertLess(apply.index(receive), apply.index("lastStatMillis = millis();"))
 
     def test_text_fitting_does_not_measure_once_per_character(self):
         fit = self.function("String fitText(String value, int width, FontRole role)")
@@ -342,7 +351,7 @@ class FirmwareSourceTests(unittest.TestCase):
 
     def test_lyrics_switch_between_packets_and_repaint_only_on_change(self):
         rows = self.function("LyricRows lyricRows()")
-        self.assertIn("lyrics.select(lyricsClock.follow(liveMediaPosition()))", rows)
+        self.assertIn("lyrics.select(liveMediaPosition())", rows)
         self.assertIn(
             "if (lyricsViewActive() && !backlightOff && lyricRowsChanged()) renderScheduler.request(RENDER_MEDIA_LYRICS);",
             self.function("void loop()"),

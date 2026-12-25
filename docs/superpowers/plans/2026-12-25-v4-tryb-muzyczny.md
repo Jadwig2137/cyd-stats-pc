@@ -100,9 +100,9 @@ Nowe `capabilities`: `media_lyrics`, `media_accent`, `audio_spectrum`.
 | Tytuł / wykonawca | `(72, 32, w=240, FONT_VALUE)` / `(72, 56, w=240, FONT_BODY, muted)` |
 | Postęp | pasek `(72, 80, 160, 5)`, czas `1:12 / 4:21` `(311, 76, FONT_SMALL, TR)` |
 | Poprzedni wers | `(8, 92, w=304, FONT_BODY, muted)` |
-| Bieżący wers | `(8, 112)` i `(8, 136)`, `w=304`, `FONT_VALUE`, najwyżej 2 linie, druga z `...` |
+| Bieżący wers | jedna linia `(8, 124)`, dwie linie `(8, 112)` i `(8, 136)`, `w=304`, `FONT_VALUE`, najwyżej 2 linie, druga z `...` |
 | Następny wers | `(8, 162, w=304, FONT_BODY, muted)` |
-| Widmo | y = 181..200, 32 słupki szerokości 7 px co 9 px od x = 16 |
+| Widmo | y = 181..200, 32 słupki szerokości 7 px co 9 px od x = 17 |
 
 ### Interfejsy C#
 

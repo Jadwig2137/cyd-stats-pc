@@ -16,6 +16,7 @@
 #include "render_scheduler.h"
 #include "touch_gate.h"
 #include "lyrics_window.h"
+#include "playback_clock.h"
 #include "spectrum_bars.h"
 #include "text_fit.h"
 
@@ -133,16 +134,16 @@ struct Telemetry {
 struct Media {
   String title, artist, album, source, state, artworkId;
   bool playing = false;
-  float position = NAN, duration = NAN;
+  float duration = NAN;
   uint16_t accent = 0;  // RGB565 taken from the cover, 0 = none.
   unsigned long receivedAt = 0;
 } media;
+PlaybackClock playback;
 
 enum LyricsState : uint8_t { LYRICS_OFF, LYRICS_NONE, LYRICS_READY };
 LyricsState lyricsState = LYRICS_OFF;
 unsigned long trackChangedAt = 0;
 LyricsWindow lyrics;
-LyricsClock lyricsClock;
 struct LyricRows { const char *text[3]; uint16_t color; uint32_t key[3]; };
 uint32_t drawnLyricKeys[3] = {};  // Rows on the screen, 0 = nothing drawn yet.
 bool lyricsView = false;          // Chosen by touch and kept on the device only.
@@ -607,12 +608,8 @@ void drawIoStrip(int y) {
 }
 
 float liveMediaPosition() {
-  float livePosition = media.position;
   // Freeze playback extrapolation at the stale boundary and cap at track duration.
-  if (media.playing && !isnan(livePosition)) {
-    unsigned long elapsedMs = !stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs();
-    livePosition += elapsedMs / 1000.0f;
-  }
+  float livePosition = playback.position(!stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs());
   if (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) livePosition = min(livePosition, media.duration);
   return livePosition;
 }
@@ -1002,7 +999,7 @@ const char *lyricsMessage() {
 // Previous, current and next line for the present moment.
 LyricRows lyricRows() {
   Theme colors = theme();
-  LyricsSelection shown = lyrics.select(lyricsClock.follow(liveMediaPosition()));
+  LyricsSelection shown = lyrics.select(liveMediaPosition());
   LyricRows rows;
   rows.text[0] = lyrics.text(shown.previous); rows.text[1] = lyrics.text(shown.current); rows.text[2] = lyrics.text(shown.next);
   rows.color = mediaAccent(colors.primary);
@@ -1348,7 +1345,8 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   bool mediaDetailsChanged = media.title != nextTitle || media.artist != nextArtist || media.album != nextAlbum || media.source != nextSource || media.state != nextState;
   bool mediaArtworkChanged = media.artworkId != nextArtworkId, playingChanged = media.playing != (nextState == "playing");
   uint16_t previousAccent = mediaAccent(0);
-  if (media.title != nextTitle || media.artist != nextArtist) trackChangedAt = millis();
+  bool trackChanged = media.title != nextTitle || media.artist != nextArtist;
+  if (trackChanged) trackChangedAt = millis();
   bool wasStale = stale();
   bool wasBoot = lastStatMillis == 0;
   bool prevUsb = mediaOverUsb;
@@ -1360,7 +1358,8 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   stats.gpu = jsonFloat(gpu["utilization_percent"]); stats.gpuTemp = jsonFloat(gpu["temperature_c"]); stats.gpuFan = jsonFloat(gpu["fan_percent"]); stats.gpuPower = jsonFloat(gpu["power_watts"]);
   stats.gpuMemoryUsed = jsonUInt(gpu["memory_used_bytes"]); stats.gpuMemoryTotal = jsonUInt(gpu["memory_total_bytes"]);
   media.title = nextTitle; media.artist = nextArtist; media.album = nextAlbum; media.source = nextSource;
-  media.state = nextState; media.playing = media.state == "playing"; media.position = jsonFloat(incomingMedia["position_s"]); media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
+  media.state = nextState; media.playing = media.state == "playing"; media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
+  playback.receive(jsonFloat(incomingMedia["position_s"]), media.playing, trackChanged || wasStale, media.receivedAt);
   media.accent = incomingMedia["accent"] | (uint16_t)0;
   applyLyrics(incomingMedia["lyrics"]);
   bool accentChanged = mediaAccent(0) != previousAccent;

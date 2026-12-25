@@ -33,14 +33,15 @@ The page has two views. The display remembers the last one used.
 - **Controls** (`MEDIA // CONTROL`) shows album artwork, title, artist, album, playback state, and progress. Previous, dynamic `PLAY`/`PAUSE`, and next commands are sent back to the Windows sender. Tap the upper part of the page, above the buttons, to open the lyrics view.
 - **Lyrics** (`MEDIA // LYRICS`) shows a smaller cover, title, artist, progress, the previous, current, and next line, and the audio spectrum. Tap the content to return to the controls.
 
-The lyrics area shows one of two messages when there are no lines:
+The lyrics area shows one of these messages when there are no lines:
 
 | Message | Meaning |
 | --- | --- |
+| `Waiting for telemetry` | The display has started and has not received any data yet. |
 | `Enable lyrics in Sources` | **Synced lyrics** is off in the Windows app, or the app is older than 4.0.0. |
-| `No synced lyrics` | Lyrics are on, but there are none for this track. |
+| `No synced lyrics` | Lyrics are on, but there are none for this track. Appears about 9 seconds after the track changes, because the app may still be searching. |
 
-The rest of the view works in both cases. When the connection is lost, the current line stops along with the progress bar.
+The rest of the view keeps working. When the connection is lost, the current line stops along with the progress bar.
 
 The spectrum appears only over USB. Its area stays empty over Wi-Fi, when **Audio spectrum** is off, and with reduced motion.
 
@@ -91,7 +92,7 @@ Both fields are optional parts of the `media` section. The protocol version is s
 | `media.lyrics` | Missing or `null`: lyrics are off or the app is older. `[]`: no lyrics for this track. Otherwise up to six objects `{"t": seconds, "text": "..."}` in ascending order of `t`, with no repeated times. An empty `text` is an instrumental break. |
 | `media.accent` | Cover colour as an RGB565 number from 1 to 65535, or `null`. |
 
-`media.position_s` is the position at the moment the packet is sent. The app adds `Lyrics offset (ms)` to every `t`, so the display needs no offset setting. The firmware accepts `t` from -10 to 604800 and skips invalid lines without rejecting the packet. It moves between the received lines on its own until the next packet arrives.
+`media.position_s` is the position at the moment the packet is sent. The app adds `Lyrics offset (ms)` to every `t`, so the display needs no offset setting. The firmware accepts `t` from -10 to 604800 and skips invalid lines without rejecting the packet. It moves between the received lines on its own until the next packet arrives. Lines are timed for normal playback speed; at other speeds they can be slightly off, most of all in the first seconds.
 
 ### Spectrum frame (USB type 12)
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -75,20 +74,6 @@ class LyricsWindow {
 
   Line lines_[kMaxLines];
   uint8_t count_ = 0;
-};
-
-// Telemetry corrects the extrapolated position every second. Holding still on
-// small steps back keeps a line from flipping to the previous one and forth.
-class LyricsClock {
- public:
-  float follow(float position) {
-    if (!(position < held_ && held_ - position < kHoldSeconds)) held_ = position;
-    return held_;
-  }
-
- private:
-  static constexpr float kHoldSeconds = 0.5f;
-  float held_ = NAN;
 };
 
 // Word wrap for two lines. measure(bytes) returns the width of that many leading

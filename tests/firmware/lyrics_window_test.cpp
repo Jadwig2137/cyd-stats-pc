@@ -101,30 +101,6 @@ int main() {
     CHECK(window.add(4, "  a\nb\tc"));  // A line break would move the smooth-font cursor.
     CHECK(!strcmp(window.text(3), "a b c"));
   }
-  {
-    LyricsClock clock;
-    CHECK(clock.follow(10) == 10);
-    CHECK(clock.follow(10.4f) == 10.4f);
-    CHECK(clock.follow(10.0f) == 10.4f);  // A small correction does not move back.
-    CHECK(clock.follow(10.3f) == 10.4f);
-    CHECK(clock.follow(10.5f) == 10.5f);
-    CHECK(clock.follow(10.0f) == 10.0f);  // Half a second or more is a real seek.
-    CHECK(clock.follow(200) == 200);
-    CHECK(clock.follow(0) == 0);
-    CHECK(isnan(clock.follow(NAN)));
-    CHECK(clock.follow(3) == 3);
-  }
-  {
-    // The correction from 5.1 to 4.8 s around a line at 5 s keeps the new line on the screen.
-    LyricsWindow window;
-    LyricsClock clock;
-    window.add(1, "a");
-    window.add(5, "b");
-    CHECK(selects(window, clock.follow(5.1f), 0, 1, -1));
-    CHECK(selects(window, clock.follow(4.8f), 0, 1, -1));
-    CHECK(selects(window, clock.follow(5.2f), 0, 1, -1));
-    CHECK(selects(window, clock.follow(2), -1, 0, 1));
-  }
   CHECK(wrapped("") == "|");
   CHECK(wrapped("short") == "short|");
   CHECK(wrapped("exactly 10") == "exactly 10|");

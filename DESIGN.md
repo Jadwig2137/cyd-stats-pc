@@ -145,7 +145,7 @@ The Media flags keep their triggers in the lyrics view but repaint its own bound
 | `RENDER_MEDIA_DETAILS` | Title and artist `(71, 31, 241, 42)`, then bar and timer |
 | `RENDER_MEDIA_PROGRESS` | Bar and timer `(72, 76, 240, 13)` |
 
-**Spectrum bars** repaint inside `(16, 181, 286, 20)`: only the bars whose height changed, at most once every 50 ms. They never trigger a repaint of the lyrics or the header.
+**Spectrum bars** repaint inside `(17, 181, 286, 20)`: only the bars whose height changed, at most once every 50 ms. They never trigger a repaint of the lyrics or the header.
 
 ### Bug Fixes Addressed by This Spec
 1. **Endless 500 ms Alert Blink Loop Removed**: Replace `lastBlinkMillis` 500 ms `blinkState` toggle in `loop()` with steady semantic alert presentation (`!` tag + alert border + `danger` bar and `gpuTemp` highlight when `gpuTemp >= gpuTempAlert`) conforming to MOTION 1 and `reducedMotion`.
@@ -293,6 +293,7 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 | Spectrum | `y=181..200`, 32 bars, `7 px` wide every `9 px` from `x=17` (last bar ends at `x=302`) | Cover accent or `primary` |
 
 - **Line selection**: the firmware picks the line from the live position between telemetry packets. The time offset is already in the received `t` values. An empty line is an instrumental break and stays blank.
+- **Live position** (`src/playback_clock.h`, also used by the progress bar): while a track plays, a packet ahead of the running position applies at once. A packet behind it counts as late and is ignored until five in a row agree; then the position waits instead of stepping back. Seeks of `1 s` or more, track changes, pause, resume, and recovery from stale apply at once.
 - **Empty messages**: `Waiting for telemetry` shows from boot until the first valid packet. `Enable lyrics in Sources` means the packets carry no lyrics field. `No synced lyrics` appears only when the list is still empty `9 s` after the title or artist changed; until then the row stays blank, because the app sends an empty list while it is searching. Lines that arrive earlier show at once.
 - **Spectrum (exception to MOTION 1)**: the bars move continuously because they show a live signal, like a level meter, and not decoration. The exception is limited to this `20 px` band.
   - Shown only while frames arrive over USB. The bars fade out after 500 ms without a frame. Over Wi-Fi the band stays empty and nothing else moves into it.
