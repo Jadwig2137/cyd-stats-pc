@@ -82,7 +82,7 @@ Lyrics can be missing or badly timed. **Lyrics offset (ms)** corrects the timing
 
 ### Cover colour
 
-The app picks the dominant saturated colour of the cover and lightens it until it is readable on the dark themes. The Media page uses it for the progress bar, cover frame, current lyric line and spectrum. A colourless cover keeps the theme colours, and the `monochrome` theme ignores the cover colour.
+The app picks the dominant saturated colour of the cover and lightens it until it is readable on the dark themes. The Media page uses it for the progress bar, cover frame, play/pause button, current lyric line and spectrum. The **Media** layout on Home uses it for the progress bar and cover frame. A colourless cover keeps the theme colours, and the `monochrome` theme ignores the cover colour.
 
 ## Device and data sources
 

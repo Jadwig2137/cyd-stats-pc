@@ -95,11 +95,11 @@ Thresholds: Normal text (10 px / 14 px) `>= 4.5:1`; Large text (20 px / 30 px) `
 | `grid` on `panel` (divider / plot frame) | 3.79:1 | 3.49:1 | 3.76:1 | Non-text >= 3.0 (PASS) |
 | `grid` on `panelAlt` (tab / active border) | 3.33:1 | 3.13:1 | 3.23:1 | Non-text >= 3.0 (PASS) |
 
-### 3.4 Cover Accent (Media Page Only)
+### 3.4 Cover Accent (Media Content Only)
 - **Source**: `media.accent`, picked by the Windows app from the album cover. The app lightens the dominant saturated color until it reaches `>= 4.5:1` on the dark theme panels. A colorless cover sends `null`.
-- **Applies to**: progress bar fill, artwork frame, current lyric line, and spectrum bars in the Media page content (`currentPage == 2`).
-- **Does not apply to**: header, nav bar, transport buttons, status text, alerts, and every other page, including the Home `media` layout. These keep the theme roles.
-- **Fallback**: with `null` or a missing field, the same elements use their theme color.
+- **Applies to**: progress bar fill, artwork frame while playing, center transport button, current lyric line, and spectrum bars on the Media page (`currentPage == 2`), plus the progress bar and artwork frame of the Home `media` layout.
+- **Does not apply to**: header, nav bar, `PREV` / `NEXT`, status text, alerts, and everything else. These keep the theme roles.
+- **Fallback**: with `null` or a missing field, the progress bar uses `secondary` and the other elements use `primary`.
 - **`monochrome` ignores it**: the palette is achromatic and its surfaces are light, so an accent tuned for dark panels would fail contrast.
 
 ---
@@ -133,14 +133,16 @@ Keep `RenderScheduler` and all `RenderDirty` flags in `src/render_scheduler.h` i
 | `RENDER_MEDIA_DETAILS` | `title` / `artist` / `album` / `source` / `state` change on Media | Right card `(126, 34, 186, 112)` + transport `(8, 154, 304, 44)` | Repaints card `colors.panel` + `drawMediaControls()` |
 | `RENDER_MEDIA_PROGRESS` | 1 Hz playback timeline tick while `media.playing && !stale()` | Progress sub-band inside card `(133, 117, 172, 24)` | `fillRect(133, 117, 172, 24, colors.panel)` before bar + timers |
 | `RENDER_SETTINGS` | Transport/Wi-Fi/stale flip while on Settings (`currentPage == 3`) | Tabs + 6 rows `(8, 32, 304, 170)` via `drawSettingsContent()` | Clears `(0, 28, 320, 176)` without re-calling `drawHeader()` |
-| `RENDER_MEDIA_LYRICS` | Current line, received lines or empty message change in the lyrics view | Lyrics band `(8, 92, 304, 87)` | Clears the band in `colors.background` before text |
+| `RENDER_MEDIA_LYRICS` | Current line, received lines or empty message change in the lyrics view | Only the changed rows: previous `(7, 91, 305, 18)`, current `(7, 111, 305, 50)`, next `(7, 161, 305, 18)` | Clears each changed row in `colors.background` before text |
+| `RENDER_MEDIA_FRAME` | Play/pause or accent change on Media or Home-Media | `1 px` artwork frame | Redraws the frame only |
+| `RENDER_MEDIA_SPECTRUM` | Accent change in the lyrics view | Visible part of the bars in `(17, 181, 286, 20)` | Recolors the bars. New levels are drawn outside the scheduler, at most every 50 ms |
 
 The Media flags keep their triggers in the lyrics view but repaint its own bounds:
 
 | `RenderDirty` Flag | Repaint Bounds in the Lyrics View |
 | :--- | :--- |
 | `RENDER_MEDIA_ARTWORK` | `(8, 32, 56, 56)` |
-| `RENDER_MEDIA_DETAILS` | Title and artist `(72, 32, 240, 41)` |
+| `RENDER_MEDIA_DETAILS` | Title and artist `(71, 31, 241, 42)`, then bar and timer |
 | `RENDER_MEDIA_PROGRESS` | Bar and timer `(72, 76, 240, 13)` |
 
 **Spectrum bars** repaint inside `(16, 181, 286, 20)`: only the bars whose height changed, at most once every 50 ms. They never trigger a repaint of the lyrics or the header.
@@ -270,7 +272,7 @@ The page has two views. The display remembers the last one used. Header (`y < 28
   - `y=129`: Elapsed `timeText(livePosition)` (`x=133, FONT_SMALL, text`) and Total `timeText(media.duration)` (`x=305, TR_DATUM, FONT_SMALL, muted`).
 - **Transport Buttons (`y=154..197`, `44 px` tall, touch zone `y=150..203`)**:
   - `PREV`: `(x=8, y=154, w=96, h=44)` (`touch x < 108`)
-  - `PAUSE` / `PLAY`: `(x=112, y=154, w=96, h=44)` (`touch 108 <= x < 212`) with `panelAlt` fill, `primary` border, and `2 px` top `primary` accent bar (`x=124..195, y=154`).
+  - `PAUSE` / `PLAY`: `(x=112, y=154, w=96, h=44)` (`touch 108 <= x < 212`) with `panelAlt` fill, plus border, label, and `2 px` top bar (`x=124..195, y=154`) in the cover accent, otherwise `primary`.
   - `NEXT`: `(x=216, y=154, w=96, h=44)` (`touch x >= 212`)
   - Button label centered at `(bx + 48, 168, w=84, FONT_BODY, TC_DATUM)`.
 
@@ -279,19 +281,20 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 
 | Element | Position | Style |
 | :--- | :--- | :--- |
-| Artwork | `drawArtwork(8, 32, 56)` | `56x56`, `1 px` frame |
+| Artwork | `drawArtwork(8, 32, 56)` | `56x56`, `1 px` frame in the cover accent or `primary` while playing, otherwise `grid` |
 | Title | `(x=72, y=32, w=240)` | `FONT_VALUE`, `text` |
 | Artist | `(x=72, y=56, w=240)` | `FONT_BODY`, `muted` |
 | Progress bar | `(x=72, y=80, w=160, h=5)` | Cover accent or theme color |
-| Time (`1:12 / 4:21`) | `(x=311, y=76)` | `FONT_SMALL`, `TR_DATUM` |
+| Time (`1:12 / 4:21`) | `(x=311, y=76, w=75)` | `FONT_SMALL`, `muted`, `TR_DATUM` |
 | Previous line | `(x=8, y=92, w=304)` | `FONT_BODY`, `muted` |
-| Current line | `(x=8, y=112, w=304)` and `(x=8, y=136, w=304)` | `FONT_VALUE`, cover accent or theme color, at most 2 rows, the second ends in `...` when cut |
+| Current line | One row at `(x=8, y=124, w=304)`, two rows at `y=112` and `y=136` | `FONT_VALUE`, cover accent or `primary`, at most 2 rows, the second ends in `...` when cut |
+| Empty message | `(x=8, y=124, w=304)` | `FONT_VALUE`, `muted`: `Enable lyrics in Sources` or `No synced lyrics` |
 | Next line | `(x=8, y=162, w=304)` | `FONT_BODY`, `muted` |
-| Spectrum | `y=181..200`, 32 bars, `7 px` wide every `9 px` from `x=16` (last bar ends at `x=301`) | Cover accent or theme color |
+| Spectrum | `y=181..200`, 32 bars, `7 px` wide every `9 px` from `x=17` (last bar ends at `x=302`) | Cover accent or `primary` |
 
 - **Line selection**: the firmware picks the line from the live position between telemetry packets. The time offset is already in the received `t` values. An empty line is an instrumental break and stays blank.
 - **Spectrum (exception to MOTION 1)**: the bars move continuously because they show a live signal, like a level meter, and not decoration. The exception is limited to this `20 px` band.
-  - Shown only while frames arrive over USB. The bars clear after 500 ms without a frame. Over Wi-Fi the band stays empty and nothing else moves into it.
+  - Shown only while frames arrive over USB. The bars fade out after 500 ms without a frame. Over Wi-Fi the band stays empty and nothing else moves into it.
   - Hidden when `reducedMotion` is on. The rest of the view does not change.
 
 ---
@@ -342,7 +345,7 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 10. **Threshold tick mark on progress bars & explicit `C` / `G` dual-temp legend**: Turns bars and multi-trace plots into self-explanatory instrument scales with explicit threshold targets.
 11. **Two Media views instead of a fifth page**: Keeps four `80 px` nav targets and uses the area above the transport buttons, which had no touch action.
 12. **20 px current line between 14 px `muted` neighbours**: Makes the current line readable from a distance while the previous and next lines give context.
-13. **Cover accent limited to four elements**: Ties the page to the track without recoloring navigation, status, or alerts.
+13. **Cover accent limited to media elements**: Ties the page to the track without recoloring navigation, status, or alerts.
 14. **Spectrum as the only continuous motion**: Shows live data, stays in one `20 px` band, and has an off state (`reducedMotion`).
 
 ---
@@ -356,7 +359,7 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 - **R-24 / R-26 PASS**: Every nav tab, Settings row chevron, Trends segmented control, and Media transport button maps to an implemented firmware handler; read-only Device/Alert rows omit interactive chevrons.
 - **R-25 PASS**: All text and non-text UI boundaries verified via `contrast-check.py` against exact RGB565-quantized hex values across all 3 themes (`>= 5.54:1` text, `>= 3.13:1` boundaries). The cover accent changes per track, so it is not in this matrix. The app enforces its `>= 4.5:1` limit (Section 3.4).
 - **R-27 PASS**: Complete Booting/Loading, Empty (Weather/Media/Art/Sensor), Offline/Stale (with cause + next action), and Steady Active Alert states specified.
-- **R-29 / R-01 PASS**: Each theme uses neutrals + 1 deliberate accent + <= 3 semantic colors. On the Media page the cover accent colors the four elements in Section 3.4. Zero blue-purple gradient or glow slop.
+- **R-29 / R-01 PASS**: Each theme uses neutrals + 1 deliberate accent + <= 3 semantic colors. The cover accent colors only the media elements in Section 3.4. Zero blue-purple gradient or glow slop.
 - **R-19 / Dial Compliance PASS**: ENERGY 2 / RHYTHM 2 / MOTION 1 enforced; endless 500 ms blink loop removed in favor of steady semantic alert markers. The spectrum is the documented exception (Section 6.4).
 - **R-31 PASS**: One-line visual reasons documented in Section 8 for every major layout, color, type, spacing, and state decision.
 - **R-35 PASS (Static Spec + Mockups)**: All 8 2x-scaled (640x480) mockups rendered from exact RGB565 colors and `RobotoCondensed-wght.ttf` metrics and visually inspected for alignment, spacing, and clipping. They predate v4, so the lyrics view has no mockup.

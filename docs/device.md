@@ -88,14 +88,14 @@ Both fields are optional parts of the `media` section. The protocol version is s
 
 | Field | Value |
 | --- | --- |
-| `media.lyrics` | Missing or `null`: lyrics are off or the app is older. `[]`: no lyrics for this track. Otherwise up to six objects `{"t": seconds, "text": "..."}` in ascending order of `t`. An empty `text` is an instrumental break. |
+| `media.lyrics` | Missing or `null`: lyrics are off or the app is older. `[]`: no lyrics for this track. Otherwise up to six objects `{"t": seconds, "text": "..."}` in ascending order of `t`, with no repeated times. An empty `text` is an instrumental break. |
 | `media.accent` | Cover colour as an RGB565 number from 1 to 65535, or `null`. |
 
 `media.position_s` is the position at the moment the packet is sent. The app adds `Lyrics offset (ms)` to every `t`, so the display needs no offset setting. The firmware accepts `t` from -10 to 604800 and skips invalid lines without rejecting the packet. It moves between the received lines on its own until the next packet arrives.
 
 ### Spectrum frame (USB type 12)
 
-`SPECTRUM` = 12 goes from the app to the display with sequence 0 and exactly 32 bytes, one level (0–255) per band, lowest band first. The display never answers it with ACK or NACK, even before authentication or when the length is wrong. It clears the spectrum after 500 ms without frames. There is no HTTP equivalent.
+`SPECTRUM` = 12 goes from the app to the display with sequence 0 and exactly 32 bytes, one level (0–255) per band, lowest band first. The display never answers it with ACK or NACK, even before authentication or when the length is wrong. It fades the spectrum out after 500 ms without frames. A damaged frame gets no answer either, but it still counts in `serial_crc_errors`. There is no HTTP equivalent.
 
 ### Capabilities and compatibility
 
