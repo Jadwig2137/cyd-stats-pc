@@ -169,32 +169,46 @@ public sealed class LyricsFeed(Func<TrackQuery, CancellationToken, Task<IReadOnl
     }
 }
 
-// Telemetry has its own one-second deadline and spectrum frames only fill the time in between.
+// Telemetry has its own one-second deadline. Spectrum frames and urgent packets only fill the time in between.
 public sealed class Pacer(Func<long>? time = null, Func<int, CancellationToken, Task>? delay = null)
 {
-    const int Telemetry = 1000, Frame = 50;
+    const int Telemetry = 1000, Frame = 50, Urgent = 340;
     readonly Func<long> clock = time ?? (() => Environment.TickCount64);
     readonly Func<int, CancellationToken, Task> pause = delay ?? Task.Delay;
-    long next = time?.Invoke() ?? Environment.TickCount64, frame;
+    long next = time?.Invoke() ?? Environment.TickCount64, frame, extra;
+    bool early;
 
-    // Returns when telemetry is due. When send returns false it is not asked again before that.
-    public async Task Next(Func<bool> send, CancellationToken ct)
+    // Returns true when telemetry is due and false for an urgent packet, which leaves the regular clock alone.
+    // When send returns false it is not asked again before that. The delay may end early.
+    public async Task<bool> Next(Func<bool> send, CancellationToken ct, Func<bool>? urgent = null)
     {
         ct.ThrowIfCancellationRequested();
         // After a long call telemetry goes out once and the clock starts again from there.
-        next = Math.Max(next + Telemetry, clock());
+        if (!early) next = Math.Max(next + Telemetry, clock());
+        early = false;
+        bool sending = true;
         while (clock() is var now && now < next)
         {
             long wake = next;
-            if (now < frame) wake = Math.Min(next, frame);
-            else if (send())
+            if (urgent?.Invoke() == true)
             {
-                frame = frame + Frame > now ? frame + Frame : now + Frame;
-                wake = Math.Min(next, frame);
+                if (now >= extra)
+                {
+                    extra = now + Urgent;
+                    early = true;
+                    return false;
+                }
+                wake = Math.Min(wake, extra);
             }
+            if (sending && now >= frame)
+            {
+                if (sending = send()) frame = frame + Frame > now ? frame + Frame : now + Frame;
+            }
+            if (sending) wake = Math.Min(wake, frame);
             int wait = (int)(wake - clock());
             if (wait > 0) await pause(wait, ct);
         }
+        return true;
     }
 }
 
@@ -216,6 +230,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     public Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? FindLyrics { get; init; }
     public Func<long, byte[]?>? Levels { get; init; }
     public Pacer? Pace { get; init; }
+    public Nudge PlayerChanged => media.Changed;
 
     // The song at the moment of sending. Null lines mean that lyrics are disabled.
     public static Song Outgoing(Track track, IReadOnlyList<LyricLine>? lines, int offsetMs, long now,
@@ -255,7 +270,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         return Wire.Encode(data);
     }
 
-    async Task Refresh(string label, Func<CancellationToken, Task> action, TimeSpan interval, CancellationToken ct)
+    async Task Refresh(string label, Func<CancellationToken, Task> action, TimeSpan interval, CancellationToken ct, Nudge? nudge = null)
     {
         bool failed = false;
         while (!ct.IsCancellationRequested)
@@ -276,7 +291,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 if (label == "Sensors") readings = new();
             }
             var retry = label switch { "Weather" => 60, "Sensors" => 15, _ => 5 };
-            await Task.Delay(failed ? TimeSpan.FromSeconds(retry) : interval, ct);
+            // A player may report many changes at once, so there are at most five polls per second.
+            if (nudge != null && !failed) await nudge.Wait(200, (int)interval.TotalMilliseconds, ct);
+            else await Task.Delay(failed ? TimeSpan.FromSeconds(retry) : interval, ct);
         }
     }
 
@@ -318,11 +335,15 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 try { remote = await Remote.Start(media, settings.Security.MediaControlToken, endpoint, ct); }
                 catch (Exception ex) { log("Wi-Fi media controls unavailable: " + ex.Message); }
             }
+            Track shown = track; // In the last packet.
+            var jump = new Nudge();
+            bool Jumped() => track.Jumped(Volatile.Read(ref shown), Environment.TickCount64);
             jobs.Add(Refresh("Media", async t =>
             {
                 track = await (Player ?? media.Now)(t);
+                if (Jumped()) jump.Set();
                 lyrics?.Update(track.Query, Environment.TickCount64, ct);
-            }, TimeSpan.FromSeconds(1), ct));
+            }, TimeSpan.FromSeconds(1), ct, media.Changed));
             bool showSpectrum = settings.Music.Spectrum && settings.Connection.Mode != "wifi_only";
             if (showSpectrum && levels == null)
             {
@@ -358,7 +379,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             if (settings.Weather.Enabled)
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
-            var pacer = Pace ?? new Pacer();
+            var pacer = Pace ?? new Pacer(delay: jump.Wait);
+            var sample = Sample.Empty;
+            bool regular = true;
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;
             long check = 0;
             var artwork = new ArtworkRetry();
@@ -367,16 +390,23 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 await Requests.Process(link, ct);
                 var localCpu = cpuTemperature();
                 if (localCpu == null) confirmedCpuRoute = null;
-                var sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
+                // CPU and network load are averages since the previous poll, which need the whole second.
+                if (regular) sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
                 var song = track;
+                Volatile.Write(ref shown, song); // Also when sending fails, so that it is not repeated as urgent.
                 string? error = null;
                 long start = Environment.TickCount64;
                 long latency = 0;
                 try
                 {
-                    await link.Send(Op.Telemetry, () => Payload(sample,
-                        Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64),
-                        weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort), ct);
+                    await link.Send(Op.Telemetry, () =>
+                    {
+                        // Opening the port may have taken seconds, in which the player may have paused.
+                        Volatile.Write(ref shown, song = track);
+                        return Payload(sample,
+                            Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64),
+                            weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort);
+                    }, ct);
                     latency = Environment.TickCount64 - start;
                     // A restart hidden by the Wi-Fi fallback loses the cover too, so read the cache again.
                     if (route != link.Route) (cached, check) = (null, 0);
@@ -422,7 +452,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 }
                 lastError = error;
                 update(new(sample, song, weather, link.Route, latency, error));
-                await pacer.Next(SendLevels, ct);
+                regular = await pacer.Next(SendLevels, ct, Jumped);
             }
         }
         catch (Exception) when (ct.IsCancellationRequested) { }
@@ -433,6 +463,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             if (remote != null) await remote.DisposeAsync();
             try { await Task.WhenAll(jobs); }
             catch (OperationCanceledException) { }
+            media.Dispose();
             if (lyrics != null) await lyrics.Stop();
         }
     }

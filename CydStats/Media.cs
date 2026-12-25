@@ -26,15 +26,96 @@ public record Track(Song Song, byte[]? Cover = null, TrackQuery? Query = null, l
     public Song At(long now) => Song.State == "playing" && Song.PositionS is { } position && MeasuredAt is { } measured
         ? Song with { PositionS = Math.Clamp(position + (now - measured) / 1000d * Rate, 0, Song.DurationS ?? 604800) }
         : Song;
+
+    // True when a display that still shows an older track is wrong until the next regular packet: pause, resume or seek.
+    public bool Jumped(Track shown, long now)
+    {
+        if (Song.State != shown.Song.State) return true;
+        var (here, there) = (At(now).PositionS, shown.At(now).PositionS);
+        return here is null != there is null || Math.Abs((here ?? 0) - (there ?? 0)) > 0.3;
+    }
 }
 
-public sealed class Media
+// Wakes a waiting loop. Set may be called from any thread, and calls nobody has waited for yet count as one.
+public sealed class Nudge
 {
+    readonly SemaphoreSlim signal = new(0, 1);
+    public void Set()
+    {
+        try { signal.Release(); }
+        catch (SemaphoreFullException) { }
+    }
+    public Task Wait(int longest, CancellationToken ct) => signal.WaitAsync(longest, ct);
+    // A burst of calls ends the wait at most once per shortest.
+    public async Task Wait(int shortest, int longest, CancellationToken ct)
+    {
+        await Task.Delay(shortest, ct);
+        await signal.WaitAsync(longest - shortest, ct);
+    }
+}
+
+// Holds the event handlers on one source at a time. Without them the regular poll still works, so nothing here throws.
+public sealed class Subscription<T>(Action<T> attach, Action<T> detach) : IDisposable where T : class
+{
+    T? source;
+    object? id;
+    // The key tells whether next is still the same source, because Windows returns a new object every time.
+    public void Follow(T? next, object? key)
+    {
+        if (next != null && source != null && Equals(id, key)) return;
+        Dispose();
+        if (next == null) return;
+        (source, id) = (next, key);
+        try { attach(next); }
+        catch (Exception) { Dispose(); }
+    }
+    public void Dispose()
+    {
+        var old = source;
+        source = null;
+        // The player may have ended already.
+        try { if (old != null) detach(old); }
+        catch (Exception) { }
+    }
+}
+
+public sealed class Media : IDisposable
+{
+    // Set by Windows on its own threads when the player reports a change.
+    public Nudge Changed { get; } = new();
     GlobalSystemMediaTransportControlsSessionManager? manager;
+    readonly Subscription<GlobalSystemMediaTransportControlsSessionManager> sessions;
+    readonly Subscription<GlobalSystemMediaTransportControlsSession> player;
+    int replaced;
     string? key;
     byte[]? cover;
     string? id;
     ushort? accent;
+
+    public Media()
+    {
+        void Replaced(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs e)
+        {
+            Interlocked.Increment(ref replaced);
+            Changed.Set();
+        }
+        void Playback(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs e) => Changed.Set();
+        void Timeline(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs e) => Changed.Set();
+        sessions = new(x => x.CurrentSessionChanged += Replaced, x => x.CurrentSessionChanged -= Replaced);
+        player = new(x => { x.PlaybackInfoChanged += Playback; x.TimelinePropertiesChanged += Timeline; }, x =>
+        {
+            try { x.PlaybackInfoChanged -= Playback; }
+            finally { x.TimelinePropertiesChanged -= Timeline; }
+        });
+    }
+
+    // Called after the last Now. A later Command does not subscribe to anything.
+    public void Dispose()
+    {
+        player.Dispose();
+        sessions.Dispose();
+    }
+
     async Task<GlobalSystemMediaTransportControlsSession?> Session(CancellationToken ct)
     {
         manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(ct);
@@ -56,7 +137,11 @@ public sealed class Media
 
     public async Task<Track> Now(CancellationToken ct)
     {
+        // Taken before the session is read, so a change in between is handled by the next poll.
+        int current = Volatile.Read(ref replaced);
         var session = await Session(ct);
+        sessions.Follow(manager, manager);
+        player.Follow(session, (session?.SourceAppUserModelId, current));
         if (session == null) { key = null; return new(new()); }
         var meta = await session.TryGetMediaPropertiesAsync().AsTask(ct);
         var timeline = session.GetTimelineProperties();
@@ -71,7 +156,9 @@ public sealed class Media
         };
         var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
         var measured = Environment.TickCount64;
-        var rate = playback.PlaybackRate is { } reported && double.IsFinite(reported) ? reported : 1;
+        // Without a usable date the position cannot be advanced, neither here nor in Track.At.
+        var rate = !Dated(timeline.LastUpdatedTime, DateTimeOffset.UtcNow) ? 0
+            : playback.PlaybackRate is { } reported && double.IsFinite(reported) ? reported : 1;
         double? length = duration is > 0 and <= 604800 ? duration : null;
         var pos = Position(timeline.StartTime, timeline.EndTime, timeline.Position, timeline.LastUpdatedTime,
             DateTimeOffset.UtcNow, state == "playing" ? rate : 0);
@@ -103,13 +190,16 @@ public sealed class Media
             new(meta.Title ?? "", meta.Artist ?? "", meta.AlbumTitle ?? "", length), measured, rate);
     }
 
+    // Browsers update the timeline only on play and seek, so in a long recording it may be hours old.
+    static bool Dated(DateTimeOffset updated, DateTimeOffset now) => (now - updated).TotalDays < 1;
+
     // Seconds from the start of the track, or null when the player does not report a position.
     public static double? Position(TimeSpan start, TimeSpan end, TimeSpan position, DateTimeOffset updated, DateTimeOffset now, double rate)
     {
         // A player that never sets its timeline leaves zeros and a date like 1601. A real track start has a current date.
         if (end <= start && position == TimeSpan.Zero && updated.Year < 2000) return null;
         var seconds = (position - start).TotalSeconds;
-        if ((now - updated).TotalSeconds is > 0 and < 3600 and var age) seconds += age * rate;
+        if (Dated(updated, now)) seconds += Math.Max(0, (now - updated).TotalSeconds) * rate;
         if (seconds is not (>= 0 and <= 604800)) return null;
         var length = (end - start).TotalSeconds;
         return length is > 0 and <= 604800 ? Math.Min(length, seconds) : seconds;

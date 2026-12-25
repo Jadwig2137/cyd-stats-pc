@@ -399,4 +399,200 @@ public class SenderTests
         public byte[] Request(Op type, byte[] data, CancellationToken ct) { if (type == Op.Telemetry) telemetry(data); return []; }
         public void Dispose() { }
     }
+
+    // Runs the pacer for ten seconds. Playback jumps at the given times, and a packet clears the jump.
+    static async Task<(List<long> Regular, List<long> Extra, List<long> Frames)> Jumps(bool spectrum, Func<long, bool> jumped, int packetTime = 20)
+    {
+        long now = 0;
+        List<long> regular = [], extra = [], frames = [];
+        var pacer = new Pacer(() => now, (ms, _) =>
+        {
+            // The nudge ends the pause early.
+            for (int i = 0; i < ms; i++) if (jumped(++now)) break;
+            return Task.CompletedTask;
+        });
+        bool due = true;
+        while (now < 10000)
+        {
+            (due ? regular : extra).Add(now);
+            long sent = now;
+            now += packetTime;
+            due = await pacer.Next(() => { if (spectrum) frames.Add(now); return spectrum; }, default,
+                () => { for (long t = sent + 1; t <= now; t++) if (jumped(t)) return true; return false; });
+        }
+        return (regular, extra, frames);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task JumpIsSentAtOnceAndTheRegularClockContinues(bool spectrum)
+    {
+        var (regular, extra, frames) = await Jumps(spectrum, t => t is 2300 or 5650);
+        Assert.Equal(2, extra.Count);
+        Assert.InRange(extra[0], 2300, 2300 + 50);
+        Assert.InRange(extra[1], 5650, 5650 + 50);
+        Assert.Equal(Enumerable.Range(0, 10).Select(i => i * 1000L), regular);
+        if (spectrum) Assert.All(frames.Zip(frames.Skip(1)), x => Assert.InRange(x.Second - x.First, 20, 80));
+        else Assert.Empty(frames);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConstantJumpsAreLimitedToThreePerSecond(bool spectrum)
+    {
+        var (regular, extra, frames) = await Jumps(spectrum, _ => true);
+        Assert.Equal(Enumerable.Range(0, 10).Select(i => i * 1000L), regular);
+        Assert.InRange(extra.Count, 20, 30);
+        Assert.All(extra.Zip(extra.Skip(3)), x => Assert.True(x.Second - x.First >= 1000));
+        if (spectrum) Assert.InRange(frames.Count, 180, 202);
+    }
+
+    [Fact]
+    public async Task JumpDuringALongPacketDoesNotShiftTheClock()
+    {
+        var (regular, extra, _) = await Jumps(false, t => t % 1000 == 990, packetTime: 100);
+        // The extra packet ends after the regular one was due, which then follows at once.
+        Assert.All(regular.Zip(regular.Skip(1)), x => Assert.InRange(x.Second - x.First, 1000, 1100));
+        Assert.All(extra, x => Assert.InRange(x % 1000, 990, 999));
+    }
+
+    [Fact]
+    public async Task BurstOfPlayerEventsCausesFewPolls()
+    {
+        var nudge = new Nudge();
+        using var stop = new CancellationTokenSource();
+        // Events from several foreign threads never wait and never fail.
+        var events = Enumerable.Range(0, 3).Select(_ => Task.Run(() => { while (!stop.IsCancellationRequested) { nudge.Set(); Thread.Yield(); } })).ToArray();
+        long start = Environment.TickCount64;
+        int polls = 0;
+        for (; polls < 4; polls++) await nudge.Wait(100, 60000, default);
+        Assert.True(Environment.TickCount64 - start >= 300);
+        stop.Cancel();
+        await Task.WhenAll(events).WaitAsync(TimeSpan.FromSeconds(10));
+        // Everything left over counts as one event, and without events the wait lasts until the regular poll.
+        for (int i = 0; i < 3; i++) nudge.Set();
+        await nudge.Wait(60000, default).WaitAsync(TimeSpan.FromSeconds(10));
+        start = Environment.TickCount64;
+        await nudge.Wait(10, 200, default);
+        Assert.True(Environment.TickCount64 - start >= 150);
+    }
+
+    sealed class Source { public int Handlers; public bool Broken; }
+
+    [Fact]
+    public void HandlersStayOnOneSourceOnly()
+    {
+        int attached = 0;
+        var watch = new Subscription<Source>(x => { attached++; x.Handlers++; if (x.Broken) throw new InvalidOperationException(); },
+            x => { x.Handlers--; if (x.Broken) throw new InvalidOperationException(); });
+        Source first = new(), again = new(), second = new() { Broken = true }, third = new();
+        watch.Follow(first, ("player", 0));
+        // The same session in a new object.
+        for (int i = 0; i < 100; i++) watch.Follow(again, ("player", 0));
+        Assert.Equal((1, 0, 1), (first.Handlers, again.Handlers, attached));
+        // The player was restarted.
+        watch.Follow(again, ("player", 1));
+        Assert.Equal((0, 1), (first.Handlers, again.Handlers));
+        // A session that fails is tried again by the next poll and leaves nothing behind.
+        watch.Follow(second, ("other", 2));
+        watch.Follow(second, ("other", 2));
+        Assert.Equal((0, 0, 4), (again.Handlers, second.Handlers, attached));
+        watch.Follow(third, ("third", 3));
+        watch.Follow(null, (null as string, 3));
+        Assert.Equal(0, third.Handlers);
+        watch.Follow(third, ("third", 3));
+        watch.Dispose();
+        watch.Dispose();
+        Assert.Equal(0, third.Handlers);
+    }
+
+    // The next regular packet would come a full second after the last one.
+    [Fact]
+    public async Task PauseReachesTheBoardBeforeTheNextRegularPacket()
+    {
+        var settings = new Settings { Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false }, Music = { Spectrum = false } };
+        var packets = System.Threading.Channels.Channel.CreateUnbounded<(string State, long At)>();
+        Track Playing(string state) => new(new Song("Title", State: state, PositionS: 10, DurationS: 100000), MeasuredAt: Environment.TickCount64, Rate: 0);
+        var current = Playing("playing");
+        var sender = new Sender(settings, _ => { }, _ => { }, () => null)
+        {
+            Player = _ => Task.FromResult(Volatile.Read(ref current)),
+            Connect = command => new Transport(settings, command, factory: _ => new Recorder(data =>
+                packets.Writer.TryWrite(((string)JsonNode.Parse(data)!["media"]!["state"]!, Environment.TickCount64))))
+        };
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var running = Task.Run(() => sender.Run(stop.Token));
+        // Starting takes time, so only the first packet is closer to its successor.
+        await packets.Reader.ReadAsync(stop.Token);
+        long fastest = long.MaxValue;
+        // A busy machine may delay some of the attempts.
+        for (int i = 0; i < 8 && fastest > 700; i++)
+        {
+            var state = i % 2 == 0 ? "paused" : "playing";
+            var last = await packets.Reader.ReadAsync(stop.Token);
+            Volatile.Write(ref current, Playing(state));
+            sender.PlayerChanged.Set();
+            while (last.State != state)
+            {
+                var packet = await packets.Reader.ReadAsync(stop.Token);
+                if (packet.State == state) fastest = Math.Min(fastest, packet.At - last.At);
+                last = packet;
+            }
+        }
+        stop.Cancel();
+        await running;
+        Assert.InRange(fastest, 0, 700);
+    }
+
+    [Fact]
+    public async Task MissingBoardIsNotSearchedMoreOftenWhenThePlayerChanges()
+    {
+        int searches = 0, updates = 0;
+        long now = 0;
+        var settings = new Settings { Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
+        using var stop = new CancellationTokenSource();
+        var sender = new Sender(settings, _ => { if (++updates == 8) stop.Cancel(); }, _ => { }, () => null)
+        {
+            Player = _ => Task.FromResult(new Track(new Song("Title", State: "playing", PositionS: 0), MeasuredAt: 0)),
+            Connect = command => new Transport(settings, command, factory: _ => { searches++; throw new IOException("CYD not found."); }),
+            Pace = new(() => now, (ms, _) => { now += ms; return Task.CompletedTask; })
+        };
+        await Task.Run(() => sender.Run(stop.Token)).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(8, searches);
+        Assert.InRange(now, 7000, 8000);
+    }
+
+    [Fact]
+    public async Task PauseDuringASlowProbeIsInTheFirstPacket()
+    {
+        var current = new Track(new Song("Title", State: "playing", PositionS: 0), MeasuredAt: Environment.TickCount64);
+        var polled = new TaskCompletionSource();
+        bool pausing = false;
+        var packet = new TaskCompletionSource<string>();
+        var settings = new Settings { Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
+        Sender sender = null!;
+        sender = new Sender(settings, _ => { }, _ => { }, () => null)
+        {
+            Player = _ =>
+            {
+                // The second poll after the pause proves that the first one is stored.
+                if (Volatile.Read(ref pausing) && current.Song.State == "paused") polled.TrySetResult();
+                if (Volatile.Read(ref pausing)) current = current with { Song = current.Song with { State = "paused" } };
+                return Task.FromResult(current);
+            },
+            Connect = command => new Transport(settings, command, factory: _ =>
+            {
+                Volatile.Write(ref pausing, true);
+                polled.Task.Wait(TimeSpan.FromSeconds(30));
+                return new Recorder(data => packet.TrySetResult((string)JsonNode.Parse(data)!["media"]!["state"]!));
+            })
+        };
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => sender.Run(stop.Token));
+        Assert.Equal("paused", await packet.Task.WaitAsync(TimeSpan.FromSeconds(40)));
+        stop.Cancel();
+        await running;
+    }
 }

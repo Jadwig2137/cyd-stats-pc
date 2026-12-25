@@ -286,6 +286,36 @@ public class TelemetryTests
     [InlineData(0, 200, 195, 10, 1, 200d)]
     [InlineData(0, 200, 30, -10, 1, 30d)]
     [InlineData(0, 200, 5, 10, -1, null)]
+    // Browsers do not update a two-hour recording on the way.
+    [InlineData(0, 7200, 100, 5000, 1, 5100d)]
+    [InlineData(0, 7200, 100, 100000, 1, 100d)]
     public void PositionFollowsTheTimeline(double start, double end, double position, double age, double rate, double? expected) =>
         Assert.Equal(expected, Position(start, end, position, now.AddSeconds(-age), rate));
+
+    [Theory]
+    [InlineData("playing", 61.5, false)]
+    [InlineData("playing", 61.7, false)]
+    [InlineData("playing", 61.3, false)]
+    [InlineData("playing", 62d, true)]
+    [InlineData("playing", 20d, true)]
+    [InlineData("playing", null, true)]
+    [InlineData("paused", 61.5, true)]
+    public void OnlyAChangeOfStateOrASeekIsAJump(string state, double? position, bool expected)
+    {
+        // The display has shown 60 s at 10000 and has reached 61.5 s by itself.
+        var polled = Playing(position, state: state) with { MeasuredAt = 11500 };
+        Assert.Equal(expected, polled.Jumped(Playing(), 11500));
+        Assert.Equal(expected, polled.Jumped(Playing(), 11900));
+        Assert.False(polled.Jumped(polled, 20000));
+    }
+
+    [Fact]
+    public void QuietPlayersDoNotJump()
+    {
+        Assert.False(new Track(new()).Jumped(new Track(new()), 5000));
+        // Both have reached the end of the track.
+        Assert.False(Playing(190).Jumped(Playing(199), 60000));
+        Assert.False(Playing(60, state: "paused").Jumped(Playing(60, state: "paused") with { MeasuredAt = 1 }, 60000));
+        Assert.True(Playing(90, state: "paused").Jumped(Playing(60, state: "paused"), 60000));
+    }
 }
