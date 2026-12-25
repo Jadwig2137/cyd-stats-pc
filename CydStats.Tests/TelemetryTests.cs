@@ -259,4 +259,33 @@ public class TelemetryTests
         Assert.Equal(112, image.PixelWidth);
         Assert.Equal(112, image.PixelHeight);
     }
+
+    static readonly DateTimeOffset now = new(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
+    static double? Position(double start, double end, double position, DateTimeOffset updated, double rate = 1) =>
+        Media.Position(TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), TimeSpan.FromSeconds(position), updated, now, rate);
+
+    [Fact]
+    public void PlayerWithoutATimelineHasNoPosition()
+    {
+        Assert.Null(Position(0, 0, 0, DateTimeOffset.FromFileTime(0)));
+        Assert.Null(Position(0, 0, 0, default));
+        // Any sign of a real timeline is enough.
+        Assert.Equal(0, Position(0, 200, 0, DateTimeOffset.FromFileTime(0)));
+        Assert.Equal(12, Position(0, 0, 12, DateTimeOffset.FromFileTime(0)));
+    }
+
+    [Theory]
+    [InlineData(0, 200, 0, 0, 1, 0d)]
+    // Right after a track change the length may still be unknown.
+    [InlineData(0, 0, 0, 0, 1, 0d)]
+    [InlineData(0, 0, 0, 2, 1, 2d)]
+    [InlineData(0, 200, 30, 10, 1, 40d)]
+    [InlineData(0, 200, 30, 10, 2, 50d)]
+    [InlineData(0, 200, 30, 10, 0, 30d)]
+    [InlineData(100, 300, 130, 10, 1, 40d)]
+    [InlineData(0, 200, 195, 10, 1, 200d)]
+    [InlineData(0, 200, 30, -10, 1, 30d)]
+    [InlineData(0, 200, 5, 10, -1, null)]
+    public void PositionFollowsTheTimeline(double start, double end, double position, double age, double rate, double? expected) =>
+        Assert.Equal(expected, Position(start, end, position, now.AddSeconds(-age), rate));
 }

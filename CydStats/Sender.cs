@@ -108,9 +108,9 @@ public sealed class LyricsFeed(Func<TrackQuery, CancellationToken, Task<IReadOnl
         {
             if (!Same(query, wanted))
             {
-                // Players may correct a new track's length once, but the length of a live stream never stops growing.
+                // Players may correct a new track's length twice (old, unknown, real), but a live stream never stops growing.
                 lengths = SameNames(query, wanted) ? lengths + 1 : 0;
-                if (lengths < 2) next = now;
+                if (lengths < 3) next = now;
                 wanted = query;
                 request?.Cancel();
                 replaced.RemoveAll(x => x.IsCompleted);
@@ -215,6 +215,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     public Func<Action<string>, Transport>? Connect { get; init; }
     public Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? FindLyrics { get; init; }
     public Func<long, byte[]?>? Levels { get; init; }
+    public Pacer? Pace { get; init; }
 
     // The song at the moment of sending. Null lines mean that lyrics are disabled.
     public static Song Outgoing(Track track, IReadOnlyList<LyricLine>? lines, int offsetMs, long now,
@@ -329,11 +330,23 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 levels = spectrum.Levels;
                 jobs.Add(Background("Spectrum", spectrum.Run, log, ct));
             }
+            bool levelsFailed = false;
             bool SendLevels()
             {
-                if (!showSpectrum || track.Song.State != "playing" || !link.SupportsSpectrum(ct)) return false;
-                if (levels!(Environment.TickCount64) is { } bands) link.SendSpectrum(bands, ct);
-                return true;
+                if (!showSpectrum || track.Song.State != "playing") return false;
+                try
+                {
+                    if (!link.SupportsSpectrum(ct)) return false;
+                    if (levels!(Environment.TickCount64) is { } bands) link.SendSpectrum(bands, ct);
+                    return true;
+                }
+                // The spectrum is optional, so nothing in it may stop the sender.
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    if (!levelsFailed) log($"Spectrum: sending failed ({ex.GetType().Name}).");
+                    levelsFailed = true;
+                    return false;
+                }
             }
             if (settings.Sensors.LhmEnabled)
                 jobs.Add(Refresh("Sensors", async t =>
@@ -345,7 +358,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             if (settings.Weather.Enabled)
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
-            var pacer = new Pacer();
+            var pacer = Pace ?? new Pacer();
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;
             long check = 0;
             var artwork = new ArtworkRetry();
@@ -361,9 +374,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 long latency = 0;
                 try
                 {
-                    var outgoing = Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64);
-                    await link.Send(Op.Telemetry, Payload(sample, outgoing, weather, clock.Elapsed.TotalSeconds,
-                        remote == null ? null : endpoint.CommandPort), ct);
+                    await link.Send(Op.Telemetry, () => Payload(sample,
+                        Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64),
+                        weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort), ct);
                     latency = Environment.TickCount64 - start;
                     // A restart hidden by the Wi-Fi fallback loses the cover too, so read the cache again.
                     if (route != link.Route) (cached, check) = (null, 0);

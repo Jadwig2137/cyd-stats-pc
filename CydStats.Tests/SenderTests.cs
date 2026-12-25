@@ -112,9 +112,16 @@ public class SenderTests
         feed.Update(first with { DurationS = 200.4 }, 2000, default);
         Assert.Single(feed.For(first with { DurationS = 200.4 }));
         Assert.Equal([100, 200], asked);
+        // Some players report the old length, then none, then the real one.
+        feed.Update(second with { DurationS = 180 }, 2100, default);
+        feed.Update(second with { DurationS = null }, 2200, default);
+        feed.Update(second, 2300, default);
+        Assert.Single(feed.For(second));
+        feed.Update(first, 2400, default);
+        asked.Clear();
         // The length of a live stream never stops growing.
         for (int i = 1; i <= 60; i++) feed.Update(first with { DurationS = 200 + 2 * i }, 2000 + 1000 * i, default);
-        Assert.InRange(asked.Count, 3, 4);
+        Assert.InRange(asked.Count, 2, 4);
         await feed.Stop();
     }
 
@@ -264,5 +271,132 @@ public class SenderTests
         stop.Cancel();
         await Sender.Background("Spectrum", ct => Task.Delay(Timeout.Infinite, ct), log.Add, stop.Token);
         Assert.Single(log);
+    }
+
+    // A board that can be unplugged. Closing its port then throws, as SerialPort.Dispose does.
+    sealed class Unpluggable(Action<Unpluggable, Op> called) : IUsb
+    {
+        public string Port => "COM3";
+        public Exception? Gone;
+        public byte[] Request(Op type, byte[] data, CancellationToken ct)
+        {
+            called(this, type);
+            if (Gone != null) throw Gone;
+            return type == Op.StatusRequest ? """{"device":"CYD","protocol":2,"capabilities":["audio_spectrum"]}"""u8.ToArray() : [];
+        }
+        public void Post(Op type, byte[] data)
+        {
+            called(this, type);
+            if (Gone != null) throw Gone;
+        }
+        public void Dispose() { if (Gone != null) throw new UnauthorizedAccessException("Access to the port is denied."); }
+    }
+
+    // The real loop with a simulated clock, so that seconds pass at once.
+    static Sender Fast(Func<IUsb> open, Action<string> log, Func<long, byte[]?>? levels = null)
+    {
+        long now = 0;
+        var settings = new Settings { Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
+        return new(settings, _ => { }, log, () => null)
+        {
+            Player = _ => Task.FromResult(new Track(new Song("Title", "Artist", State: "playing", PositionS: 10, DurationS: 100000),
+                Query: first, MeasuredAt: Environment.TickCount64)),
+            Connect = command => new Transport(settings, command, factory: _ => open()),
+            Levels = levels ?? (_ => new byte[32]),
+            Pace = new(() => now, async (ms, ct) => { now += ms; await Task.Delay(1, ct); })
+        };
+    }
+
+    [Theory]
+    [InlineData(Op.Spectrum, false)]
+    [InlineData(Op.Spectrum, true)]
+    [InlineData(Op.StatusRequest, true)]
+    [InlineData(Op.Telemetry, false)]
+    [InlineData(Op.Telemetry, true)]
+    public async Task UnplugDuringPlaybackDoesNotStopTheSender(Op noticed, bool aborted)
+    {
+        var boards = new ConcurrentQueue<Unpluggable>();
+        var replugged = new TaskCompletionSource();
+        var sender = Fast(() =>
+        {
+            int calls = 0;
+            boards.Enqueue(new((board, type) =>
+            {
+                if (boards.Count > 1) { if (type == Op.Spectrum) replugged.TrySetResult(); return; }
+                if (type != noticed || ++calls < (type == Op.StatusRequest ? 1 : 2)) return;
+                // Windows reports an aborted write as a cancellation.
+                board.Gone = aborted ? new OperationCanceledException() : new IOException("The device does not exist.");
+            }));
+            return boards.Last();
+        }, _ => { });
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => sender.Run(stop.Token));
+        await Task.WhenAny(running, replugged.Task).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(running.IsCompleted, "Sender stopped: " + running.Exception);
+        // Shutdown closes a port whose board is gone as well.
+        boards.Last().Gone = new IOException();
+        stop.Cancel();
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task BrokenLevelsDoNotStopTheSenderAndAreLoggedOnce()
+    {
+        var log = new ConcurrentQueue<string>();
+        var enough = new TaskCompletionSource();
+        int packets = 0;
+        var sender = Fast(() => new Unpluggable((_, type) => { if (type == Op.Telemetry && ++packets == 5) enough.SetResult(); }),
+            log.Enqueue, _ => throw new InvalidOperationException("Speakers of somebody"));
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => sender.Run(stop.Token));
+        await Task.WhenAny(running, enough.Task).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(running.IsCompleted, "Sender stopped: " + running.Exception);
+        stop.Cancel();
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("Spectrum: sending failed (InvalidOperationException).", Assert.Single(log, x => x.StartsWith("Spectrum")));
+    }
+
+    [Fact]
+    public async Task CancellationDuringASpectrumWriteEndsTheSender()
+    {
+        using var stop = new CancellationTokenSource();
+        var sender = Fast(() => new Unpluggable((_, type) =>
+        {
+            if (type != Op.Spectrum) return;
+            stop.Cancel();
+            stop.Token.ThrowIfCancellationRequested();
+        }), _ => { });
+        await Task.Run(() => sender.Run(stop.Token)).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task FirstPacketAfterOpeningThePortHasTheCurrentPosition()
+    {
+        long opened = 0, measured = Environment.TickCount64;
+        var packet = new TaskCompletionSource<double>();
+        var settings = new Settings { Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
+        var sender = new Sender(settings, _ => { }, _ => { }, () => null)
+        {
+            Player = _ => Task.FromResult(new Track(new Song("Title", State: "playing", PositionS: 0, DurationS: 1000), MeasuredAt: measured)),
+            Connect = command => new Transport(settings, command, factory: _ =>
+            {
+                Thread.Sleep(100);
+                opened = Environment.TickCount64;
+                return new Recorder(data => packet.TrySetResult((double)JsonNode.Parse(data)!["media"]!["position_s"]!));
+            })
+        };
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => sender.Run(stop.Token));
+        var position = await packet.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        stop.Cancel();
+        await running;
+        Assert.True(position >= (opened - measured) / 1000d, $"{position} was measured before the port was open.");
+    }
+
+    sealed class Recorder(Action<byte[]> telemetry) : IUsb
+    {
+        public string Port => "COM3";
+        public byte[] Request(Op type, byte[] data, CancellationToken ct) { if (type == Op.Telemetry) telemetry(data); return []; }
+        public void Dispose() { }
     }
 }

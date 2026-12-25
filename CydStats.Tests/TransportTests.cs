@@ -373,4 +373,114 @@ public class TransportTests
         Assert.IsType<InvalidDataException>(Transport.Rejection(Op.Artwork, "invalid artwork"));
         Assert.Contains("unauthorized", Transport.Rejection(Op.Hello, "unauthorized").Message);
     }
+
+    [Fact]
+    public async Task FailedCapabilityReadIsRepeatedAfterThirtySeconds()
+    {
+        long now = 1000;
+        var board = new MusicBoard { StatusFails = true };
+        using var link = new Transport(Mode("usb_only"), _ => { }, factory: _ => board, time: () => now);
+        int Reads() => board.Calls.Count(x => x == Op.StatusRequest);
+        await link.Send(Op.Telemetry, [], default);
+        link.SendSpectrum(levels, default);
+        board.StatusFails = false;
+        now += 29999;
+        link.SendSpectrum(levels, default);
+        Assert.Equal(1, Reads());
+        Assert.Empty(board.Posted);
+        now++;
+        link.SendSpectrum(levels, default);
+        link.SendSpectrum(levels, default);
+        Assert.Equal(2, Reads());
+        Assert.Equal(2, board.Posted.Count);
+        // An answer without the capability is final for the session.
+        board.Restarted = true;
+        await Assert.ThrowsAsync<DeviceSessionLostException>(() => link.Send(Op.Telemetry, [], default));
+        (board.Restarted, board.Capabilities) = (false, "");
+        for (int i = 0; i < 3; i++, now += 60000)
+        {
+            await link.Send(Op.Telemetry, [], default);
+            link.SendSpectrum(levels, default);
+        }
+        Assert.Equal(3, Reads());
+        Assert.Equal(2, board.Posted.Count);
+    }
+
+    [Fact]
+    public async Task ReopenedSessionDoesNotWaitWithTheCapabilityRead()
+    {
+        var board = new MusicBoard { StatusFails = true };
+        using var link = new Transport(Mode("usb_only"), _ => { }, factory: _ => board, time: () => 1000);
+        await link.Send(Op.Telemetry, [], default);
+        Assert.False(link.SupportsSpectrum(default));
+        board.Restarted = true;
+        await Assert.ThrowsAsync<DeviceSessionLostException>(() => link.Send(Op.Telemetry, [], default));
+        board.Restarted = board.StatusFails = false;
+        await link.Send(Op.Telemetry, [], default);
+        Assert.True(link.SupportsSpectrum(default));
+    }
+
+    // Takes seconds to answer, tries twice like the real port and then gives up.
+    sealed class SlowBoard(Action<int> wait, List<byte[]> sent) : IUsb
+    {
+        public string Port => "COM3";
+        public byte[] Request(Op type, byte[] data, CancellationToken ct) => Request(type, () => data, ct);
+        public byte[] Request(Op type, Func<byte[]> data, CancellationToken ct)
+        {
+            for (int i = 0; i < 2; i++) { sent.Add(data()); wait(1500); }
+            throw new IOException("The device does not exist.");
+        }
+        public void Dispose() { }
+    }
+
+    sealed class Bodies(List<byte[]> sent) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            sent.Add(await req.Content!.ReadAsByteArrayAsync(ct));
+            return new(HttpStatusCode.OK);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, new long[] { 3500, 5000, 6500 })]
+    [InlineData(false, new long[] { 3500 })]
+    public async Task DataIsBuiltRightBeforeEachWrite(bool opens, long[] expected)
+    {
+        long now = 0;
+        List<byte[]> sent = [];
+        using var link = new Transport(Mode("usb_preferred"), _ => { }, new Bodies(sent), _ =>
+        {
+            now += 3500;
+            return opens ? new SlowBoard(ms => now += ms, sent) : throw new IOException("USB Hello timed out.");
+        }, () => now);
+        await link.Send(Op.Telemetry, () => BitConverter.GetBytes(now), default);
+        Assert.Equal(expected, sent.Select(x => BitConverter.ToInt64(x)));
+    }
+
+    [Theory]
+    [InlineData("usb_only")]
+    [InlineData("usb_preferred")]
+    public async Task AbortedRequestClosesThePortButCancellationDoesNot(string mode)
+    {
+        var board = new AbortedBoard();
+        using var link = new Transport(Mode(mode), _ => { }, new Http(), _ => board);
+        using var stop = new CancellationTokenSource();
+        board.Before = stop.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.Send(Op.Telemetry, [], stop.Token));
+        Assert.False(board.Closed);
+        board.Before = () => { };
+        if (mode == "usb_only") await Assert.ThrowsAnyAsync<OperationCanceledException>(() => link.Send(Op.Telemetry, [], default));
+        else await link.Send(Op.Telemetry, [], default);
+        Assert.True(board.Closed);
+    }
+
+    sealed class AbortedBoard : IUsb
+    {
+        public string Port => "COM3";
+        public Action Before = () => { };
+        public bool Closed;
+        public byte[] Request(Op type, byte[] data, CancellationToken ct) { Before(); throw new OperationCanceledException(); }
+        public void Dispose() => Closed = true;
+    }
 }

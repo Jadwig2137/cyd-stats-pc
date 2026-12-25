@@ -58,6 +58,8 @@ public interface IUsb : IDisposable
 {
     string Port { get; }
     byte[] Request(Op type, byte[] data, CancellationToken ct);
+    // Builds the data right before each write, so a repeated attempt does not send old values.
+    byte[] Request(Op type, Func<byte[]> data, CancellationToken ct) => Request(type, data(), ct);
     // Writes a frame that the board never answers.
     void Post(Op type, byte[] data) { }
 }
@@ -105,7 +107,7 @@ sealed class Usb(SerialPort port, Action<string> command) : IUsb
             }
             catch (Exception ex)
             {
-                port.Dispose();
+                Close(port);
                 ct.ThrowIfCancellationRequested();
                 last = ex;
             }
@@ -113,13 +115,21 @@ sealed class Usb(SerialPort port, Action<string> command) : IUsb
         throw new IOException(last?.Message ?? "CYD not found. Select a COM port.", last);
     }
 
-    public byte[] Request(Op type, byte[] data, CancellationToken ct)
+    // SerialPort.Dispose releases the handle but throws when the device is already gone.
+    public static void Close(IDisposable? port)
+    {
+        try { port?.Dispose(); }
+        catch (Exception) { }
+    }
+
+    public byte[] Request(Op type, byte[] data, CancellationToken ct) => Request(type, () => data, ct);
+    public byte[] Request(Op type, Func<byte[]> data, CancellationToken ct)
     {
         for (int attempt = 0; attempt < (type == Op.Hello ? 5 : 2); attempt++)
         {
             ct.ThrowIfCancellationRequested();
             if (++sequence == 0) sequence = 1;
-            var bytes = new Frame(type, sequence, data).Encode();
+            var bytes = new Frame(type, sequence, data()).Encode();
             port.Write(bytes, 0, bytes.Length);
             var deadline = Environment.TickCount64 + (type == Op.Artwork ? 6000 : type == Op.Hello ? 700 : 1500);
             while (Environment.TickCount64 < deadline)
@@ -149,7 +159,7 @@ sealed class Usb(SerialPort port, Action<string> command) : IUsb
         var bytes = new Frame(type, 0, data).Encode();
         port.Write(bytes, 0, bytes.Length);
     }
-    public void Dispose() => port.Dispose();
+    public void Dispose() => Close(port);
 }
 
 // One sender loop owns the connection, including status and artwork operations.
@@ -158,16 +168,18 @@ public sealed class Transport : IDisposable
     readonly Settings settings;
     readonly HttpClient http;
     readonly Func<CancellationToken, IUsb> open;
+    readonly Func<long> clock;
     IUsb? usb;
     bool? spectrum; // Unknown until this USB session's /status has been read.
     int timeouts, failures;
-    long nextProbe, primaryRetry;
+    long nextProbe, primaryRetry, nextCapabilityRead;
     public string Route { get; private set; } = "";
-    public string Host => Environment.TickCount64 < primaryRetry ? "cyd-pc-stats.local" : settings.Esp32.Ip;
+    public string Host => clock() < primaryRetry ? "cyd-pc-stats.local" : settings.Esp32.Ip;
 
     public Transport(Settings s, Action<string> command, HttpMessageHandler? handler = null,
-        Func<CancellationToken, IUsb>? factory = null)
+        Func<CancellationToken, IUsb>? factory = null, Func<long>? time = null)
     {
+        clock = time ?? (() => Environment.TickCount64);
         s.Connection.Validate(s.Esp32.Ip);
         settings = s;
         http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
@@ -181,28 +193,32 @@ public sealed class Transport : IDisposable
         return reason == "unauthorized" ? new DeviceSessionLostException(message) : new InvalidDataException(message);
     }
 
-    public async Task<byte[]> Send(Op type, byte[] data, CancellationToken ct, string? artId = null)
+    public Task<byte[]> Send(Op type, byte[] data, CancellationToken ct, string? artId = null) =>
+        Send(type, () => data, ct, artId);
+
+    // Opening the port or a failed USB attempt can take seconds, so the data is built right before each write.
+    public async Task<byte[]> Send(Op type, Func<byte[]> data, CancellationToken ct, string? artId = null)
     {
         ct.ThrowIfCancellationRequested();
         var mode = settings.Connection.Mode;
-        if (mode != "wifi_only" && usb == null && (mode == "usb_only" || Environment.TickCount64 >= nextProbe))
+        if (mode != "wifi_only" && usb == null && (mode == "usb_only" || clock() >= nextProbe))
         {
-            try { usb = open(ct); timeouts = 0; spectrum = null; }
+            try { usb = open(ct); timeouts = 0; spectrum = null; nextCapabilityRead = 0; }
             catch (Exception ex) when (mode == "usb_preferred" && ex is not OperationCanceledException)
-            { nextProbe = Environment.TickCount64 + 5000; }
+            { nextProbe = clock() + 5000; }
         }
         if (usb != null)
         {
             try
             {
-                byte[] payload = artId == null ? data : [(byte)artId.Length, ..Encoding.ASCII.GetBytes(artId), ..data];
-                var reply = usb.Request(type, payload, ct);
+                byte[] Payload() => artId == null ? data() : [(byte)artId.Length, ..Encoding.ASCII.GetBytes(artId), ..data()];
+                var reply = usb.Request(type, Payload, ct);
                 timeouts = 0;
                 Route = "USB · " + usb.Port;
                 if (type == Op.StatusRequest) spectrum = ListsSpectrum(reply);
                 return reply;
             }
-            catch (Exception ex) when (UsbFailure(ex))
+            catch (Exception ex) when (UsbFailure(ex, ct))
             {
                 if (ex is TimeoutException && ++timeouts < 3) throw;
                 CloseUsb();
@@ -213,7 +229,7 @@ public sealed class Transport : IDisposable
         var host = Host;
         try
         {
-            var response = await SendHttp(host, type, data, artId, ct);
+            var response = await SendHttp(host, type, data(), artId, ct);
             Route = "Wi-Fi · " + host;
             failures = 0;
             return response;
@@ -222,21 +238,23 @@ public sealed class Transport : IDisposable
         {
             if (++failures >= 3 && host != "cyd-pc-stats.local")
             {
-                primaryRetry = Environment.TickCount64 + 60000;
+                primaryRetry = clock() + 60000;
                 failures = 0;
             }
             throw;
         }
     }
 
-    static bool UsbFailure(Exception ex) =>
-        ex is IOException or TimeoutException or InvalidOperationException or UnauthorizedAccessException;
+    // An unplugged port may also report its aborted operation as a cancellation nobody asked for.
+    static bool UsbFailure(Exception ex, CancellationToken ct) =>
+        ex is IOException or TimeoutException or InvalidOperationException or UnauthorizedAccessException
+        || ex is OperationCanceledException && !ct.IsCancellationRequested;
 
     void CloseUsb()
     {
-        usb?.Dispose();
+        Usb.Close(usb);
         usb = null;
-        nextProbe = Environment.TickCount64 + 5000;
+        nextProbe = clock() + 5000;
     }
 
     static bool ListsSpectrum(byte[] status)
@@ -249,16 +267,17 @@ public sealed class Transport : IDisposable
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
     }
 
-    // Asks each USB session once. After a failed read any later /status reply over USB can still enable the spectrum.
+    // Asks each USB session until it answers, at most every 30 s because a silent board costs 3 s.
+    // Any other /status reply over USB counts too.
     public bool SupportsSpectrum(CancellationToken ct)
     {
         if (usb == null) return false;
         if (spectrum is { } known) return known;
-        spectrum = false;
+        if (clock() < nextCapabilityRead) return false;
         // Telemetry finds a broken session by itself, so its retry counters are left alone.
         try { spectrum = ListsSpectrum(usb.Request(Op.StatusRequest, [], ct)); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { }
-        return spectrum.Value;
+        catch (Exception) when (!ct.IsCancellationRequested) { nextCapabilityRead = clock() + 30000; }
+        return spectrum == true;
     }
 
     // USB only and never answered. A failed write closes the session and the next telemetry reopens it.
@@ -266,7 +285,7 @@ public sealed class Transport : IDisposable
     {
         if (!SupportsSpectrum(ct)) return;
         try { usb!.Post(Op.Spectrum, levels); }
-        catch (Exception ex) when (UsbFailure(ex)) { CloseUsb(); }
+        catch (Exception) when (!ct.IsCancellationRequested) { CloseUsb(); }
     }
 
     async Task<byte[]> SendHttp(string host, Op type, byte[] data, string? artId, CancellationToken ct)
@@ -300,5 +319,5 @@ public sealed class Transport : IDisposable
             throw new InvalidDataException("Expected a CYD protocol 2 device.");
         return status;
     }
-    public void Dispose() { usb?.Dispose(); http.Dispose(); }
+    public void Dispose() { Usb.Close(usb); http.Dispose(); }
 }

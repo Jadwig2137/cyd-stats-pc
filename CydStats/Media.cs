@@ -70,12 +70,11 @@ public sealed class Media
             _ => "unknown"
         };
         var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
-        var pos = (timeline.Position - timeline.StartTime).TotalSeconds;
-        var age = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
         var measured = Environment.TickCount64;
         var rate = playback.PlaybackRate is { } reported && double.IsFinite(reported) ? reported : 1;
-        if (state == "playing" && age is > 0 and < 3600) pos += age * rate;
         double? length = duration is > 0 and <= 604800 ? duration : null;
+        var pos = Position(timeline.StartTime, timeline.EndTime, timeline.Position, timeline.LastUpdatedTime,
+            DateTimeOffset.UtcNow, state == "playing" ? rate : 0);
         string identity = string.Join("|", session.SourceAppUserModelId, meta.Title, meta.Artist, meta.AlbumTitle);
         if (key != identity)
         {
@@ -100,8 +99,20 @@ public sealed class Media
             catch (Exception ex) when (ex is not OperationCanceledException) { cover = null; }
         }
         return new(new Song(Text(meta.Title), Text(meta.Artist), Text(meta.AlbumTitle), Text(session.SourceAppUserModelId),
-            state, pos is >= 0 and <= 604800 ? Math.Min(length ?? pos, pos) : null, length, id, accent), cover,
+            state, pos, length, id, accent), cover,
             new(meta.Title ?? "", meta.Artist ?? "", meta.AlbumTitle ?? "", length), measured, rate);
+    }
+
+    // Seconds from the start of the track, or null when the player does not report a position.
+    public static double? Position(TimeSpan start, TimeSpan end, TimeSpan position, DateTimeOffset updated, DateTimeOffset now, double rate)
+    {
+        // A player that never sets its timeline leaves zeros and a date like 1601. A real track start has a current date.
+        if (end <= start && position == TimeSpan.Zero && updated.Year < 2000) return null;
+        var seconds = (position - start).TotalSeconds;
+        if ((now - updated).TotalSeconds is > 0 and < 3600 and var age) seconds += age * rate;
+        if (seconds is not (>= 0 and <= 604800)) return null;
+        var length = (end - start).TotalSeconds;
+        return length is > 0 and <= 604800 ? Math.Min(length, seconds) : seconds;
     }
 
     // A cover without a usable colour is still a cover.
