@@ -13,9 +13,12 @@ public delegate void AudioData(ReadOnlySpan<byte> data);
 // The sound output being measured. Tests supply their own, CI has no audio device.
 public interface IAudioOutput : IDisposable
 {
-    string? DefaultDevice();
+    string? Device(); // The one to listen to now, null when there is none.
     IAudioCapture Open(string device);
 }
+
+// Peaks are 0-1. Player is null when the media player has no active sound on this output.
+public record struct AudioLevel(string Device, bool Default, float Peak, float? Player);
 
 public interface IAudioCapture : IDisposable
 {
@@ -25,7 +28,7 @@ public interface IAudioCapture : IDisposable
 
 // Levels of the sound Windows is playing. Audio never leaves this class, only 32 levels do.
 // Captures on demand: an open audio stream can keep the PC awake, so there is none unless Levels is being called.
-public sealed class Spectrum(Action<string> log, Func<long>? time = null)
+public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<string?>? player = null)
 {
     public const int Bands = 32;
     const double Lowest = 40, Highest = 16000, Range = 65; // Hz, Hz, dB
@@ -88,9 +91,9 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null)
         }
     }
 
-    // Runs until cancelled. Reopens the default output device after errors or device changes.
+    // Runs until cancelled. Reopens the output after errors or when the player moves to another one.
     public Task Run(CancellationToken ct) => Task.Run(() =>
-        Follow(() => new Output(), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), ct), ct);
+        Follow(() => new Output(player), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), ct), ct);
 
     public async Task Follow(Func<IAudioOutput> connect, TimeSpan poll, TimeSpan retry, CancellationToken ct, TimeSpan? close = null)
     {
@@ -129,12 +132,12 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null)
         }
     }
 
-    // Returns the problem that ended the capture, null when it is not wanted or the default device changed.
+    // Returns the problem that ended the capture, null when it is not wanted or another output is in use.
     async Task<string?> Capture(Func<IAudioOutput> connect, TimeSpan poll, TimeSpan close, Action healthy, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var output = connect();
-        if (output.DefaultDevice() is not string device) return "No audio output device.";
+        if (output.Device() is not string device) return "No audio output device.";
         var capture = output.Open(device);
         try
         {
@@ -151,7 +154,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null)
                 if (await Task.WhenAny(stopped.Task, Task.Delay(wait, ct)) == stopped.Task) break;
                 ct.ThrowIfCancellationRequested();
                 // Loopback silently stays on the old device.
-                if (output.DefaultDevice() != device) return null;
+                if (output.Device() != device) return null;
                 if (polls == 30) healthy(); // A later failure is news again.
             }
             return await stopped.Task is Exception ex ? Describe(ex) : "Audio capture stopped.";
@@ -263,14 +266,78 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null)
         return levels;
     }
 
-    sealed class Output : IAudioOutput
+    // Mixers such as SteelSeries Sonar play music on another output than the default one, where all is quiet.
+    // An unknown player is assumed on the default output, or on the loudest one when the default is silent.
+    public static string? Choose(IReadOnlyList<AudioLevel> outputs, string? current)
+    {
+        var players = outputs.Where(x => x.Player != null).ToList();
+        var from = players.Count > 0 ? players : outputs;
+        float Level(AudioLevel x) => x.Player ?? x.Peak;
+        AudioLevel? Find(Func<AudioLevel, bool> wanted) => from.Where(wanted).Select(x => (AudioLevel?)x).FirstOrDefault();
+        return (Find(x => x.Device == current && Level(x) > 0)
+            ?? Find(x => x.Default && Level(x) > 0)
+            ?? from.Where(x => Level(x) > 0).OrderByDescending(Level).Select(x => (AudioLevel?)x).FirstOrDefault()
+            // Silence everywhere, for example between two songs, is no reason to move.
+            ?? Find(x => x.Device == current) ?? Find(x => x.Default) ?? Find(_ => true))?.Device;
+    }
+
+    // Compares the app name Windows reports for the media session with the program behind an audio session.
+    public static bool Plays(string? player, string session)
+    {
+        // "{device}|\Device\HarddiskVolume3\folder\Player.exe%b{...}"
+        var path = session[(session.IndexOf('|') + 1)..];
+        if (path.IndexOf('%') is >= 0 and var end) path = path[..end];
+        var parts = path.Split('\\', '/');
+        if (string.IsNullOrEmpty(player) || parts.Length < 2) return false;
+        if (player.IndexOf('!') is > 0 and var bang)
+        {
+            // Store app "Name_publisher!App" in the folder "Name_1.0.0.0_x64__publisher".
+            var family = player[..bang].Split('_');
+            return family.Length == 2 && parts.Any(x => x.StartsWith(family[0] + "_", StringComparison.OrdinalIgnoreCase)
+                && x.EndsWith("_" + family[1], StringComparison.OrdinalIgnoreCase));
+        }
+        static string Program(string x) => x.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? x[..^4] : x;
+        var name = Program(player.Split('\\', '/')[^1]);
+        // "Spotify.exe" and "Chrome", but also "com.squirrel.Player.Player" and "Chrome.UserData.Profile1".
+        return name.Split('.').Append(name).Contains(Program(parts[^1]), StringComparer.OrdinalIgnoreCase);
+    }
+
+    sealed class Output(Func<string?>? player) : IAudioOutput
     {
         readonly MMDeviceEnumerator devices = new();
-        public string? DefaultDevice()
+        string? current;
+
+        public string? Device()
         {
-            if (!devices.TryGetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia, out var device)) return null;
-            using (device) return device.ID;
+            string? preferred = null;
+            if (devices.TryGetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia, out var device))
+                using (device) preferred = device.ID;
+            var levels = new List<AudioLevel>();
+            foreach (var output in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+                using (output)
+                {
+                    // An output that disappears or refuses must not hide the others.
+                    try { levels.Add(new(output.ID, output.ID == preferred, output.AudioMeterInformation.MasterPeakValue, Player(output))); }
+                    catch (Exception) { }
+                }
+            return current = Choose(levels, current) ?? preferred;
         }
+
+        float? Player(MMDevice output)
+        {
+            if (player?.Invoke() is not { Length: > 0 } name) return null;
+            float? peak = null;
+            using var manager = output.AudioSessionManager;
+            using var sessions = manager.Sessions;
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                using var session = sessions[i];
+                if (session.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive && Plays(name, session.GetSessionIdentifier))
+                    peak = Math.Max(peak ?? 0, session.AudioMeterInformation.MasterPeakValue);
+            }
+            return peak;
+        }
+
         public IAudioCapture Open(string device) => new Loopback(devices.GetDevice(device));
         public void Dispose() => devices.Dispose();
     }

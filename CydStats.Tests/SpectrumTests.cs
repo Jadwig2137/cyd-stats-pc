@@ -233,7 +233,7 @@ public class SpectrumTests
     }
 
     [Fact]
-    public async Task ReopensWhenTheDefaultDeviceChanges()
+    public async Task ReopensWhenThePlayerMovesToAnotherOutput()
     {
         var output = new FakeOutput { Device = "speakers" };
         await using var run = new Session(output, retry: TimeSpan.FromMinutes(1)); // A switch does not wait for the retry.
@@ -250,6 +250,38 @@ public class SpectrumTests
         Assert.Equal(12, Peak(run.Spectrum.Levels(1020)!));
         Assert.Empty(run.Log);
     }
+
+    [Fact]
+    public void ListensToTheOutputOfThePlayer()
+    {
+        AudioLevel gaming = new("gaming", true, 0, null), media = new("media", false, 0.4f, 0.4f), headset = new("headset", false, 0.5f, null);
+        // The player counts even if a game is louder on the default output.
+        Assert.Equal("media", Spectrum.Choose([gaming with { Peak = 0.9f }, media, headset], "gaming"));
+        Assert.Equal("media", Spectrum.Choose([gaming, media with { Player = 0 }, headset], null));
+        // Unknown player: the default output while it plays, otherwise the loudest, and no jumps in silence.
+        media = media with { Player = null };
+        Assert.Equal("gaming", Spectrum.Choose([gaming with { Peak = 0.1f }, media, headset], null));
+        Assert.Equal("headset", Spectrum.Choose([gaming, media, headset], null));
+        Assert.Equal("media", Spectrum.Choose([gaming, media, headset], "media"));
+        Assert.Equal("media", Spectrum.Choose([gaming, media with { Peak = 0 }, headset with { Peak = 0 }], "media"));
+        Assert.Equal("gaming", Spectrum.Choose([media with { Peak = 0 }, gaming], null));
+        Assert.Equal("gaming", Spectrum.Choose([gaming], "unplugged"));
+        Assert.Null(Spectrum.Choose([], "unplugged"));
+    }
+
+    [Theory]
+    [InlineData("Vendor.Player_a1b2c3!App", @"\Program Files\WindowsApps\Vendor.Player_4.1.0.0_x64__a1b2c3\Player\Player.exe", true)]
+    [InlineData("Vendor.Player_a1b2c3!App", @"\Program Files\WindowsApps\Vendor.PlayerTwo_4.1.0.0_x64__a1b2c3\Player.exe", false)]
+    [InlineData("Spotify.exe", @"\Users\me\AppData\Roaming\Spotify\Spotify.exe", true)]
+    [InlineData("Chrome", @"\Program Files\Google\Chrome\Application\chrome.exe", true)]
+    [InlineData("Chrome.UserData.Profile1", @"\Program Files\Google\Chrome\Application\chrome.exe", true)]
+    [InlineData("com.squirrel.Player.Player", @"\Users\me\AppData\Local\Player\app-1.0\Player.exe", true)]
+    [InlineData(@"C:\Apps\foobar2000.exe", @"\Apps\foobar2000.exe", true)]
+    [InlineData("Spotify.exe", @"\Games\game.exe", false)]
+    [InlineData("308046B0AF4A39CB", @"\Program Files\Mozilla Firefox\firefox.exe", false)]
+    [InlineData("", @"\Games\game.exe", false)]
+    public void RecognizesTheSoundOfThePlayer(string player, string path, bool expected) =>
+        Assert.Equal(expected, Spectrum.Plays(player, @"{0.0.0.00000000}.{guid}|\Device\HarddiskVolume3" + path + "%b{00000000-0000-0000-0000-000000000000}"));
 
     [Fact]
     public async Task ReopensAfterErrorsAndLogsEachProblemOnce()
@@ -499,7 +531,7 @@ public class SpectrumTests
         public System.Collections.Concurrent.ConcurrentQueue<FakeCapture> Captures { get; } = new();
 
         public IAudioOutput Connect() { Connected++; return this; }
-        public string? DefaultDevice() { Asked++; return Device; }
+        string? IAudioOutput.Device() { Asked++; return Device; }
         public IAudioCapture Open(string device)
         {
             if (Error is { } error) throw error;

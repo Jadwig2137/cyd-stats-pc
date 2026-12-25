@@ -350,7 +350,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             bool showSpectrum = settings.Music.Spectrum && settings.Connection.Mode != "wifi_only";
             if (showSpectrum && levels == null)
             {
-                var spectrum = new Spectrum(log);
+                var spectrum = new Spectrum(log, player: () => track.Song.Source);
                 levels = spectrum.Levels;
                 jobs.Add(Background("Spectrum", spectrum.Run, log, ct));
             }
