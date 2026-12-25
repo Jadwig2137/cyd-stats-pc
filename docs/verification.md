@@ -4,21 +4,24 @@
 
 Verified on Windows, without a board:
 
-- Full C# suite: **385 passed**.
+- Full C# suite: **386 passed**.
 - Python host and firmware source tests: **116 passed**.
 - Firmware host tests: **5 of 5 passed** (`touch_gate`, `lyrics_window`, `playback_clock`, `spectrum_bars`, `text_fit`).
 - Firmware build (`cyd-2432s028`): **SUCCESS**.
   - RAM: 69,656 / 327,680 bytes (21.3%).
   - Application flash: 1,366,793 / 1,966,080 bytes (69.5%).
   - `.pio/build/cyd-2432s028/firmware.bin`: 1,373,376 bytes; SHA-256 `59172F0918772B6418CD4796F5BB8BEE3FA651884A3D03913691FA20CE3229E2`.
-- Single-file build published to a temporary folder: `CydStats.exe --self-test` exited `0`. `publish.ps1` still has to be repeated for this code, because `publish/CydStats.exe` was in use.
+- `publish.ps1`: succeeded, including the self-test. One test was added after that run; the app code is the same.
+  - `publish/CydStats.exe`: 103,346,508 bytes; SHA-256 `F4C7A52727D8A319776B52554B4DB980DA43E91C2009BF671FA019919D4A5EFE`.
 - Lyrics lookup against the live LRCLIB service with 38 real tracks: synced lyrics for **34**, compared with 22 before the search was added. Three of the rest have no matching synced entry and one is in Chinese.
 - Live audio, real player and sender with a simulated USB display: music on a SteelSeries Sonar output that is not the Windows default gave 199 non-zero spectrum frames out of 200. The version that listened only to the default output gave none.
 - Simulated lyrics timing, real app and firmware logic on the PC: median 40 ms and worst 80 ms late without network jitter; median 100 ms and worst 280 ms with 0-400 ms jitter.
 
-First run on the board by the owner: no spectrum, and lyrics missing for most tracks. Both were faults of the PC app and are fixed as described above. The firmware is unchanged.
+First run on the board by the owner: no spectrum, and lyrics missing for most tracks. Both were faults of the PC app and are fixed as described above. The firmware is unchanged. With the fixed app, the owner confirmed that the spectrum and lyrics work on the board.
 
-Pending: the fixed app on the board, and the music view and compatibility lists under "Hardware acceptance" in the README.
+Known limit: some Japanese tracks have no lyrics, because LRCLIB does not have them or the player reports the title in romaji.
+
+Pending: the rest of the music view and compatibility lists under "Hardware acceptance" in the README.
 
 ## 3.0.1 (2026-12-25)
 

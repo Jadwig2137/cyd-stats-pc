@@ -32,6 +32,7 @@ Ekran sam wybiera widok: **Performance** przy dużym obciążeniu GPU, **Media**
 | Pilot do pokoju (IR) | sterowanie urządzeniami na podczerwień z ekranu | M | firmware ma już kody i endpointy `/ir/*`; brakuje przycisków na ekranie |
 | Maskotka | postać reagująca na stan komputera | M | tylko firmware; przy `reduced_motion` bez ruchu |
 | Próg alertu temperatury CPU | ostrzeżenie o przegrzaniu procesora | L | dziś próg temperatury ma tylko GPU; nowe pole w `alert_thresholds` |
+| Oryginalne tytuły japońskich utworów | teksty także wtedy, gdy odtwarzacz podaje tytuł w romaji | M | gdy LRCLIB nic nie znajdzie, zapytać japoński katalog Apple o oryginalny zapis i szukać ponownie; tytuł i wykonawca trafiają wtedy też do Apple, więc osobna opcja, domyślnie wyłączona; najpierw sprawdzić, czy katalog znajduje takie utwory |
 
 ## Rekomendacja
 Po wydaniu v4: 2 → 1 → 3. Powiadomienia są najmniejsze i wykorzystują gotowe progi. Obsługa AMD/Intel pomoże największej grupie osób, ale wymaga testów na sprzęcie.
