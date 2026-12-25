@@ -15,7 +15,10 @@ public record Readings(double? CpuTemperature = null, Gpu? Graphics = null)
     public Readings WithCpu(double? local) => local is > 0 and <= 150
         ? this with { CpuTemperature = local } : this;
 }
-public record Sample(SystemStats System, Gpu Gpu);
+public record Sample(SystemStats System, Gpu Gpu)
+{
+    public static readonly Sample Empty = new(new(null, null, null, null, null, null, null, null, null), new());
+}
 
 public sealed class Hardware : IDisposable
 {
@@ -36,7 +39,23 @@ public sealed class Hardware : IDisposable
     static double? Rate(System.Diagnostics.PerformanceCounter? counter)
     {
         try { return counter?.NextValue() is >= 0 and <= 1e12f and var value ? value : null; }
-        catch (InvalidOperationException) { return null; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+            or UnauthorizedAccessException) { return null; }
+    }
+    public static Sample PollSafely(Func<Sample> poll, ref string? lastError, Action<string> log)
+    {
+        try
+        {
+            var sample = poll();
+            lastError = null;
+            return sample;
+        }
+        catch (Exception ex)
+        {
+            if (ex.Message != lastError) log("Local sensors: " + ex.Message);
+            lastError = ex.Message;
+            return Sample.Empty;
+        }
     }
     public Sample Poll(Readings sensors)
     {

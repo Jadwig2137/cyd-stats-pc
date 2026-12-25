@@ -63,10 +63,11 @@ public partial class MainWindow : Window
         {
             using var hardware = new Hardware();
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            string? sensorError = null;
             do
             {
                 if (!await Dispatcher.InvokeAsync(() => active == null && IsVisible)) continue;
-                var sample = hardware.Poll(new(temperatures.Temperature));
+                var sample = Hardware.PollSafely(() => hardware.Poll(new(temperatures.Temperature)), ref sensorError, Log);
                 await Dispatcher.InvokeAsync(() =>
                 {
                     if (active == null && !quitting)

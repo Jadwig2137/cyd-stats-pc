@@ -164,14 +164,14 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
             using var ticks = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            string? cached = null, lastError = null, confirmedCpuRoute = null;
+            string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null;
             long check = 0;
             do
             {
                 await Requests.Process(link, ct);
                 var localCpu = cpuTemperature();
                 if (localCpu == null) confirmedCpuRoute = null;
-                var sample = hw.Poll(readings.WithCpu(localCpu));
+                var sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
                 var song = track;
                 string? error = null;
                 long start = Environment.TickCount64;
