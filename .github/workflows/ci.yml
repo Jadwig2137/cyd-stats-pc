@@ -31,7 +31,7 @@ jobs:
           PYTHONPATH: ../..
       - run: |
           mkdir -p build
-          for name in touch_gate lyrics_window spectrum_bars; do
+          for name in touch_gate lyrics_window spectrum_bars text_fit; do
             g++ -std=c++17 -Wall -Werror -Isrc "tests/firmware/${name}_test.cpp" -o "build/${name}_test"
             "./build/${name}_test"
           done

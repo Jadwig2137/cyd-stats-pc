@@ -17,6 +17,7 @@
 #include "touch_gate.h"
 #include "lyrics_window.h"
 #include "spectrum_bars.h"
+#include "text_fit.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -72,6 +73,7 @@ static const char *FIRMWARE_VERSION = "4.0.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
+static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
 static const uint16_t HISTORY_SIZE = 300;
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
@@ -138,6 +140,7 @@ struct Media {
 
 enum LyricsState : uint8_t { LYRICS_OFF, LYRICS_NONE, LYRICS_READY };
 LyricsState lyricsState = LYRICS_OFF;
+unsigned long trackChangedAt = 0;
 LyricsWindow lyrics;
 LyricsClock lyricsClock;
 struct LyricRows { const char *text[3]; uint16_t color; uint32_t key[3]; };
@@ -221,19 +224,11 @@ void useFont(FontRole role) {
   if (role != FONT_NONE) tft.loadFont(fontData(role));
 }
 
-String dropLastUtf8(String value) {
-  if (!value.length()) return value;
-  int index = value.length() - 1;
-  while (index > 0 && ((uint8_t)value[index] & 0xC0) == 0x80) index--;
-  value.remove(index);
-  return value;
-}
-
 String fitText(String value, int width, FontRole role) {
   useFont(role);
   if (tft.textWidth(value) <= width) return value;
   String suffix = "...";
-  while (value.length() && tft.textWidth(value + suffix) > width) value = dropLastUtf8(value);
+  value.remove(fitPrefix(value.c_str(), value.length(), width, [&](size_t bytes) { return (int)tft.textWidth(value.substring(0, bytes) + suffix); }));
   return value + suffix;
 }
 
@@ -996,6 +991,14 @@ uint32_t lyricKey(const char *text, uint16_t color) {
   return key | 1;
 }
 
+// Takes the place of the current line while there are no lyrics.
+const char *lyricsMessage() {
+  if (lastStatMillis == 0) return "Waiting for telemetry";
+  if (lyricsState == LYRICS_OFF) return "Enable lyrics in Sources";
+  // The app also sends an empty list while it is still searching.
+  return millis() - trackChangedAt < LYRICS_SEARCH_MS ? "" : "No synced lyrics";
+}
+
 // Previous, current and next line for the present moment.
 LyricRows lyricRows() {
   Theme colors = theme();
@@ -1004,7 +1007,7 @@ LyricRows lyricRows() {
   rows.text[0] = lyrics.text(shown.previous); rows.text[1] = lyrics.text(shown.current); rows.text[2] = lyrics.text(shown.next);
   rows.color = mediaAccent(colors.primary);
   if (lyricsState != LYRICS_READY) {
-    rows.text[1] = lyricsState == LYRICS_OFF ? "Enable lyrics in Sources" : "No synced lyrics";
+    rows.text[1] = lyricsMessage();
     rows.color = colors.muted;
   }
   for (int i = 0; i < 3; i++) rows.key[i] = lyricKey(rows.text[i], i == 1 ? rows.color : colors.muted);
@@ -1345,6 +1348,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   bool mediaDetailsChanged = media.title != nextTitle || media.artist != nextArtist || media.album != nextAlbum || media.source != nextSource || media.state != nextState;
   bool mediaArtworkChanged = media.artworkId != nextArtworkId, playingChanged = media.playing != (nextState == "playing");
   uint16_t previousAccent = mediaAccent(0);
+  if (media.title != nextTitle || media.artist != nextArtist) trackChangedAt = millis();
   bool wasStale = stale();
   bool wasBoot = lastStatMillis == 0;
   bool prevUsb = mediaOverUsb;

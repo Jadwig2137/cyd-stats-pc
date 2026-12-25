@@ -282,6 +282,41 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('applyLyrics(incomingMedia["lyrics"]);', self.source)
         self.assertIn("LyricsState lyricsState = LYRICS_OFF;", self.source)
 
+    def test_lyrics_are_applied_only_after_validation(self):
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        validated = apply.index("if (!validTelemetry(doc)) return false;")
+        for change in ("trackChangedAt = millis();", "media.accent = ", "applyLyrics("):
+            self.assertEqual(apply.count(change), 1)
+            self.assertLess(validated, apply.index(change))
+        self.assertEqual(self.source.count("applyLyrics("), 2)
+
+    def test_render_frame_handles_the_lyrics_regions(self):
+        frame = self.function("void renderFrame(uint16_t dirty)")
+        view = frame.split("else if (lyricsViewActive()) {", 1)[1].split("} else if (currentPage == 2) {", 1)[0]
+        for action in (
+            "if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(8, 32, 56);",
+            "else if (dirty & RENDER_MEDIA_FRAME) drawArtworkFrame(8, 32, 56);",
+            "if (dirty & RENDER_MEDIA_DETAILS) drawLyricsTrack();",
+            "if (dirty & RENDER_MEDIA_LYRICS) drawLyricRows();",
+            "if (dirty & RENDER_MEDIA_SPECTRUM) recolorSpectrum();",
+        ):
+            self.assertIn(action, view)
+
+    def test_lyrics_messages_do_not_mislead(self):
+        message = self.function("const char *lyricsMessage()")
+        waiting = message.index('if (lastStatMillis == 0) return "Waiting for telemetry";')
+        off = message.index('if (lyricsState == LYRICS_OFF) return "Enable lyrics in Sources";')
+        searching = message.index('millis() - trackChangedAt < LYRICS_SEARCH_MS ? "" : "No synced lyrics"')
+        self.assertLess(waiting, off)
+        self.assertLess(off, searching)
+        self.assertIn("LYRICS_SEARCH_MS = 9000;", self.source)
+        self.assertIn("if (media.title != nextTitle || media.artist != nextArtist) trackChangedAt = millis();", self.source)
+
+    def test_text_fitting_does_not_measure_once_per_character(self):
+        fit = self.function("String fitText(String value, int width, FontRole role)")
+        self.assertIn("fitPrefix(value.c_str(), value.length(), width,", fit)
+        self.assertNotIn("while", fit)
+
     def test_lyrics_view_geometry_and_messages(self):
         view = self.function("void drawLyricsView()")
         self.assertIn("drawArtwork(8, 32, 56);", view)
@@ -303,8 +338,6 @@ class FirmwareSourceTests(unittest.TestCase):
         for row in ("8, 112, 304, FONT_VALUE", "8, 124, 304, FONT_VALUE", "8, 136, 304, FONT_VALUE"):
             self.assertIn(row, current)
         self.assertIn("wrapLine(text, 304,", current)
-        self.assertIn('"Enable lyrics in Sources"', self.source)
-        self.assertIn('"No synced lyrics"', self.source)
         self.assertIn('lyricsView ? "MEDIA // LYRICS" : "MEDIA // CONTROL"', self.source)
 
     def test_lyrics_switch_between_packets_and_repaint_only_on_change(self):

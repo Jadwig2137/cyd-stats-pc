@@ -14,6 +14,38 @@ public class FirmwareTests
     }
 #endif
 
+    // Every file the sketch needs, following #include "..." through the project headers.
+    static SortedSet<string> SketchFiles(string repo)
+    {
+        var files = new SortedSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<string>(["main.ino"]);
+        while (pending.TryDequeue(out var name))
+        {
+            if (!files.Add(name) || name == "config.local.h") continue;
+            var text = File.ReadAllText(Path.Combine(repo, "src", name));
+            foreach (System.Text.RegularExpressions.Match include in System.Text.RegularExpressions.Regex.Matches(
+                text, "^\\s*#include\\s+\"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.Multiline))
+                pending.Enqueue(include.Groups[1].Value);
+        }
+        return files;
+    }
+
+    [Fact]
+    public void StagingCopiesEveryIncludedHeader()
+    {
+        var repo = Store.Repo()!;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            Firmware.Stage(new Settings(), repo, folder.FullName);
+            var staged = Directory.GetFiles(Path.Combine(folder.FullName, "src")).Select(x => Path.GetFileName(x)!);
+            var expected = SketchFiles(repo);
+            Assert.Contains("touch_gate.h", expected);
+            Assert.Equal(expected, staged.Order(StringComparer.Ordinal));
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public void StagingNeverOverwritesPythonHeader()
     {
@@ -23,7 +55,7 @@ public class FirmwareTests
             var src = folder.CreateSubdirectory("src");
             var old = Path.Combine(src.FullName, "config.local.h");
             File.WriteAllText(old, "old");
-            foreach (var name in new[] { "main.ino", "ui_fonts.h", "render_scheduler.h", "touch_gate.h", "lyrics_window.h", "spectrum_bars.h" })
+            foreach (var name in SketchFiles(Store.Repo()!).Where(x => x != "config.local.h"))
                 File.WriteAllText(Path.Combine(src.FullName, name), name);
             File.WriteAllText(Path.Combine(folder.FullName, "platformio.ini"), "test");
             var settings = new Settings();
@@ -31,8 +63,6 @@ public class FirmwareTests
             settings.Connection.Mode = "usb_preferred";
             var file = Firmware.Stage(settings, folder.FullName, Path.Combine(folder.FullName, "out"));
             Assert.Equal("old", File.ReadAllText(old));
-            foreach (var name in new[] { "touch_gate.h", "lyrics_window.h", "spectrum_bars.h" })
-                Assert.True(File.Exists(Path.Combine(folder.FullName, "out", "src", name)), name);
             Assert.Contains("x\\042\\134\\012", File.ReadAllText(file));
             Assert.Contains("#define CYD_DEFAULT_TRANSPORT_MODE \"usb_preferred\"", File.ReadAllText(file));
         }

@@ -288,11 +288,12 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 | Time (`1:12 / 4:21`) | `(x=311, y=76, w=75)` | `FONT_SMALL`, `muted`, `TR_DATUM` |
 | Previous line | `(x=8, y=92, w=304)` | `FONT_BODY`, `muted` |
 | Current line | One row at `(x=8, y=124, w=304)`, two rows at `y=112` and `y=136` | `FONT_VALUE`, cover accent or `primary`, at most 2 rows, the second ends in `...` when cut |
-| Empty message | `(x=8, y=124, w=304)` | `FONT_VALUE`, `muted`: `Enable lyrics in Sources` or `No synced lyrics` |
+| Empty message | `(x=8, y=124, w=304)` | `FONT_VALUE`, `muted`: `Waiting for telemetry`, `Enable lyrics in Sources` or `No synced lyrics` |
 | Next line | `(x=8, y=162, w=304)` | `FONT_BODY`, `muted` |
 | Spectrum | `y=181..200`, 32 bars, `7 px` wide every `9 px` from `x=17` (last bar ends at `x=302`) | Cover accent or `primary` |
 
 - **Line selection**: the firmware picks the line from the live position between telemetry packets. The time offset is already in the received `t` values. An empty line is an instrumental break and stays blank.
+- **Empty messages**: `Waiting for telemetry` shows from boot until the first valid packet. `Enable lyrics in Sources` means the packets carry no lyrics field. `No synced lyrics` appears only when the list is still empty `9 s` after the title or artist changed; until then the row stays blank, because the app sends an empty list while it is searching. Lines that arrive earlier show at once.
 - **Spectrum (exception to MOTION 1)**: the bars move continuously because they show a live signal, like a level meter, and not decoration. The exception is limited to this `20 px` band.
   - Shown only while frames arrive over USB. The bars fade out after 500 ms without a frame. Over Wi-Fi the band stays empty and nothing else moves into it.
   - Hidden when `reducedMotion` is on. The rest of the view does not change.
