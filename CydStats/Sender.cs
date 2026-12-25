@@ -166,6 +166,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             using var ticks = new PeriodicTimer(TimeSpan.FromSeconds(1));
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null;
             long check = 0;
+            var artwork = new ArtworkRetry();
             do
             {
                 await Requests.Process(link, ct);
@@ -186,7 +187,18 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                         confirmedCpuRoute = link.Route;
                         log($"CYD acknowledged telemetry with built-in CPU temperature {localCpu:0.0} °C over {link.Route}.");
                     }
-                    if (song.Cover != null && song.Song.ArtworkId is { } id)
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    error = ex.Message;
+                    if (error != lastError) log("Device: " + error);
+                    // The board may have restarted and lost its cover, so read its cache again.
+                    (cached, check) = (null, 0);
+                }
+                if (error == null && song.Cover != null && song.Song.ArtworkId is { } id
+                    && artwork.Ready(id, Environment.TickCount64))
+                {
+                    try
                     {
                         if (Environment.TickCount64 >= check)
                         {
@@ -197,13 +209,15 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                         {
                             await link.Send(Op.Artwork, song.Cover, ct, id);
                             cached = id;
+                            artwork.Succeeded();
                         }
                     }
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
-                {
-                    error = ex.Message;
-                    if (error != lastError) log("Device: " + error);
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        artwork.Failed(id, Environment.TickCount64);
+                        log("Artwork: " + ex.Message);
+                        (cached, check) = (null, 0);
+                    }
                 }
                 lastError = error;
                 update(new(sample, song, weather, link.Route, latency, error));
