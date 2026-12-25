@@ -40,6 +40,9 @@ public class TelemetryTests
         Assert.Equal(good, Hardware.PollSafely(() => good, ref last, log.Add));
         Hardware.PollSafely(Fail, ref last, log.Add);
         Assert.Equal(2, log.Count);
+        Hardware.PollSafely(() => throw new InvalidOperationException("another failure"), ref last, log.Add);
+        Assert.Equal("Local sensors: another failure", log[^1]);
+        Assert.Equal(3, log.Count);
     }
 
     [Theory]

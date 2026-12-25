@@ -12,7 +12,7 @@ public partial class MainWindow : Window
     Task? sender;
     Sender? runningSender;
     readonly CpuSource temperatures;
-    bool busy, closed, quitting;
+    bool busy, closed, quitting, settingsNotBackedUp;
     readonly CancellationTokenSource lifetime = new();
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string StartupName = "CYD Stats v3";
@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             var copy = Store.PreserveInvalid(Store.FileName);
+            settingsNotBackedUp = copy == null && File.Exists(Store.FileName);
             Log("Settings unavailable: " + ex.Message + (copy == null ? "" : $" A copy was kept as {Path.GetFileName(copy)}."));
         }
         Fill(saved);
@@ -168,7 +169,9 @@ public partial class MainWindow : Window
 
     void Persist(Settings next)
     {
-        Store.Save(next, Store.FileName);
+        if (settingsNotBackedUp) Store.SaveAfterFailedLoad(next, Store.FileName);
+        else Store.Save(next, Store.FileName);
+        settingsNotBackedUp = false;
         saved = next;
     }
     async void ToggleSender(object? sender, RoutedEventArgs e)

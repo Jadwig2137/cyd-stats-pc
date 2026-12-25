@@ -202,6 +202,15 @@ public static class Store
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
+    // For a file that could not be loaded or copied at startup: never replace it without a backup.
+    public static void SaveAfterFailedLoad(Settings settings, string path)
+    {
+        settings.Validate();
+        if (File.Exists(path) && PreserveInvalid(path) == null)
+            throw new IOException("The existing settings.json could not be read or backed up, so it was not overwritten. " +
+                "Close programs using it and save again.");
+        Save(settings, path);
+    }
     public static void Save(Settings settings, string path)
     {
         settings.Validate();

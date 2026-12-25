@@ -18,7 +18,7 @@ public class ArtworkRetryTests
         for (int i = 0; i < 10; i++) retry.Failed("a", now);
         Assert.False(retry.Ready("a", now + 59999));
         Assert.True(retry.Ready("a", now + 60000));
-        retry.Succeeded();
+        retry.Reset();
         Assert.True(retry.Ready("a", now));
     }
 

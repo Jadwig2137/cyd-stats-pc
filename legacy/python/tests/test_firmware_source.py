@@ -116,6 +116,10 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('display["trend_seconds"] = displayConfig.trendSeconds;', self.source)
         self.assertIn("DynamicJsonDocument doc(3072);", self.source)
 
+    def test_ota_off_is_shown_without_a_telemetry_token(self):
+        heap_text = self.source.split("String heapText()", 1)[1].split("\n", 1)[0]
+        self.assertIn("!strlen(configuredTelemetryToken())", heap_text)
+
     def test_status_exposes_additive_performance_diagnostics(self):
         self.assertIn('doc.createNestedObject("performance")', self.source)
         for key in (

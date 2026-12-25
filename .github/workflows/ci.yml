@@ -42,5 +42,5 @@ jobs:
         with:
           path: ~/.platformio
           key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-      - run: pip install platformio
+      - run: pip install platformio==6.2.0
       - run: pio run -e cyd-2432s028

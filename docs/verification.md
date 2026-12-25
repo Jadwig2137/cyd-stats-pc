@@ -4,8 +4,8 @@
 
 Verified on Linux, without a board:
 
-- Python host and firmware source tests: **101 passed** (`unittest discover -s tests -p "test_*.py"` from `legacy/python`).
-- C# tests that need neither WPF nor Win32: **36 passed**.
+- Python host and firmware source tests: **102 passed** (`unittest discover -s tests -p "test_*.py"` from `legacy/python`).
+- C# tests that need neither WPF nor Win32: **38 passed**.
 - `dotnet build CydStats.slnx -c Release -p:EnableWindowsTargeting=true`: succeeded with 0 warnings and 0 errors.
 - Touch gate host test (`tests/firmware/touch_gate_test.cpp`): passed.
 - Firmware build (`cyd-2432s028`): **SUCCESS**.
@@ -21,6 +21,7 @@ Board acceptance (needs the hardware):
 - The same in `usb_preferred`: pending.
 - Hold Play/Pause for 2 s; the state changes once: pending.
 - Hold a settings row for 2 s; the value changes once: pending.
+- Tap a sleep-time row several times quickly; each tap changes the value once: pending.
 - Quick single touches are detected on every page: pending.
 - OTA with the correct token works: pending.
 

@@ -15,5 +15,5 @@ public sealed class ArtworkRetry
         next = now + delay;
     }
 
-    public void Succeeded() => failed = null;
+    public void Reset() => failed = null;
 }

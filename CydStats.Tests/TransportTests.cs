@@ -180,20 +180,35 @@ public class TransportTests
     }
 
     [Fact]
-    public async Task RestartFallsBackToWifiWhenTokenIsWrong()
+    public async Task LostSessionFallsBackToWifi()
     {
         var s = new Settings();
         s.Connection.Mode = "usb_preferred";
         s.Security.TelemetryToken = "test";
         var http = new Http();
         var board = new RebootedBoard();
-        int opens = 0;
-        using var link = new Transport(s, _ => { }, http,
-            _ => ++opens == 1 ? board : throw new IOException("CYD rejected Hello: unauthorized"));
+        using var link = new Transport(s, _ => { }, http, _ => board);
         await link.Send(Op.Telemetry, [], default);
         board.Authenticated = false;
         await link.Send(Op.Telemetry, [], default);
         Assert.Single(http.Calls);
+    }
+
+    [Fact]
+    public async Task WrongTokenAfterRestartIsReported()
+    {
+        var s = new Settings();
+        s.Connection.Mode = "usb_only";
+        var http = new Http();
+        var board = new RebootedBoard { Authenticated = false };
+        int opens = 0;
+        using var link = new Transport(s, _ => { }, http,
+            _ => ++opens == 1 ? board : throw new IOException("CYD rejected Hello: unauthorized"));
+        await Assert.ThrowsAsync<DeviceSessionLostException>(() => link.Send(Op.Telemetry, [], default));
+        var error = await Assert.ThrowsAsync<IOException>(() => link.Send(Op.Telemetry, [], default));
+        Assert.Contains("unauthorized", error.Message);
+        Assert.Equal(2, opens);
+        Assert.Empty(http.Calls);
     }
 
     [Fact]
