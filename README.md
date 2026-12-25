@@ -70,15 +70,15 @@ On the display, open **Media** and tap the upper part of the page to open the ly
 
 ### Lyrics
 
-**Synced lyrics** is off by default. When it is on, the app sends the title, artist, album and duration of each track to [lrclib.net](https://lrclib.net), in the original spelling. The request also carries a User-Agent that names only the app and its version, `CydStats/<version>`. A track is whatever the current Windows media session reports, which can include videos in a browser. The app sends the display only a few lines around the current position. Lyrics work over USB and Wi-Fi.
+**Synced lyrics** is off by default. When it is on, the app sends the title, artist, album and duration of each track to [lrclib.net](https://lrclib.net), in the original spelling. The request also carries a User-Agent that names only the app and its version, `CydStats/<version>`. A track is whatever the current Windows media session reports, which can include videos in a browser. Tracks longer than one hour are not looked up. The app sends the display only a few lines around the current position. Lyrics work over USB and Wi-Fi.
 
-Japanese lines are romanized on the PC, like titles. Lyrics in a script the display font does not cover, such as Korean or Cyrillic, count as missing.
+Japanese lines are romanized on the PC, like titles. Lyrics in a script the display font does not cover, such as Korean or Cyrillic, count as missing. So do Chinese lyrics.
 
 Lyrics can be missing or badly timed. **Lyrics offset (ms)** corrects the timing from -5000 to 5000. A positive value shows lines later, which helps with Bluetooth headphones because they play sound with a delay.
 
 ### Audio spectrum
 
-**Audio spectrum** is on by default. The app analyses the system sound locally and sends 32 levels to the display, never audio. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
+**Audio spectrum** is on by default. The app analyses the system sound locally and sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
 
 ### Cover colour
 
@@ -170,7 +170,8 @@ Music view:
 - With lyrics off, confirm the view shows `Enable lyrics in Sources`.
 - Over USB, the spectrum is smooth while touch and readings work normally. Over Wi-Fi, the rest of the view works without it. With reduced motion, it is hidden.
 - Compare a colourful cover, a grey cover and the `monochrome` theme.
-- Press RESET and unplug USB during playback.
+- Press RESET and unplug USB during playback. Data returns without any clicks.
+- Pause the music for a minute and run `powercfg /requests` as administrator. CYD Stats must not hold an audio stream open.
 - Play for 30 minutes over USB. In `/status`, `min_free_heap` stays stable and `serial_crc_errors` does not rise.
 
 Compatibility:

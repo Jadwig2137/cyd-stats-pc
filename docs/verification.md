@@ -1,5 +1,23 @@
 # Verification snapshot
 
+## 4.0.0 (2026-12-25)
+
+Verified on Windows, without a board and without live audio:
+
+- Full C# suite: **361 passed**, five runs in a row and again in `publish.ps1`.
+- Python host and firmware source tests: **116 passed**.
+- Firmware host tests: **5 of 5 passed** (`touch_gate`, `lyrics_window`, `playback_clock`, `spectrum_bars`, `text_fit`).
+- Firmware build (`cyd-2432s028`): **SUCCESS**.
+  - RAM: 69,656 / 327,680 bytes (21.3%).
+  - Application flash: 1,366,793 / 1,966,080 bytes (69.5%).
+  - `.pio/build/cyd-2432s028/firmware.bin`: 1,373,376 bytes; SHA-256 `59172F0918772B6418CD4796F5BB8BEE3FA651884A3D03913691FA20CE3229E2`.
+- `publish.ps1`: succeeded, `CydStats.exe --self-test` exited `0`.
+  - `publish/CydStats.exe`: 103,342,412 bytes; SHA-256 `5C433A4399212995A9D93C3F0BF5C6082C30E127906DD38A383633664A82111A`.
+- LRCLIB response format checked against the live service with one existing and one unknown track.
+- Simulated lyrics timing, real app and firmware logic on the PC: median 40 ms and worst 80 ms late without network jitter; median 100 ms and worst 280 ms with 0-400 ms jitter.
+
+Pending: every item of the music view and compatibility lists under "Hardware acceptance" in the README. The firmware has not been flashed, and audio capture has not run on a real device.
+
 ## 3.0.1 (2026-12-25)
 
 Verified on Linux, without a board:
