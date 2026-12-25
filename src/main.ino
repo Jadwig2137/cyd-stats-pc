@@ -66,7 +66,7 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "3.0.0";
+static const char *FIRMWARE_VERSION = "3.0.1";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
@@ -953,7 +953,7 @@ const char *themeApiName(ThemeId id) { return id == THEME_DARK_NEON ? "dark_neon
 const char *layoutApiName(LayoutId id) { return id == LAYOUT_PERFORMANCE ? "performance" : id == LAYOUT_MEDIA ? "media" : "balanced"; }
 String themeName() { return displayConfig.theme == THEME_CYBERPUNK ? "CYBERPUNK" : displayConfig.theme == THEME_DARK_NEON ? "DARK NEON" : "MONOCHROME"; }
 String layoutName() { return displayConfig.layout == LAYOUT_BALANCED ? "BALANCED" : displayConfig.layout == LAYOUT_PERFORMANCE ? "PERFORMANCE" : "MEDIA"; }
-String heapText() { return String(ESP.getFreeHeap() / 1024) + (transportMode == "usb_only" ? " KB // OTA OFF" : " KB // OTA READY"); }
+String heapText() { return String(ESP.getFreeHeap() / 1024) + (transportMode == "usb_only" || !strlen(configuredTelemetryToken()) ? " KB // OTA OFF" : " KB // OTA READY"); }
 
 void drawSettingsTabs() {
   Theme colors = theme();
@@ -1526,7 +1526,13 @@ void setupOTA() {
     ArduinoOTA.setPassword(otaSecret);
     ElegantOTA.begin(&server, "admin", otaSecret);
   } else {
-    ElegantOTA.begin(&server);
+    // OTA is off without a token. ArduinoOTA still has to begin because it runs mDNS,
+    // so lock it with a random password that is never shown anywhere.
+    char lockedSecret[33];
+    snprintf(lockedSecret, sizeof(lockedSecret), "%08lx%08lx%08lx%08lx",
+             (unsigned long)esp_random(), (unsigned long)esp_random(),
+             (unsigned long)esp_random(), (unsigned long)esp_random());
+    ArduinoOTA.setPassword(lockedSecret);
   }
   ArduinoOTA.onStart([]() { otaInProgress = true; });
   ArduinoOTA.onEnd([]() { otaInProgress = false; });
