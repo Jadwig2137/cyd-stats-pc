@@ -92,10 +92,42 @@ public static class Lrc
     }
 }
 
+// Players report "Song (feat. B) [Remastered]" by "A, B & C", databases mostly list "Song" by "A".
+public static class SongName
+{
+    const RegexOptions Loose = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    const string Versions = "remix|live|acoustic|instrumental|karaoke|sped|slowed|nightcore|cover|demo";
+    static readonly Regex Brackets = new(@"\s*(?:\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|【[^【】]*】)");
+    static readonly Regex Credits = new(@"\s+(?:feat|ft|prod)\b.*$", Loose);
+    static readonly Regex Edition = new(@"\s+[-–—]\s+.*\b(?:remaster(?:ed)?|version|edit|mix|" + Versions + @")\b.*$", Loose);
+    static readonly Regex Version = new(@"\b(?:" + Versions + @")\b", Loose);
+    static readonly Regex Others = new(@"\s*[,;、&＆]\s*|\s+(?:x|×|feat\.?|ft\.?|with)\s+|\s+-\s+Topic$", Loose);
+
+    public static string Title(string title) => Shorten(title, x => Edition.Replace(Credits.Replace(Brackets.Replace(x, ""), ""), ""));
+    public static string Artist(string artist) => Shorten(artist, x => Others.Split(Brackets.Replace(x, "")).FirstOrDefault(y => y.Length > 0) ?? "");
+    static string Shorten(string text, Func<string, string> change) => change(text).Trim() is { Length: > 0 } plain ? plain : text.Trim();
+
+    // A live or remixed version has other timing, so it only matches the same kind of version.
+    public static bool Same(TrackQuery track, string title, string artist) =>
+        Squeeze(Title(title)) == Squeeze(Title(track.Title)) && Kinds(title).SetEquals(Kinds(track.Title))
+        && (Words(artist).Contains(Words(Artist(track.Artist))) || Squeeze(Artist(artist)) == Squeeze(Artist(track.Artist)));
+    static HashSet<string> Kinds(string title) => [..Version.Matches(title).Select(x => x.Value.ToLowerInvariant())];
+    // Whole words without case, accents and punctuation. A name made only of signs stays as it is.
+    static string Words(string text)
+    {
+        var letters = string.Concat(Media.Clean(text).Normalize(NormalizationForm.FormKD)
+            .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)).ToLowerInvariant();
+        var words = Regex.Replace(letters, @"[^\p{L}\p{N}]+", " ").Trim();
+        return $" {(words.Length > 0 ? words : letters.Trim())} ";
+    }
+    static string Squeeze(string text) => Words(text).Replace(" ", "");
+}
+
 public sealed class LyricsClient(HttpClient http, Func<long>? clock = null)
 {
-    record Reply(bool? Instrumental, string? SyncedLyrics);
+    record Reply(bool? Instrumental, string? SyncedLyrics, string? TrackName, string? ArtistName, double? Duration);
 
+    const double MaxDifference = 3; // Seconds. Other lengths are other recordings.
     const int CacheSize = 20, MaxBody = 1 << 20, MaxSeconds = 3600, FirstPause = 30000, LongestPause = 600000;
     static readonly ProductInfoHeaderValue Agent = new(
         new ProductHeaderValue("CydStats", typeof(LyricsClient).Assembly.GetName().Version!.ToString(3)));
@@ -130,20 +162,37 @@ public sealed class LyricsClient(HttpClient http, Func<long>? clock = null)
                 cache.Add(entry);
                 return entry.Lines;
             }
-            var reply = await Get(url, ct);
+            // LRCLIB asks for 200-500 ms between requests.
+            Task Pause() => Delay(TimeSpan.FromMilliseconds(300), ct);
+            var reply = await Get<Reply>(url, ct);
             if (reply == null && album)
             {
-                // LRCLIB asks for 200-500 ms between requests.
-                await Delay(TimeSpan.FromMilliseconds(300), ct);
-                reply = await Get(Url(track, false), ct);
+                await Pause();
+                reply = await Get<Reply>(Url(track, false), ct);
             }
             var lines = reply is { Instrumental: not true } ? Lrc.Parse(reply.SyncedLyrics) : [];
+            if (lines.Count == 0 && reply is not { Instrumental: true })
+            {
+                await Pause();
+                lines = await Search(track, ct);
+            }
             if (cache.Count == CacheSize) cache.RemoveAt(0);
             cache.Add((url, lines));
             return lines;
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested) { throw new IOException("LRCLIB timed out.", ex); }
         finally { gate.Release(); }
+    }
+
+    // The exact lookup needs the same spelling and may also return an entry without synced lyrics.
+    async Task<IReadOnlyList<LyricLine>> Search(TrackQuery track, CancellationToken ct)
+    {
+        var found = await Get<Reply?[]>($"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(SongName.Title(track.Title))}"
+            + $"&artist_name={Uri.EscapeDataString(SongName.Artist(track.Artist))}", ct) ?? [];
+        double Difference(Reply x) => track.DurationS is { } wanted ? Math.Abs((x.Duration ?? double.MaxValue) - wanted) : 0;
+        return found.OfType<Reply>().Where(x => x.SyncedLyrics != null && Difference(x) <= MaxDifference
+                && SongName.Same(track, x.TrackName ?? "", x.ArtistName ?? ""))
+            .OrderBy(Difference).Select(x => Lrc.Parse(x.SyncedLyrics)).FirstOrDefault(x => x.Count > 0) ?? [];
     }
 
     static string Url(TrackQuery track, bool album)
@@ -156,7 +205,7 @@ public sealed class LyricsClient(HttpClient http, Func<long>? clock = null)
     }
 
     // Null when LRCLIB does not know the track or refuses the query for good.
-    async Task<Reply?> Get(string url, CancellationToken ct)
+    async Task<T?> Get<T>(string url, CancellationToken ct) where T : class
     {
         if (clock() < blockedUntil) throw new IOException("LRCLIB asked for a pause.");
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -181,7 +230,7 @@ public sealed class LyricsClient(HttpClient http, Func<long>? clock = null)
         try
         {
             using var body = await response.Content.ReadAsStreamAsync(ct);
-            return await JsonSerializer.DeserializeAsync<Reply>(body, JsonSerializerOptions.Web, ct)
+            return await JsonSerializer.DeserializeAsync<T>(body, JsonSerializerOptions.Web, ct)
                 ?? throw new IOException("LRCLIB returned no data.");
         }
         catch (JsonException ex) { throw new IOException("LRCLIB returned malformed data.", ex); }

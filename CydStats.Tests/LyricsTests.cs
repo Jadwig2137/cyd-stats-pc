@@ -248,6 +248,10 @@ public class LyricsTests
             instrumental, plainLyrics = synced == null ? null : "found", syncedLyrics = synced }));
     static HttpResponseMessage Missing() =>
         Json("""{"code":404,"name":"TrackNotFound","message":"Failed to find specified track"}""", HttpStatusCode.NotFound);
+    static object Hit(string title, string artist, double? duration, string? synced) =>
+        new { trackName = title, artistName = artist, duration, instrumental = false, syncedLyrics = synced };
+    static HttpResponseMessage Hits(params object[] hits) => Json(JsonSerializer.Serialize(hits));
+    static HttpResponseMessage Hits() => Hits(Hit("Test title", "Test artist", 200, "[00:01.00]found"));
     static HttpResponseMessage Limited(string? retryAfter = null, DateTimeOffset? date = null)
     {
         var response = Json("{}", HttpStatusCode.TooManyRequests);
@@ -335,14 +339,29 @@ public class LyricsTests
     [Fact]
     public async Task InstrumentalOrUnsyncedTrackIsEmptyAndCached()
     {
-        foreach (var reply in new[] { () => Found(instrumental: true), () => Found(null), () => Json("{}") })
+        foreach (var (reply, requests) in new[] { (() => Found(instrumental: true), 1), (() => Found(null), 2), ((Func<HttpResponseMessage>)(() => Json("{}")), 2) })
         {
-            var server = new Server(_ => reply());
+            var server = new Server(url => url.Contains("/search") ? Json("[]") : reply());
             var client = Client(server);
             Assert.Empty(await client.Find(Track, default));
             Assert.Empty(await client.Find(Track, default));
-            Assert.Single(server.Urls);
+            Assert.Equal(requests, server.Urls.Count);
         }
+    }
+
+    [Fact]
+    public async Task UnknownTrackIsSearchedAfterTheExactLookups()
+    {
+        var delays = new List<TimeSpan>();
+        var server = new Server(url => url.Contains("/search") ? Hits() : Missing());
+        var client = Client(server, delays: delays);
+        Assert.Equal("found", Assert.Single(await client.Find(Track, default)).Text);
+        Assert.Equal(["GET https://lrclib.net/api/get?track_name=Test%20title&artist_name=Test%20artist&album_name=Test%20album&duration=200",
+            "GET https://lrclib.net/api/get?track_name=Test%20title&artist_name=Test%20artist&duration=200",
+            "GET https://lrclib.net/api/search?track_name=Test%20title&artist_name=Test%20artist"], server.Urls);
+        Assert.Equal([TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(300)], delays);
+        await client.Find(Track, default);
+        Assert.Equal(3, server.Urls.Count);
     }
 
     [Fact]
@@ -359,6 +378,45 @@ public class LyricsTests
         Assert.Equal(2, server.Urls.Count);
     }
 
+    // LRCLIB lists a song mostly under its plain title and first artist, players report all of them.
+    [Theory]
+    [InlineData("Song", "First, Second & Third", "Song", "First")]
+    [InlineData("Song (feat. Second & Third)", "First & Second", "Song", "First")]
+    [InlineData("Song feat. Second", "First", "Song", "First")]
+    [InlineData("Song prod. SOMEBODY", "First x Second", "Song", "First")]
+    [InlineData("Song [Live] (from The Film: The Album)", "First", "Song", "First")]
+    [InlineData("Song - Remastered 2011", "First", "Song", "First")]
+    [InlineData("歌 (2021 Remastered Version)", "歌手 (CV. Voice)", "歌", "歌手")]
+    [InlineData("Song", "Name(CV.Voice)", "Song", "Name")]
+    [InlineData("Song", "A/BC, First", "Song", "A/BC")]
+    [InlineData("(Song)", "&", "(Song)", "&")]
+    [InlineData("Prod - Left & Right", "Featherweight", "Prod - Left & Right", "Featherweight")]
+    public async Task SearchUsesThePlainTitleAndFirstArtist(string title, string artist, string plain, string first)
+    {
+        var server = new Server(url => url.Contains("/search") ? Json("[]") : Missing());
+        await Client(server).Find(new(title, artist, "", 200), default);
+        Assert.Equal($"GET https://lrclib.net/api/search?track_name={Uri.EscapeDataString(plain)}&artist_name={Uri.EscapeDataString(first)}", server.Urls[1]);
+    }
+
+    [Fact]
+    public async Task SearchTakesTheClosestReadableVersionOfTheSameSong()
+    {
+        async Task<string?> Pick(TrackQuery track, params object[] hits) =>
+            (await Client(new Server(url => url.Contains("/search") ? Hits(hits) : Found(null))).Find(track, default)).FirstOrDefault()?.Text;
+        var track = new TrackQuery("Song (feat. Second)", "First & Second", "", 200);
+        const string good = "[00:01.00]good", wrong = "[00:01.00]wrong";
+        Assert.Equal("good", await Pick(track, Hit("Song", "First", 203, wrong), Hit("SONG", "first - Topic", 201, good), Hit("Song", "First", 198, wrong)));
+        Assert.Equal("good", await Pick(track, Hit("Song", "First", 200, null), Hit("Song", "First", 200, "[00:01.00]오늘은"), Hit("Song (feat. Second)", "First, Second", 202, good)));
+        Assert.Equal("good", await Pick(track with { DurationS = null }, Hit("Song", "First", null, good)));
+        Assert.Equal("good", await Pick(new("Café (Remix)", "Béla", "", 200), Hit("Cafe", "Bela", 200, wrong), Hit("Cafe - Remix", "Bela", 200, good)));
+        Assert.Equal("good", await Pick(new("Song", "Fir-St", "", 200), Hit("Song", "Firsty", 200, wrong), Hit("Song", "FirSt", 200, good)));
+        Assert.Null(await Pick(new("Song", "Name", "", 200), Hit("Song", "Surname", 200, wrong)));
+        Assert.Null(await Pick(new("???", "!!!", "", 200), Hit("...", "!!!", 200, wrong), Hit("???", "First", 200, wrong)));
+        // Another singer, another song, another version, another length.
+        Assert.Null(await Pick(track, Hit("Song", "Other", 200, wrong), Hit("Song Two", "First", 200, wrong), Hit("Song (Live)", "First", 200, wrong),
+            Hit("Song (Sped Up)", "First", 200, wrong), Hit("Song", "First", 204, wrong), Hit("Song", "First", null, wrong)));
+    }
+
     [Fact]
     public async Task MissingTrackIsEmptyAndCached()
     {
@@ -366,13 +424,13 @@ public class LyricsTests
         var server = new Server(_ => Missing());
         var client = Client(server, delays: delays);
         Assert.Empty(await client.Find(Single, default));
-        Assert.Single(server.Urls);
-        Assert.Empty(delays);
+        Assert.Equal(2, server.Urls.Count);
+        Assert.Single(delays);
         Assert.Empty(await client.Find(Track, default));
-        Assert.Equal(3, server.Urls.Count);
+        Assert.Equal(5, server.Urls.Count);
         Assert.Empty(await client.Find(Single, default));
         Assert.Empty(await client.Find(Track, default));
-        Assert.Equal(3, server.Urls.Count);
+        Assert.Equal(5, server.Urls.Count);
     }
 
     [Theory]
@@ -416,14 +474,14 @@ public class LyricsTests
     }
 
     [Fact]
-    public async Task RateLimitDuringAlbumRetryBlocksWithTheDefaultClock()
+    public async Task RateLimitDuringSearchBlocksWithTheDefaultClock()
     {
-        var server = new Server(url => url.Contains("album_name") ? Missing() : Limited("3000"));
+        var server = new Server(url => url.Contains("/search") ? Limited("3000") : Missing());
         var client = Client(server);
         await Fails(client, Track);
         await Fails(client, Track);
         await Fails(client, Single);
-        Assert.Equal(2, server.Urls.Count);
+        Assert.Equal(3, server.Urls.Count);
     }
 
     [Fact]
@@ -445,9 +503,9 @@ public class LyricsTests
     }
 
     [Fact]
-    public async Task FailedAlbumRetryIsNotCached()
+    public async Task FailedSearchIsNotCached()
     {
-        var replies = new Queue<HttpResponseMessage>([Missing(), Json("{}", HttpStatusCode.BadGateway), Missing(), Found()]);
+        var replies = new Queue<HttpResponseMessage>([Missing(), Missing(), Json("{}", HttpStatusCode.BadGateway), Missing(), Missing(), Hits()]);
         long now = 0;
         var client = Client(new Server(_ => replies.Dequeue()), () => now);
         await Fails(client, Track);
@@ -465,7 +523,7 @@ public class LyricsTests
         var client = Client(server);
         Assert.Empty(await client.Find(Single, default));
         Assert.Empty(await client.Find(Single, default));
-        Assert.Single(server.Urls);
+        Assert.Equal(2, server.Urls.Count);
     }
 
     [Theory]
@@ -526,7 +584,7 @@ public class LyricsTests
         await Fails(Client(new Server(_ => new(HttpStatusCode.OK) { Content = body })), Single);
         Assert.InRange(body.Sent, 0, 1 << 20);
         await Fails(Client(new Server(_ => Json("{\"plainLyrics\":\"" + new string('x', 1 << 20) + "\"}"))), Single);
-        Assert.Empty(await Client(new Server(_ => Json("{\"plainLyrics\":\"" + new string('x', 1000000) + "\"}"))).Find(Single, default));
+        Assert.Empty(await Client(new Server(url => Json(url.Contains("/search") ? "[]" : "{\"plainLyrics\":\"" + new string('x', 1000000) + "\"}"))).Find(Single, default));
     }
 
     [Fact]
