@@ -166,6 +166,9 @@ public partial class MainWindow
             Group("Optional external sensors",Field("sensors.lhm_enabled","LibreHardwareMonitor HTTP / WMI"),Field("sensors.lhm_url","Sensor server URL")),
             Group("Open-Meteo",Field("weather.enabled","Weather"),Field("weather.location","City, country"),
                 Field("weather.units","Temperature","celsius","fahrenheit"),Field("weather.refresh_minutes","Refresh interval (minutes)")),
+            Group("Music",Field("music.lyrics","Synced lyrics"),Field("music.lyrics_offset_ms","Lyrics offset (ms, positive = later)"),
+                Field("music.spectrum","Audio spectrum")),
+            Note("Enabling lyrics sends the title, artist, album and duration of each track to lrclib.net. The spectrum works over USB only."),
             Note("The built-in CPU reader works independently of the external sensor setting. NVIDIA readings use NVML.")
         } });
         Page("\uE950","Firmware","Build the current ESP32 firmware in a separate folder.", new StackPanel { Children = {

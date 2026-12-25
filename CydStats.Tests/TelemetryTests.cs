@@ -59,6 +59,25 @@ public class TelemetryTests
         Assert.DoesNotContain("?", Media.Text("ｱｲﾄﾞﾙ"));
     }
 
+    [Theory]
+    [InlineData("今日は、天気がいい。", "kyō ha, tenki ga ii.")]
+    [InlineData("夜、　夜。 夜", "yoru, yoru. yoru")]
+    [InlineData("「夜」 『夜』", "\"yoru\" \"yoru\"")]
+    [InlineData("夜！？", "yoru!?")]
+    [InlineData("夜！夜？", "yoru! yoru?")]
+    [InlineData("ジョン・レノン", "jon renon")]
+    [InlineData("A〜B～C…", "A~B~C...")]
+    [InlineData("‘a’ “b” – —", "'a' \"b\" - -")]
+    [InlineData("Ｔｅｓｔ　１２３　（ＯＫ）＆：", "Test 123 (OK)&:")]
+    [InlineData("｢夜｣､夜｡", "\"yoru\", yoru.")]
+    [InlineData("What? No, (really) \"yes\"!Go", "What? No, (really) \"yes\"!Go")]
+    public void JapanesePunctuationAndFullWidthTextStayReadable(string title, string expected) =>
+        Assert.Equal(expected, Media.Text(title));
+
+    [Fact]
+    public void ExpandedPunctuationStaysWithinTheTextLimit() =>
+        Assert.InRange(Media.Text(new string('…', 100)).Length, 180, 180);
+
     [Fact]
     public void LiveWindowsSampleProducesFirmwareFields()
     {
@@ -71,6 +90,96 @@ public class TelemetryTests
         Assert.True(json["gpu"]!.AsObject().ContainsKey("utilization_percent"));
         Assert.Equal(45, (double)json["media"]!["position_s"]!);
         Assert.Equal(8765, (int)json["sender"]!["media_command_port"]!);
+    }
+
+    static Track Playing(double? position = 60, double? duration = 200, string state = "playing", double rate = 1) =>
+        new(new Song("Title", "Artist", State: state, PositionS: position, DurationS: duration), MeasuredAt: 10000, Rate: rate);
+
+    [Theory]
+    [InlineData("playing", 60d, 200d, 1, 61.5)]
+    [InlineData("playing", 60d, 200d, 2, 63d)]
+    [InlineData("playing", 60d, null, 1, 61.5)]
+    [InlineData("playing", 199d, 200d, 1, 200d)]
+    [InlineData("playing", 1d, 200d, -1, 0d)]
+    [InlineData("playing", null, 200d, 1, null)]
+    [InlineData("paused", 60d, 200d, 1, 60d)]
+    [InlineData("stopped", 60d, 200d, 1, 60d)]
+    [InlineData("unknown", 60d, 200d, 1, 60d)]
+    public void PositionIsMovedToTheMomentOfSending(string state, double? position, double? duration, double rate, double? expected)
+    {
+        var track = Playing(position, duration, state, rate);
+        Assert.Equal(expected, track.At(11500).PositionS);
+        // Moving the outgoing copy must not add up over several packets.
+        Assert.Equal(expected, track.At(11500).PositionS);
+        Assert.Equal(position, track.Song.PositionS);
+    }
+
+    [Fact]
+    public void PositionWithoutMeasurementTimeIsSentAsIs()
+    {
+        Assert.Equal(60, new Track(new Song(State: "playing", PositionS: 60)).At(99999).PositionS);
+        Assert.Null(new Track(new()).At(99999).PositionS);
+    }
+
+    static JsonNode Sent(Song song) => JsonNode.Parse(Sender.Payload(Sample.Empty, song, new(), 1, null))!["media"]!;
+
+    [Fact]
+    public void LyricsAreNullWhenDisabledAndEmptyWhenMissing()
+    {
+        IReadOnlyList<LyricLine> All(IReadOnlyList<LyricLine> lines, double position) => lines;
+        var off = Sent(Sender.Outgoing(Playing(), null, 0, 10000, All)).AsObject();
+        Assert.True(off.ContainsKey("lyrics") && off["lyrics"] == null);
+        Assert.True(off.ContainsKey("accent") && off["accent"] == null);
+        Assert.Empty(Sent(Sender.Outgoing(Playing(), [], 0, 10000, All))["lyrics"]!.AsArray());
+        // Lines cannot follow a player that does not report its position.
+        Assert.Empty(Sent(Sender.Outgoing(Playing(position: null), [new(1, "a")], 0, 10000, All))["lyrics"]!.AsArray());
+        // A broken window must not cost the whole packet.
+        Assert.Empty(Sent(Sender.Outgoing(Playing(), [new(1, "a")], 0, 10000, (_, _) => throw new ArgumentException()))["lyrics"]!.AsArray());
+        Assert.Equal(63519, (int)Sent(new Song(Accent: 63519))["accent"]!);
+    }
+
+    [Theory]
+    [InlineData(0, 61.5, "12.35")]
+    [InlineData(1500, 60, "13.85")]
+    [InlineData(-5000, 66.5, "7.35")]
+    public void LyricsOffsetMovesTheWindowAndTheTimes(int offset, double expectedPosition, string expectedTime)
+    {
+        double asked = -1;
+        var song = Sender.Outgoing(Playing(), [new(12.3456, "Line"), new(20, "")], offset, 11500, (lines, position) =>
+        {
+            asked = position;
+            return lines;
+        });
+        Assert.Equal(expectedPosition, asked, 6);
+        var media = Sent(song);
+        Assert.Equal(61.5, (double)media["position_s"]!);
+        var first = media["lyrics"]![0]!.AsObject();
+        Assert.Equal(["t", "text"], first.Select(x => x.Key));
+        Assert.Equal(expectedTime, first["t"]!.ToJsonString());
+        Assert.Equal("Line", (string?)first["text"]);
+        Assert.Equal("", (string?)media["lyrics"]![1]!["text"]);
+    }
+
+    [Fact]
+    public void LongestPacketStaysBelowTheFirmwareDocument()
+    {
+        // Every character is escaped as six bytes.
+        var text = new string('ź', 180);
+        var track = new Track(new Song(text, text, text, text, "playing", 604799.123456, 604800, new string('f', 20), 65535), MeasuredAt: 0);
+        var lines = Enumerable.Range(0, 9).Select(i => new LyricLine(604000.123 + i, new string('ź', 400))).ToArray();
+        var song = Sender.Outgoing(track, lines, 5000, 333, (all, _) => all);
+        Assert.Equal(3, song.Lyrics!.Count);
+        Assert.All(song.Lyrics, x => Assert.Equal(180, x.Text.Length));
+        var weather = new JsonObject { ["temperature"] = -12.34, ["apparent_temperature"] = -12.34, ["wind_kmh"] = 123.45,
+            ["is_day"] = true, ["units"] = "fahrenheit", ["location"] = text, ["weather_code"] = 95, ["description"] = "Thunderstorm" };
+        const double x = 99.123456789012345;
+        const long bytes = 999999999999999;
+        var sample = new Sample(new(x, x, x, bytes, bytes, x * 1e9, x * 1e9, x * 1e9, x * 1e9), new(x, x, bytes, bytes, x, x));
+        var packet = Sender.Payload(sample, song, weather, 123456789.123, 65535);
+        Assert.InRange(packet.Length, 8000, 10240);
+
+        var normal = Sender.Outgoing(track, lines.Select(l => l with { Text = new string('a', 60) }).ToArray(), 0, 333, (all, _) => all);
+        Assert.Equal(6, normal.Lyrics!.Count);
     }
 
     [Fact]

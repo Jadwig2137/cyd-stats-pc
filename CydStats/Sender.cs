@@ -76,6 +76,128 @@ public sealed class DeviceRequests
     }
 }
 
+// Keeps the lyrics of the playing track. Its problems are logged and never reach telemetry.
+public sealed class LyricsFeed(Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>> find,
+    Action<string> log, int timeout = 8000)
+{
+    const int Retry = 30000;
+    record Result(TrackQuery Query, IReadOnlyList<LyricLine> Lines);
+    readonly Lock gate = new();
+    readonly List<Task> replaced = [];
+    volatile Result? found;
+    TrackQuery? wanted;
+    CancellationTokenSource? request;
+    Task lookup = Task.CompletedTask;
+    long next;
+    int lengths;
+    bool failed;
+
+    static bool SameNames(TrackQuery? a, TrackQuery? b) =>
+        a?.Title == b?.Title && a?.Artist == b?.Artist && a?.Album == b?.Album;
+    static bool Same(TrackQuery? a, TrackQuery? b) => SameNames(a, b)
+        && a?.DurationS is null == b?.DurationS is null && Math.Abs((a?.DurationS ?? 0) - (b?.DurationS ?? 0)) < 1;
+
+    public IReadOnlyList<LyricLine> For(TrackQuery? query) =>
+        query != null && found is { } result && Same(result.Query, query) ? result.Lines : [];
+
+    // Called after every media poll.
+    public void Update(TrackQuery? query, long now, CancellationToken ct)
+    {
+        if (query == null || string.IsNullOrWhiteSpace(query.Title) || string.IsNullOrWhiteSpace(query.Artist)) return;
+        lock (gate)
+        {
+            if (!Same(query, wanted))
+            {
+                // Players may correct a new track's length once, but the length of a live stream never stops growing.
+                lengths = SameNames(query, wanted) ? lengths + 1 : 0;
+                if (lengths < 2) next = now;
+                wanted = query;
+                request?.Cancel();
+                replaced.RemoveAll(x => x.IsCompleted);
+                replaced.Add(lookup);
+                lookup = Task.CompletedTask;
+            }
+            if (found is { } result && Same(result.Query, query) || !lookup.IsCompleted || now < next) return;
+            next = now + Retry;
+            request?.Dispose();
+            request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            request.CancelAfter(timeout);
+            lookup = Lookup(query, request.Token, ct);
+        }
+    }
+
+    async Task Lookup(TrackQuery query, CancellationToken limited, CancellationToken ct)
+    {
+        try
+        {
+            var lines = await find(query, limited);
+            lock (gate)
+            {
+                if (!Same(query, wanted)) return;
+                found = new(query, lines);
+                failed = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            lock (gate)
+            {
+                if (ct.IsCancellationRequested || !Same(query, wanted) || failed) return;
+                failed = true;
+            }
+            // The exception text may contain the request, and with it the title.
+            log("Lyrics: " + ex switch
+            {
+                OperationCanceledException => "lrclib.net did not answer in time.",
+                HttpRequestException { StatusCode: { } code } => $"lrclib.net returned HTTP {(int)code}.",
+                _ => $"lrclib.net is unavailable ({ex.GetType().Name})."
+            });
+        }
+    }
+
+    public async Task Stop()
+    {
+        Task last;
+        lock (gate)
+        {
+            wanted = null;
+            request?.Cancel();
+            last = Task.WhenAll([..replaced, lookup]);
+        }
+        await last;
+        request?.Dispose();
+    }
+}
+
+// Telemetry has its own one-second deadline and spectrum frames only fill the time in between.
+public sealed class Pacer(Func<long>? time = null, Func<int, CancellationToken, Task>? delay = null)
+{
+    const int Telemetry = 1000, Frame = 50;
+    readonly Func<long> clock = time ?? (() => Environment.TickCount64);
+    readonly Func<int, CancellationToken, Task> pause = delay ?? Task.Delay;
+    long next = time?.Invoke() ?? Environment.TickCount64, frame;
+
+    // Returns when telemetry is due. When send returns false it is not asked again before that.
+    public async Task Next(Func<bool> send, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // After a long call telemetry goes out once and the clock starts again from there.
+        next = Math.Max(next + Telemetry, clock());
+        while (clock() is var now && now < next)
+        {
+            long wake = next;
+            if (now < frame) wake = Math.Min(next, frame);
+            else if (send())
+            {
+                frame = frame + Frame > now ? frame + Frame : now + Frame;
+                wake = Math.Min(next, frame);
+            }
+            int wait = (int)(wake - clock());
+            if (wait > 0) await pause(wait, ct);
+        }
+    }
+}
+
 public sealed class Sender(Settings settings, Action<Live> update, Action<string> log, Func<double?> cpuTemperature)
 {
     public DeviceRequests Requests { get; } = new();
@@ -87,6 +209,37 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     volatile JsonObject weather = new();
     readonly Media media = new();
     readonly Stopwatch clock = Stopwatch.StartNew();
+
+    // Replaced by tests.
+    public Func<CancellationToken, Task<Track>>? Player { get; init; }
+    public Func<Action<string>, Transport>? Connect { get; init; }
+    public Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? FindLyrics { get; init; }
+    public Func<long, byte[]?>? Levels { get; init; }
+
+    // The song at the moment of sending. Null lines mean that lyrics are disabled.
+    public static Song Outgoing(Track track, IReadOnlyList<LyricLine>? lines, int offsetMs, long now,
+        Func<IReadOnlyList<LyricLine>, double, IReadOnlyList<LyricLine>>? window = null)
+    {
+        var song = track.At(now);
+        if (lines == null) return song;
+        var lyrics = new List<LyricLine>();
+        double offset = offsetMs / 1000d;
+        // The previous, current and next line always fit. The display gets the rest a second later.
+        int room = 3 * 180;
+        try
+        {
+            if (song.PositionS is { } position)
+                foreach (var line in (window ?? Lrc.Window)(lines, position - offset).Take(6))
+                {
+                    var text = line.Text.Length > 180 ? line.Text[..180] : line.Text;
+                    if ((room -= text.Length) < 0) break;
+                    lyrics.Add(new(Math.Round(line.T + offset, 2), text));
+                }
+        }
+        // Telemetry goes out even if the lyrics cannot be used.
+        catch (Exception) { lyrics.Clear(); }
+        return song with { Lyrics = lyrics };
+    }
 
     public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, int? commandPort)
     {
@@ -113,8 +266,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 await action(timeout.Token);
                 failed = false;
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (Exception ex)
             {
+                if (ct.IsCancellationRequested) return;
                 if (!failed) log(label + ": " + ex.Message);
                 failed = true;
                 if (label == "Media") track = new(new());
@@ -123,6 +277,13 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             var retry = label switch { "Weather" => 60, "Sensors" => 15, _ => 5 };
             await Task.Delay(failed ? TimeSpan.FromSeconds(retry) : interval, ct);
         }
+    }
+
+    // Runs an optional job whose failure must not stop the sender.
+    public static async Task Background(string label, Func<CancellationToken, Task> job, Action<string> log, CancellationToken ct)
+    {
+        try { await Task.Run(() => job(ct), ct); }
+        catch (Exception ex) { if (!ct.IsCancellationRequested) log(label + ": " + ex.Message); }
     }
 
     async Task Execute(string command)
@@ -141,10 +302,13 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         var ct = lifetime.Token;
         using var http = new HttpClient();
         using var hw = new Hardware();
-        using var link = new Transport(settings, cmd => _ = Execute(cmd));
+        void Command(string name) => _ = Execute(name);
+        using var link = Connect?.Invoke(Command) ?? new Transport(settings, Command);
         WebApplication? remote = null;
         var endpoint = settings.Media ?? new CommandEndpoint();
         var jobs = new List<Task>();
+        var lyrics = settings.Music.Lyrics ? new LyricsFeed(FindLyrics ?? new LyricsClient(http).Find, log) : null;
+        var levels = Levels;
         try
         {
             if (settings.Connection.Mode != "usb_only" && settings.Security.MediaControlToken.Length > 0)
@@ -152,7 +316,24 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 try { remote = await Remote.Start(media, settings.Security.MediaControlToken, endpoint, ct); }
                 catch (Exception ex) { log("Wi-Fi media controls unavailable: " + ex.Message); }
             }
-            jobs.Add(Refresh("Media", async t => track = await media.Now(t), TimeSpan.FromSeconds(2), ct));
+            jobs.Add(Refresh("Media", async t =>
+            {
+                track = await (Player ?? media.Now)(t);
+                lyrics?.Update(track.Query, Environment.TickCount64, ct);
+            }, TimeSpan.FromSeconds(1), ct));
+            bool showSpectrum = settings.Music.Spectrum && settings.Connection.Mode != "wifi_only";
+            if (showSpectrum && levels == null)
+            {
+                var spectrum = new Spectrum(log);
+                levels = spectrum.Levels;
+                jobs.Add(Background("Spectrum", spectrum.Run, log, ct));
+            }
+            bool SendLevels()
+            {
+                if (!showSpectrum || track.Song.State != "playing" || !link.SupportsSpectrum(ct)) return false;
+                if (levels!(Environment.TickCount64) is { } bands) link.SendSpectrum(bands, ct);
+                return true;
+            }
             if (settings.Sensors.LhmEnabled)
                 jobs.Add(Refresh("Sensors", async t =>
                 {
@@ -163,11 +344,11 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             if (settings.Weather.Enabled)
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
-            using var ticks = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            var pacer = new Pacer();
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;
             long check = 0;
             var artwork = new ArtworkRetry();
-            do
+            while (true)
             {
                 await Requests.Process(link, ct);
                 var localCpu = cpuTemperature();
@@ -179,7 +360,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 long latency = 0;
                 try
                 {
-                    await link.Send(Op.Telemetry, Payload(sample, song.Song, weather, clock.Elapsed.TotalSeconds,
+                    var outgoing = Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64);
+                    await link.Send(Op.Telemetry, Payload(sample, outgoing, weather, clock.Elapsed.TotalSeconds,
                         remote == null ? null : endpoint.CommandPort), ct);
                     latency = Environment.TickCount64 - start;
                     // A restart hidden by the Wi-Fi fallback loses the cover too, so read the cache again.
@@ -226,9 +408,10 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 }
                 lastError = error;
                 update(new(sample, song, weather, link.Route, latency, error));
-            } while (await ticks.WaitForNextTickAsync(ct));
+                await pacer.Next(SendLevels, ct);
+            }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception) when (ct.IsCancellationRequested) { }
         finally
         {
             Requests.Stop();
@@ -236,6 +419,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             if (remote != null) await remote.DisposeAsync();
             try { await Task.WhenAll(jobs); }
             catch (OperationCanceledException) { }
+            if (lyrics != null) await lyrics.Stop();
         }
     }
 }

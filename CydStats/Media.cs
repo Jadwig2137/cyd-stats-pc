@@ -13,8 +13,17 @@ using Lucene.Net.Analysis.TokenAttributes;
 namespace CydStats;
 
 public record Song(string Title = "", string Artist = "", string Album = "", string Source = "",
-    string State = "none", double? PositionS = null, double? DurationS = null, string? ArtworkId = null);
-public record Track(Song Song, byte[]? Cover = null);
+    string State = "none", double? PositionS = null, double? DurationS = null, string? ArtworkId = null,
+    ushort? Accent = null, IReadOnlyList<LyricLine>? Lyrics = null);
+
+// MeasuredAt is the Environment.TickCount64 of Song.PositionS. Query keeps the text from before romanization.
+public record Track(Song Song, byte[]? Cover = null, TrackQuery? Query = null, long? MeasuredAt = null, double Rate = 1)
+{
+    // The song with its position moved to now. This track itself stays as measured.
+    public Song At(long now) => Song.State == "playing" && Song.PositionS is { } position && MeasuredAt is { } measured
+        ? Song with { PositionS = Math.Clamp(position + (now - measured) / 1000d * Rate, 0, Song.DurationS ?? 604800) }
+        : Song;
+}
 
 public sealed class Media
 {
@@ -22,6 +31,7 @@ public sealed class Media
     string? key;
     byte[]? cover;
     string? id;
+    ushort? accent;
     async Task<GlobalSystemMediaTransportControlsSession?> Session(CancellationToken ct)
     {
         manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(ct);
@@ -59,7 +69,9 @@ public sealed class Media
         var duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
         var pos = (timeline.Position - timeline.StartTime).TotalSeconds;
         var age = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
-        if (state == "playing" && age is > 0 and < 3600) pos += age * (playback.PlaybackRate ?? 1);
+        var measured = Environment.TickCount64;
+        var rate = playback.PlaybackRate is { } reported && double.IsFinite(reported) ? reported : 1;
+        if (state == "playing" && age is > 0 and < 3600) pos += age * rate;
         double? length = duration is > 0 and <= 604800 ? duration : null;
         string identity = string.Join("|", session.SourceAppUserModelId, meta.Title, meta.Artist, meta.AlbumTitle);
         if (key != identity)
@@ -67,6 +79,7 @@ public sealed class Media
             key = identity;
             cover = null;
             id = null;
+            accent = null;
         }
         if (cover == null && meta.Thumbnail != null)
         {
@@ -78,18 +91,40 @@ public sealed class Media
                     using var stream = thumbnail.AsStreamForRead();
                     cover = Artwork(stream);
                     id = Convert.ToHexStringLower(SHA256.HashData(cover))[..20];
+                    accent = Accent(cover);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { cover = null; }
         }
         return new(new Song(Text(meta.Title), Text(meta.Artist), Text(meta.AlbumTitle), Text(session.SourceAppUserModelId),
-            state, pos is >= 0 and <= 604800 ? Math.Min(length ?? pos, pos) : null, length, id), cover);
+            state, pos is >= 0 and <= 604800 ? Math.Min(length ?? pos, pos) : null, length, id, accent), cover,
+            new(meta.Title ?? "", meta.Artist ?? "", meta.AlbumTitle ?? "", length), measured, rate);
+    }
+
+    // A cover without a usable colour is still a cover.
+    static ushort? Accent(byte[] cover)
+    {
+        try { return CoverColor.Pick(cover); }
+        catch (Exception) { return null; }
     }
 
     public static string Text(string? value)
     {
-        var text = (value ?? "").Normalize().Replace('–', '-').Replace('—', '-').Replace('’', '\'')
-            .Replace('“', '"').Replace('”', '"').Replace("…", "...");
+        var text = Regex.Replace((value ?? "").Normalize(), "[–—‘’“”…、。「」『』・〜､｡｢｣･！-～]", match => match.Value[0] switch
+        {
+            '–' or '—' => "-",
+            '‘' or '’' => "'",
+            '“' or '”' or '「' or '」' or '『' or '』' or '｢' or '｣' => "\"",
+            '…' => "...",
+            '、' or '､' => ", ",
+            '。' or '｡' => ". ",
+            '・' or '･' => " ",
+            '〜' => "~",
+            // Japanese puts no space after these, romanized words need one.
+            '！' or '？' when match.Result("$'") is [var after, ..] && char.IsLetter(after) => match.Value == "！" ? "! " : "? ",
+            // The rest is full-width ASCII.
+            var wide => ((char)(wide - 0xFEE0)).ToString()
+        });
         text = Regex.Replace(text, @"[\u3005\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+", match =>
         {
             using var input = new StringReader(match.Value.Normalize(NormalizationForm.FormKC));

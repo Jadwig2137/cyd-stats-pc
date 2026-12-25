@@ -8,7 +8,7 @@ namespace CydStats;
 
 public enum Op : byte
 {
-    Hello = 1, StatusRequest, Telemetry, Display, Artwork, Time, Mode, Ack, Nack, Status, Media
+    Hello = 1, StatusRequest, Telemetry, Display, Artwork, Time, Mode, Ack, Nack, Status, Media, Spectrum
 }
 
 public record Frame(Op Type, ushort Sequence, byte[] Body)
@@ -58,6 +58,8 @@ public interface IUsb : IDisposable
 {
     string Port { get; }
     byte[] Request(Op type, byte[] data, CancellationToken ct);
+    // Writes a frame that the board never answers.
+    void Post(Op type, byte[] data) { }
 }
 
 sealed class Usb(SerialPort port, Action<string> command) : IUsb
@@ -142,6 +144,11 @@ sealed class Usb(SerialPort port, Action<string> command) : IUsb
         }
         throw new TimeoutException("USB " + type + " timed out.");
     }
+    public void Post(Op type, byte[] data)
+    {
+        var bytes = new Frame(type, 0, data).Encode();
+        port.Write(bytes, 0, bytes.Length);
+    }
     public void Dispose() => port.Dispose();
 }
 
@@ -152,6 +159,7 @@ public sealed class Transport : IDisposable
     readonly HttpClient http;
     readonly Func<CancellationToken, IUsb> open;
     IUsb? usb;
+    bool? spectrum; // Unknown until this USB session's /status has been read.
     int timeouts, failures;
     long nextProbe, primaryRetry;
     public string Route { get; private set; } = "";
@@ -179,7 +187,7 @@ public sealed class Transport : IDisposable
         var mode = settings.Connection.Mode;
         if (mode != "wifi_only" && usb == null && (mode == "usb_only" || Environment.TickCount64 >= nextProbe))
         {
-            try { usb = open(ct); timeouts = 0; }
+            try { usb = open(ct); timeouts = 0; spectrum = null; }
             catch (Exception ex) when (mode == "usb_preferred" && ex is not OperationCanceledException)
             { nextProbe = Environment.TickCount64 + 5000; }
         }
@@ -191,15 +199,14 @@ public sealed class Transport : IDisposable
                 var reply = usb.Request(type, payload, ct);
                 timeouts = 0;
                 Route = "USB · " + usb.Port;
+                if (type == Op.StatusRequest) spectrum = ListsSpectrum(reply);
                 return reply;
             }
-            catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException or UnauthorizedAccessException)
+            catch (Exception ex) when (UsbFailure(ex))
             {
                 if (ex is TimeoutException && ++timeouts < 3) throw;
-                usb.Dispose();
-                usb = null;
+                CloseUsb();
                 if (mode == "usb_only") throw;
-                nextProbe = Environment.TickCount64 + 5000;
             }
         }
         if (mode == "usb_only") throw new IOException("USB unavailable.");
@@ -220,6 +227,46 @@ public sealed class Transport : IDisposable
             }
             throw;
         }
+    }
+
+    static bool UsbFailure(Exception ex) =>
+        ex is IOException or TimeoutException or InvalidOperationException or UnauthorizedAccessException;
+
+    void CloseUsb()
+    {
+        usb?.Dispose();
+        usb = null;
+        nextProbe = Environment.TickCount64 + 5000;
+    }
+
+    static bool ListsSpectrum(byte[] status)
+    {
+        try
+        {
+            return JsonNode.Parse(status)?["capabilities"] is JsonArray list
+                && list.Any(x => x is JsonValue v && v.TryGetValue<string>(out var name) && name == "audio_spectrum");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
+    }
+
+    // Asks each USB session once. After a failed read any later /status reply over USB can still enable the spectrum.
+    public bool SupportsSpectrum(CancellationToken ct)
+    {
+        if (usb == null) return false;
+        if (spectrum is { } known) return known;
+        spectrum = false;
+        // Telemetry finds a broken session by itself, so its retry counters are left alone.
+        try { spectrum = ListsSpectrum(usb.Request(Op.StatusRequest, [], ct)); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        return spectrum.Value;
+    }
+
+    // USB only and never answered. A failed write closes the session and the next telemetry reopens it.
+    public void SendSpectrum(byte[] levels, CancellationToken ct)
+    {
+        if (!SupportsSpectrum(ct)) return;
+        try { usb!.Post(Op.Spectrum, levels); }
+        catch (Exception ex) when (UsbFailure(ex)) { CloseUsb(); }
     }
 
     async Task<byte[]> SendHttp(string host, Op type, byte[] data, string? artId, CancellationToken ct)
