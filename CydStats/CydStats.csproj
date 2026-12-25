@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="Lucene.Net.Analysis.Kuromoji" Version="4.8.0-beta00018" />
+    <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
     <Resource Include="cyd.ico" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="System.IO.Ports" Version="10.0.3" />
