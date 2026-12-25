@@ -46,6 +46,34 @@ public class SettingsTests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void UnreadableSettingsArePreservedOnce()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var path = Path.Combine(folder, "settings.json");
+            File.WriteAllText(path, "{broken");
+            var copy = Assert.IsType<string>(Store.PreserveInvalid(path));
+            Assert.Equal(folder, Path.GetDirectoryName(copy));
+            Assert.Matches(@"^settings\.invalid-[0-9a-f]{8}\.json$", Path.GetFileName(copy));
+            Assert.Equal("{broken", File.ReadAllText(copy));
+            Assert.Equal("{broken", File.ReadAllText(path));
+
+            Assert.Equal(copy, Store.PreserveInvalid(path));
+            Assert.Equal(2, Directory.GetFiles(folder).Length);
+
+            File.WriteAllText(path, "{broken again");
+            Assert.NotEqual(copy, Store.PreserveInvalid(path));
+            Assert.Equal(3, Directory.GetFiles(folder).Length);
+
+            Assert.Null(Store.PreserveInvalid(Path.Combine(folder, "missing.json")));
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Null(Store.PreserveInvalid(path));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     [Theory]
     [InlineData(60)]
     [InlineData(300)]

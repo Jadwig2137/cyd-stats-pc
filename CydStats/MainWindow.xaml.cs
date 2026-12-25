@@ -45,7 +45,11 @@ public partial class MainWindow : Window
             }
             else Log("Open Connection to configure your CYD.");
         }
-        catch (Exception ex) { Log("Settings unavailable: " + ex.Message); }
+        catch (Exception ex)
+        {
+            var copy = Store.PreserveInvalid(Store.FileName);
+            Log("Settings unavailable: " + ex.Message + (copy == null ? "" : $" A copy was kept as {Path.GetFileName(copy)}."));
+        }
         Fill(saved);
         _ = Task.Run(() => temperatures.Monitor(lifetime.Token));
         _ = Task.Run(() => MonitorLocal(lifetime.Token));

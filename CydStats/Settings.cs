@@ -4,6 +4,7 @@ global using System.Text.Json;
 global using System.Text.Json.Nodes;
 global using System.Text;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 
 namespace CydStats;
@@ -181,6 +182,25 @@ public static class Store
         var settings = Wire.Parse<Settings>(File.ReadAllText(path));
         settings.Validate();
         return settings;
+    }
+    public static string? PreserveInvalid(string path)
+    {
+        try
+        {
+            var content = File.ReadAllBytes(path);
+            var copy = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,
+                $"{Path.GetFileNameWithoutExtension(path)}.invalid-{Convert.ToHexStringLower(SHA256.HashData(content))[..8]}.json");
+            if (File.Exists(copy)) return copy;
+            var temp = copy + "." + Guid.NewGuid() + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temp, content);
+                File.Move(temp, copy, true);
+            }
+            finally { File.Delete(temp); }
+            return copy;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
     public static void Save(Settings settings, string path)
     {
