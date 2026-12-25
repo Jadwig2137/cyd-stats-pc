@@ -36,7 +36,7 @@ public partial class MainWindow : Window
         var legacy = Store.Repo() is { } repo ? Path.Combine(repo, "config", "settings.json") : null;
         try
         {
-            if (File.Exists(Store.FileName)) { saved = Store.Load(Store.FileName); Log("Loaded v3 settings."); }
+            if (File.Exists(Store.FileName)) { saved = Store.Load(Store.FileName); Log("Loaded settings."); }
             else if (File.Exists(legacy))
             {
                 saved = Store.Load(legacy);
@@ -129,7 +129,7 @@ public partial class MainWindow : Window
         Connection.Text = "Sender off";
         Toggle.Content = "Start sender";
         Dot.Fill = Muted;
-        Tray.ToolTipText = "CYD Stats v3";
+        Tray.ToolTipText = "CYD Stats v4";
     }
     async Task Stop()
     {
@@ -195,7 +195,7 @@ public partial class MainWindow : Window
         using var key = Registry.CurrentUser.CreateSubKey(StartupKey);
         if (startup.IsChecked == true) key.SetValue(StartupName, $"\"{Environment.ProcessPath}\" --tray");
         else key.DeleteValue(StartupName, false);
-        Log("Saved v3 settings locally. Use Display to apply screen changes.");
+        Log("Saved settings locally. Use Display to apply screen changes.");
         return Task.CompletedTask;
     });
 
