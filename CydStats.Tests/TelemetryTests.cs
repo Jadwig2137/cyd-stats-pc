@@ -74,6 +74,55 @@ public class TelemetryTests
     public void JapanesePunctuationAndFullWidthTextStayReadable(string title, string expected) =>
         Assert.Equal(expected, Media.Text(title));
 
+    [Theory]
+    [InlineData("待って", "matte")]
+    [InlineData("走った。", "hashitta.")]
+    [InlineData("笑って歩いた", "waratte arui ta")]
+    [InlineData("行っちゃった", "itchatta")]
+    [InlineData("きっと学校", "kitto gakkō")]
+    [InlineData("ベッド", "beddo")]
+    [InlineData("あっ", "a")]
+    public void DoubledConsonantsSurviveWordBoundaries(string title, string expected) => Assert.Equal(expected, Media.Text(title));
+
+    [Theory]
+    [InlineData("今日はSunnyな日", "kyō ha Sunny na hi")]
+    [InlineData("ずっとLoveだ", "zutto Love da")]
+    [InlineData("3時、2026年", "3 toki, 2026 toshi")]
+    [InlineData("100％の空！", "100% no sora!")]
+    [InlineData("【MV】夜（Live）", "[MV] yoru (Live)")]
+    [InlineData("Love「夜」Love", "Love\"yoru\"Love")]
+    public void LatinAndJapaneseWordsAreSeparated(string title, string expected) => Assert.Equal(expected, Media.Text(title));
+
+    [Theory]
+    [InlineData("„Cicha noc”", "\"Cicha noc\"")]
+    [InlineData("‚ja‘ ‹oui›", "'ja' 'oui'")]
+    [InlineData("a‐b‑c−d―e", "a-b-c-d-e")]
+    [InlineData("《A》〈B〉〔C〕", "\"A\"\"B\"[C]")]
+    [InlineData("Buổi tối trở về nhà", "Buoi toi tro ve nhà")]
+    [InlineData("Bună ziua și țara", "Bună ziua si tara")]
+    [InlineData("x\u030c e\u0301", "x é")]
+    [InlineData("zero\u200bwidth \u200eleft\ufeff", "zerowidth left")]
+    [InlineData("a\0b\u007fc\u0092d\u0085e", "abcd e")]
+    [InlineData("좋다 мир ≠", "?? ??? ?")]
+    public void CharactersOutsideTheFontHaveReadableReplacements(string title, string expected) => Assert.Equal(expected, Media.Text(title));
+
+    [Fact]
+    public void LatinLettersOfTheFontStayUnchanged()
+    {
+        var letters = string.Concat(Enumerable.Range(0xA1, 0x180 - 0xA1).Select(c => (char)c));
+        Assert.Equal(letters[..100], Media.Text(letters[..100]));
+        Assert.Equal(letters[100..], Media.Text(letters[100..]));
+    }
+
+    // Not a theory, because attributes cannot store lone surrogates.
+    [Fact]
+    public void BrokenUnicodeDoesNotThrow()
+    {
+        Assert.Equal("Title?", Media.Text("Title\ud83c"));
+        Assert.Equal("?Title", Media.Text("\udc00Title"));
+        Assert.Equal("Title??", Media.Text("Title\ufffe\uffff"));
+    }
+
     [Fact]
     public void ExpandedPunctuationStaysWithinTheTextLimit() =>
         Assert.InRange(Media.Text(new string('…', 100)).Length, 180, 180);

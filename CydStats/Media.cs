@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -8,6 +9,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using System.Text.RegularExpressions;
 using Lucene.Net.Analysis.Ja;
+using Lucene.Net.Analysis.Ja.TokenAttributes;
+using Lucene.Net.Analysis.Ja.Util;
 using Lucene.Net.Analysis.TokenAttributes;
 
 namespace CydStats;
@@ -108,37 +111,82 @@ public sealed class Media
         catch (Exception) { return null; }
     }
 
+    // Composed text without invisible characters. Normalize throws on lone surrogates and U+FFFE.
+    public static string Clean(string? value) => string.Concat((value ?? "").EnumerateRunes().Where(r =>
+        r.Value == 0xAD || Rune.IsWhiteSpace(r) || Rune.GetUnicodeCategory(r) is not (UnicodeCategory.Control or UnicodeCategory.Format)
+        && r.Value is not (>= 0xFE00 and <= 0xFE0F))).Replace('\uFFFE', '\uFFFD').Normalize();
+
     public static string Text(string? value)
     {
-        var text = Regex.Replace((value ?? "").Normalize(), "[–—‘’“”…、。「」『』・〜､｡｢｣･！-～]", match => match.Value[0] switch
+        var plain = Regex.Replace(Clean(value), "[‐-―−‘-‟…‹›、。〈-】〔〕・〜ẞ､｡｢｣･！-～]", match => match.Value[0] switch
         {
-            '–' or '—' => "-",
-            '‘' or '’' => "'",
-            '“' or '”' or '「' or '」' or '『' or '』' or '｢' or '｣' => "\"",
+            (>= '‐' and <= '―') or '−' => "-",
+            '‘' or '’' or '‚' or '‛' or '‹' or '›' => "'",
+            '“' or '”' or '„' or '‟' or (>= '〈' and <= '』') or '｢' or '｣' => "\"",
+            '【' or '〔' => "[",
+            '】' or '〕' => "]",
             '…' => "...",
             '、' or '､' => ", ",
             '。' or '｡' => ". ",
             '・' or '･' => " ",
             '〜' => "~",
+            'ẞ' => "ß",
             // Japanese puts no space after these, romanized words need one.
             '！' or '？' when match.Result("$'") is [var after, ..] && char.IsLetter(after) => match.Value == "！" ? "! " : "? ",
             // The rest is full-width ASCII.
             var wide => ((char)(wide - 0xFEE0)).ToString()
         });
-        text = Regex.Replace(text, @"[\u3005\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+", match =>
+        var text = Regex.Replace(plain, @"[\u3005\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+", match =>
         {
-            using var input = new StringReader(match.Value.Normalize(NormalizationForm.FormKC));
-            using var tokenizer = new JapaneseTokenizer(input, null, true, JapaneseTokenizerMode.NORMAL);
-            using var filter = new JapaneseReadingFormFilter(tokenizer, true);
-            var term = filter.AddAttribute<ICharTermAttribute>();
-            var words = new List<string>();
-            filter.Reset();
-            while (filter.IncrementToken()) words.Add(term.ToString()!);
-            filter.End();
-            return string.Join(" ", words);
+            var words = Romanize(match.Value.Normalize(NormalizationForm.FormKC));
+            if (words.Length == 0) return "";
+            int end = match.Index + match.Length;
+            bool before = match.Index > 0 && plain[match.Index - 1] is var left && (char.IsLetterOrDigit(left) || "%)],.!?:;".Contains(left));
+            bool after = end < plain.Length && plain[end] is var right && (char.IsLetterOrDigit(right) || "([".Contains(right));
+            return (before ? " " : "") + words + (after ? " " : "");
         });
         text = Regex.Replace(text, @"\s+", " ");
-        return new string(text.Take(180).Select(c => char.IsWhiteSpace(c) ? ' ' : c is >= ' ' and <= '\u017f' ? c : '?').ToArray()).Trim();
+        text = string.Concat(text.Select(Shown)).Trim();
+        return text.Length > 180 ? text[..180].Trim() : text;
+    }
+
+    // The display fonts end at U+017F. Other Latin letters lose their marks.
+    static string Shown(char c) => c switch
+    {
+        >= ' ' and <= '\u017f' => c.ToString(),
+        _ when char.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark => "",
+        _ when char.IsLetter(c) && c.ToString().Normalize(NormalizationForm.FormD)[0] is <= '\u017f' and var letter => letter.ToString(),
+        _ => "?"
+    };
+
+    static string Romanize(string japanese)
+    {
+        using var input = new StringReader(japanese);
+        using var tokenizer = new JapaneseTokenizer(input, null, true, JapaneseTokenizerMode.NORMAL);
+        var term = tokenizer.AddAttribute<ICharTermAttribute>();
+        var reading = tokenizer.AddAttribute<IReadingAttribute>();
+        var words = new List<string>();
+        tokenizer.Reset();
+        while (tokenizer.IncrementToken())
+        {
+            var word = term.ToString()!;
+            // Words missing from the dictionary have no reading, but kana can be read as they are.
+            var kana = reading.GetReading() ?? string.Concat(word.Select(c => c is >= 'ぁ' and <= 'ゖ' ? (char)(c + 0x60) : c));
+            // The tokenizer splits verbs like 待って after the small tsu, which doubles the next consonant.
+            if (words.Count > 0 && words[^1].EndsWith('ッ') && word[0] is >= 'ぁ' and <= 'ゖ') words[^1] += kana;
+            else words.Add(kana);
+        }
+        tokenizer.End();
+        return string.Join(" ", words.Select(Romaji));
+    }
+
+    static string Romaji(string kana)
+    {
+        var parts = kana.Split('ッ').Select(part => ToStringUtil.GetRomanization(part)).ToArray();
+        for (int i = 1; i < parts.Length; i++)
+            if (parts[i] is [>= 'a' and <= 'z' and not ('a' or 'e' or 'i' or 'o' or 'u') and var first, var second, ..])
+                parts[i] = (first == 'c' && second == 'h' ? 't' : first) + parts[i];
+        return string.Concat(parts);
     }
 
     public static byte[] Artwork(Stream stream)

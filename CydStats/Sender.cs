@@ -301,13 +301,14 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         var ct = lifetime.Token;
         using var http = new HttpClient();
+        using var lyricsHttp = new HttpClient(LyricsClient.Handler());
         using var hw = new Hardware();
         void Command(string name) => _ = Execute(name);
         using var link = Connect?.Invoke(Command) ?? new Transport(settings, Command);
         WebApplication? remote = null;
         var endpoint = settings.Media ?? new CommandEndpoint();
         var jobs = new List<Task>();
-        var lyrics = settings.Music.Lyrics ? new LyricsFeed(FindLyrics ?? new LyricsClient(http).Find, log) : null;
+        var lyrics = settings.Music.Lyrics ? new LyricsFeed(FindLyrics ?? new LyricsClient(lyricsHttp).Find, log) : null;
         var levels = Levels;
         try
         {

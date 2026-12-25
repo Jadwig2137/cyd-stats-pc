@@ -107,6 +107,31 @@ public class LrcLyricsTests
     [InlineData("[00:01.00]\n[00:02.00]")]
     public void SongThatCannotBeShownIsEmpty(string text) => Assert.Empty(Parse(text));
 
+    // Kuromoji would read these as Japanese.
+    [Theory]
+    [InlineData("[00:01.00]今天天氣很好\n[00:02.00]我們一起去公園散步\n[00:03.00]晚上回家吃飯")]
+    [InlineData("[ti:の]\n[00:01.00]今天天气很好\n[00:02.00]桌子上有一本书\n[00:03.00]ok")]
+    public void ChineseSongIsEmpty(string text) => Assert.Empty(Parse(text));
+
+    [Fact]
+    public void ChineseCreditsDoNotHideAnotherSong() => Assert.Equal(
+        [(1, "?? : Somebody"), (2, "Plain words"), (3, "come after it")],
+        Parse("[00:01.00]作曲 : Somebody\n[00:02.00]Plain words\n[00:03.00]come after it"));
+
+    [Fact]
+    public void KanjiLinesOfJapaneseSongsAreRead() => Assert.Equal(
+        [(1, "tenki yohō"), (2, "ame ga furu")], Parse("[00:01.00]天気予報\n[00:02.00]雨が降る"));
+
+    // A Korean syllable is one letter, so a few English lines could outweigh them.
+    [Fact]
+    public void SongWithMostLinesMissingIsEmpty()
+    {
+        const string korean = "[00:01.00]산책하러 가자\n[00:02.00]창문을 열어\n", english = "[00:03.00]Walking slowly through the green park today\n";
+        Assert.Empty(Parse(korean + english));
+        Assert.Equal(4, Parse(korean + english + "[00:04.00]Everything is quiet").Length);
+        Assert.Equal(3, Parse("[00:01.00]산책하러 가자\n[00:02.00]♪\n" + english).Length);
+    }
+
     [Fact]
     public void GenuineQuestionMarksAreNotMissingLetters() => Assert.Equal(
         [(1, "???"), (2, "Why??????????"), (3, "?!")],
@@ -259,12 +284,30 @@ public class LyricsTests
     [InlineData(0.4, "")]
     [InlineData(1.0, "&duration=1")]
     [InlineData(3600.0, "&duration=3600")]
-    [InlineData(3601.0, "")]
     public async Task LeavesOutMissingAlbumAndDuration(double? duration, string expected)
     {
         var server = new Server(_ => Found());
         await Client(server).Find(new("t", "a", " ", duration), default);
         Assert.Equal("GET https://lrclib.net/api/get?track_name=t&artist_name=a" + expected, Assert.Single(server.Urls));
+    }
+
+    // Films and long mixes only match other recordings by name.
+    [Theory]
+    [InlineData(3601.0)]
+    [InlineData(double.PositiveInfinity)]
+    public async Task SendsNothingForTracksLongerThanAnHour(double duration)
+    {
+        var server = new Server(_ => Found());
+        Assert.Empty(await Client(server).Find(Track with { DurationS = duration }, default));
+        Assert.Empty(server.Urls);
+    }
+
+    [Fact]
+    public void ConnectionKeepsMetadataAtTheService()
+    {
+        using var handler = LyricsClient.Handler();
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
     }
 
     [Fact]
@@ -386,8 +429,7 @@ public class LyricsTests
     [Fact]
     public async Task FailuresAreNotCached()
     {
-        foreach (var fail in new Func<HttpResponseMessage>[] { () => Json("{}", HttpStatusCode.InternalServerError),
-            () => Json("{}", HttpStatusCode.Forbidden), () => throw new HttpRequestException("offline"),
+        foreach (var fail in new Func<HttpResponseMessage>[] { () => throw new HttpRequestException("offline"),
             () => Json("<html>gateway</html>"), () => Json(""), () => Json("null"), () => Json("[]"), () => Json("\"text\""),
             () => Json("{\"syncedLyrics\":5}"), () => Json("{\"syncedLyrics\":\"[00:01.00]cut"),
             () => Json("{\"syncedLyrics\":\"[00:01.00]\\ud800\"}"), () => new(HttpStatusCode.NoContent) })
@@ -406,9 +448,75 @@ public class LyricsTests
     public async Task FailedAlbumRetryIsNotCached()
     {
         var replies = new Queue<HttpResponseMessage>([Missing(), Json("{}", HttpStatusCode.BadGateway), Missing(), Found()]);
-        var client = Client(new Server(_ => replies.Dequeue()));
+        long now = 0;
+        var client = Client(new Server(_ => replies.Dequeue()), () => now);
         await Fails(client, Track);
+        now = 30000;
         Assert.Single(await client.Find(Track, default));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.Gone)]
+    public async Task PermanentRejectionIsCachedLikeAMissingTrack(HttpStatusCode code)
+    {
+        var server = new Server(_ => Json("{}", code));
+        var client = Client(server);
+        Assert.Empty(await client.Find(Single, default));
+        Assert.Empty(await client.Find(Single, default));
+        Assert.Single(server.Urls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.Redirect)]
+    public async Task ServerFailuresBackOffUntilTheServiceAnswers(HttpStatusCode code)
+    {
+        long now = 0;
+        bool broken = false;
+        var server = new Server(_ => broken ? Json("{}", code) : Found());
+        var client = Client(server, () => now);
+        await client.Find(Single, default);
+        broken = true;
+        async Task Expect(int seconds)
+        {
+            int sent = server.Urls.Count;
+            Assert.IsType<HttpRequestException>(await Fails(client, Track));
+            now += seconds * 1000 - 1;
+            await Fails(client, Track);
+            Assert.Equal(sent + 1, server.Urls.Count);
+            // Known tracks do not need the service.
+            Assert.Single(await client.Find(Single, default));
+            now++;
+        }
+        foreach (int seconds in new[] { 30, 60, 120, 240, 480, 600, 600 }) await Expect(seconds);
+        broken = false;
+        Assert.Single(await client.Find(Single with { Title = "other" }, default));
+        broken = true;
+        await Expect(30);
+    }
+
+    [Fact]
+    public async Task ServerFailureHonoursRetryAfter()
+    {
+        long now = 0;
+        var server = new Server(_ =>
+        {
+            var response = Json("{}", HttpStatusCode.ServiceUnavailable);
+            response.Headers.TryAddWithoutValidation("Retry-After", "1800");
+            return response;
+        });
+        var client = Client(server, () => now);
+        await Fails(client, Single);
+        now = 1799999;
+        await Fails(client, Single);
+        Assert.Single(server.Urls);
+        now++;
+        await Fails(client, Single);
+        Assert.Equal(2, server.Urls.Count);
     }
 
     [Fact]
