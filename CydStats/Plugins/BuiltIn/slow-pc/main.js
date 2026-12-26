@@ -1,6 +1,7 @@
 const HOLD = 30000;
 const QUIET = 600000;
 const MAX_GAP = 5000;
+const LOST = 60000 + MAX_GAP;
 const REFRESH = 5000;
 const GB = 1024 ** 3;
 
@@ -17,6 +18,7 @@ let last = null;
 let started = false;
 let activated = null;
 let active = null;
+let measuredAt = null;
 let list = [];
 let askedAt = null;
 
@@ -106,7 +108,7 @@ function start(now) {
 
 function activate(resource, now) {
     active = { resource, key: String(now) };
-    activated = now;
+    activated = measuredAt = now;
     try { storage.set("activated", String(now)); } catch { }
 }
 
@@ -114,6 +116,7 @@ onUpdate(now => {
     if (!started) start(now);
     // The clock was set back. Waiting for the old time could take hours.
     if (activated > now) activated = now;
+    if (measuredAt > now) measuredAt = now;
     // After sleep or a long pause nobody knows what happened in between.
     const paused = last === null || now < last || now - last > MAX_GAP;
     last = now;
@@ -126,9 +129,10 @@ onUpdate(now => {
     }
 
     const before = active;
-    // A missing reading is not a recovery. Clearing here would bring a dismissed alert back later.
+    // A short gap is not a recovery. After a long one, such as sleep, the alert says nothing about now.
     const measured = active && limits !== null && current[active.resource.limit] !== null;
-    if (measured && since[active.resource.limit] === null) active = null;
+    if (active && now - measuredAt >= LOST || measured && since[active.resource.limit] === null) active = null;
+    if (measured) measuredAt = now;
     if (!active && (activated === null || now - activated >= QUIET)) {
         const ready = RESOURCES.filter(({ limit }) => since[limit] !== null && now - since[limit] >= HOLD)
             .sort((a, b) => since[a.limit] - since[b.limit]);

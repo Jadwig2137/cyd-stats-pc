@@ -25,7 +25,7 @@ public interface IPluginStorage
     void Set(string id, string key, string? value);
 }
 
-// Undefined preserves the previous output; JSON null clears it.
+// Undefined preserves the previous output; JSON null clears it. The first update after a load is never undefined.
 public sealed record PluginOutput(JsonElement Page, JsonElement Alert);
 public sealed record PluginFailure(string Code, int Count, long RetryAt)
 {

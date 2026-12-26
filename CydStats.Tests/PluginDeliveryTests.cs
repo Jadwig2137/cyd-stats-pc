@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using static CydStats.Tests.PluginSelectionTests;
 
 namespace CydStats.Tests;
@@ -22,6 +23,7 @@ public class PluginDeliveryTests
         public string Status = Capable, Reply = "{}";
         public bool SilentPlugin, SilentStatus, Refuses, TelemetryFails;
         public int Abandoned;
+        public Action<int>? Wire; // Gets the body length of each message that Begin writes.
         public Func<long> Clock = () => 0;
         public readonly List<(Op Type, string Data, long At)> Calls = [];
         public string[] Messages => [.. Calls.Where(x => x.Type == Op.Plugin).Select(x => x.Data)];
@@ -37,6 +39,7 @@ public class PluginDeliveryTests
         public Task<byte[]> Begin(Op type, byte[] data)
         {
             Calls.Add((type, Encoding.UTF8.GetString(data), Clock()));
+            Wire?.Invoke(data.Length);
             if (type == Op.Plugin ? SilentPlugin : SilentStatus) return new TaskCompletionSource<byte[]>().Task;
             return type == Op.Plugin && Refuses ? Task.FromException<byte[]>(Transport.Rejection(type, "invalid plugin"))
                 : Task.FromResult(Encoding.UTF8.GetBytes(type == Op.StatusRequest ? Status : "{}"));
@@ -108,7 +111,7 @@ public class PluginDeliveryTests
         Assert.Equal(3, rig.Device.Messages.Length);
         await rig.Seconds(2);
         Assert.Equal(4, rig.Device.Messages.Length);
-        Assert.Equal(1, rig.Device.Count(Op.StatusRequest));
+        Assert.Equal(2, rig.Device.Count(Op.StatusRequest));
         Assert.Empty(rig.Log);
     }
 
@@ -225,10 +228,90 @@ public class PluginDeliveryTests
         rig.Delivery.Pump(900);
         Assert.Empty(rig.Device.Calls);
         rig.Delivery.Accepted(await rig.Link.Send(Op.Telemetry, [], default));
-        rig.Delivery.Pump(44);
+        rig.Delivery.Pump(2);
         Assert.Equal(0, rig.Device.Count(Op.StatusRequest));
-        rig.Delivery.Pump(45);
+        rig.Delivery.Pump(3);
         Assert.Equal(1, rig.Device.Count(Op.StatusRequest));
+    }
+
+    static PluginPage Long(int text) =>
+        new("a", "T", JsonSerializer.SerializeToElement(new[] { new { type = "text", text = new string('x', text) } }));
+
+    [Theory]
+    [InlineData(1000, 15)]
+    [InlineData(3950, 45)]
+    public async Task MessageNeedsOnlyItsOwnTimeOnTheWire(int text, int room)
+    {
+        using var rig = new Rig("usb_only");
+        await rig.Seconds(2);
+        rig.Device.Calls.Clear();
+        rig.Feed.Show(new([Long(text)], []), ["a"]);
+        rig.Delivery.Pump(room - 1);
+        Assert.Empty(rig.Device.Calls);
+        rig.Delivery.Pump(room);
+        Assert.Single(rig.Device.Messages);
+    }
+
+    // Spectrum frames every 50 ms, a system that wakes up late and writes that take their real time.
+    static async Task<(long[] Writes, long[] Messages)> WithSpectrum(int text, params int[] late)
+    {
+        using var rig = new Rig("usb_only");
+        await rig.Seconds(2);
+        rig.Device.Calls.Clear();
+        rig.Device.Clock = () => rig.Now;
+        rig.Device.Wire = body => rig.Now += ((16 + body) * 10_000 + 921_599) / 921_600;
+        int pauses = 0;
+        var pacer = new Pacer(() => rig.Now, (ms, _) =>
+        {
+            rig.Now += ms + late[pauses++ % late.Length];
+            return Task.CompletedTask;
+        });
+        long shown = 0;
+        for (int second = 0; second < 6; second++)
+        {
+            if (second == 1 && text > 0)
+            {
+                rig.Feed.Show(new([Long(text)], []), ["a"]);
+                shown = rig.Now;
+            }
+            rig.Delivery.Accepted(await rig.Link.Send(Op.Telemetry, [], default));
+            await pacer.Next(() => { rig.Device.Post(Op.Spectrum, []); return true; }, default, null, rig.Delivery.Pump);
+        }
+        return ([.. rig.Device.Calls.Where(x => x.Type is Op.Telemetry or Op.Spectrum).Select(x => x.At)],
+            [.. rig.Device.Calls.Where(x => x.Type == Op.Plugin).Select(x => x.At - shown)]);
+    }
+
+    [Fact]
+    public async Task MessagesFitBetweenSpectrumFramesWithoutMovingThem()
+    {
+        var small = await WithSpectrum(1000, 12);
+        Assert.InRange(Assert.Single(small.Messages), 0, 100);
+        Assert.Equal((await WithSpectrum(0, 12)).Writes, small.Writes);
+        // A full message waits for a frame that went out nearly on time.
+        var large = await WithSpectrum(3950, 12, 3, 8);
+        Assert.Single(large.Messages);
+        Assert.Equal((await WithSpectrum(0, 12, 3, 8)).Writes, large.Writes);
+    }
+
+    [Theory]
+    [InlineData("usb_only")]
+    [InlineData("wifi_only")]
+    public async Task LimitsChangedOnTheDisplayAreReadWithinHalfAMinute(string mode)
+    {
+        using var rig = new Rig(mode);
+        await rig.Seconds(3);
+        rig.Device.Status = Capable.Replace("91", "50");
+        await rig.Seconds(31);
+        Assert.Equal(50, rig.Link.Features!.Limits!.CpuPercent);
+        await rig.Seconds(60);
+        Assert.InRange(rig.Device.Count(Op.StatusRequest), 3, 4);
+        // A display that ignores the question keeps its plugin messages.
+        rig.Device.SilentStatus = true;
+        await rig.Seconds(32);
+        rig.Feed.Show(new([Page("a")], []), ["a"]);
+        await rig.Seconds(3);
+        Assert.Contains("\"id\":\"a\"", rig.Device.Messages[^1]);
+        Assert.Equal(129, rig.Device.Count(Op.Telemetry));
     }
 
     // The whole sender loop in simulated time.

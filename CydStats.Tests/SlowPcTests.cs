@@ -245,6 +245,40 @@ public sealed class SlowPcTests : IPluginSources, IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALongTimeWithoutReadingsEndsTheAlertButNotTheQuietTime()
+    {
+        var high = Calm with { MemoryPercent = 91 };
+        await Activate(high);
+        long start = clock.Ms;
+        await Hold(Calm with { MemoryPercent = null }, 64);
+        await Tick(Calm with { MemoryPercent = null });
+        Assert.Null(Alert);
+        Assert.Equal("Busiest programs", Page.Title);
+        while (clock.Ms < start + 599_000) await Hold(high, 1);
+        await Tick(high);
+        Assert.NotNull(Alert);
+
+        // The PC slept, so no update came at all.
+        await Tick(high, 3_600_000);
+        Assert.Null(Alert);
+        await Hold(high, 29);
+        await Tick(high);
+        Assert.NotNull(Alert);
+    }
+
+    [Fact]
+    public async Task AlertEndsAfterTheHelperWasKilled()
+    {
+        await Activate(Calm with { MemoryPercent = 91 });
+        using var helper = System.Diagnostics.Process.GetProcessById(runner.HelperId!.Value);
+        helper.Kill();
+        helper.WaitForExit();
+        await Tick(Calm);
+        await Tick(Calm);
+        Assert.Null(Alert);
+    }
+
+    [Fact]
     public async Task ALongPauseRestartsTheCount()
     {
         var high = Calm with { CpuPercent = 99 };

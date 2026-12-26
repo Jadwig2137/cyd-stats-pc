@@ -5,7 +5,7 @@ namespace CydStats;
 internal sealed class PluginDelivery(PluginFeed feed, Transport link, Func<long> clock, Action<string> log)
 {
     const int Refresh = 30000, Deadline = 1500;
-    const int Room = 45; // The longest message takes this many ms at 921600 baud.
+    const int Longest = 45; // The longest message takes this many ms at 921600 baud.
     const int Busy = 50, Idle = 1000;
     int? connection;
     Task<byte[]>? pending;
@@ -38,7 +38,7 @@ internal sealed class PluginDelivery(PluginFeed feed, Transport link, Func<long>
         try
         {
             if (pending != null) Finish(pending);
-            if (pending == null && free >= Room && !held && connection == link.Connection) Next();
+            if (pending == null && !held && connection == link.Connection) Next(free);
         }
         catch (Exception ex)
         {
@@ -50,22 +50,35 @@ internal sealed class PluginDelivery(PluginFeed feed, Transport link, Func<long>
         return pending != null ? Busy : Idle;
     }
 
-    void Next()
+    // The time on the wire: a 16-byte header and 10 bits per byte, rounded up, with 2 ms to spare.
+    static int Room(int body) => Math.Min(Longest, (16 + body) * 10_000 / 921_600 + 3);
+
+    void Next(int free)
     {
         long now = clock();
         var features = link.Features;
-        // Without limits the status is read again, for example after the display settings were changed.
-        if (link.StatusWanted || (features == null || features.Plugins && features.Limits == null) && now >= probe)
+        if (link.StatusWanted || features == null && now >= probe)
         {
-            probe = now + Refresh;
-            Start(Op.StatusRequest, [], now);
+            Probe(free, now);
             return;
         }
         if (features?.Plugins != true) return;
         var message = feed.Current(now);
-        if (!sync && sent != null && now < refresh && message.AsSpan().SequenceEqual(sent)) return;
-        (sent, sync, refresh) = (message, false, now + Refresh);
-        Start(Op.Plugin, message, now);
+        if (sync || sent == null || now >= refresh || !message.AsSpan().SequenceEqual(sent))
+        {
+            if (free < Room(message.Length)) return;
+            (sent, sync, refresh) = (message, false, now + Refresh);
+            Start(Op.Plugin, message, now);
+        }
+        // The limits can also be changed on the display, which does not report it. Messages go first.
+        else if (now >= probe) Probe(free, now);
+    }
+
+    void Probe(int free, long now)
+    {
+        if (free < Room(0)) return;
+        probe = now + Refresh;
+        Start(Op.StatusRequest, [], now);
     }
 
     void Start(Op type, byte[] body, long now)

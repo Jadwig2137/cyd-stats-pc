@@ -3,6 +3,6 @@
   "id": "slow-pc",
   "name": "What is slowing the PC",
   "author": "CYD Stats",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "permissions": { "readings": true, "programs": true, "wake": true }
 }

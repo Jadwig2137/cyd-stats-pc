@@ -448,6 +448,24 @@ public sealed class PluginRunnerTests : IPluginSources, IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReloadedScriptEndsWhatItDoesNotRepeat()
+    {
+        await Install("demo", "if (settings.on) { " + Page + " alert({key:'a',level:'slow',title:settings.title}); }", settings: """
+            [{"key":"on","type":"boolean","label":"On","default":true},{"key":"title","type":"text","label":"Title","default":"Old"}]
+            """);
+        await Tick();
+        var first = Assert.Single(runner.Snapshot.Alerts);
+        await runner.SetSettingAsync("demo", "title", JsonSerializer.SerializeToElement("New"));
+        Assert.Equal(first, Assert.Single(runner.Snapshot.Alerts));
+        await Tick();
+        Assert.Equal(first with { Title = "New" }, Assert.Single(runner.Snapshot.Alerts));
+        await runner.SetSettingAsync("demo", "on", JsonSerializer.SerializeToElement(false));
+        await Tick();
+        Assert.Empty(runner.Snapshot.Alerts);
+        Assert.Empty(runner.Snapshot.Pages);
+    }
+
+    [Fact]
     public async Task UpdateAsksOnlyForAddedPermissions()
     {
         await Install("demo", Page, """{"readings":true}""");

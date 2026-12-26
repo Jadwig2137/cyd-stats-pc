@@ -24,7 +24,8 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         try
         {
             if (helper?.Child.HasExited == true) Stop();
-            if (!loaded.Contains(id))
+            bool fresh = !loaded.Contains(id);
+            if (fresh)
             {
                 var (source, settings) = scripts.GetScript(id);
                 CheckScript(source, settings);
@@ -33,6 +34,8 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
                 loaded.Add(id);
             }
             var result = await Command(id, new { op = "tick", id, now }, true);
+            // A new script does not know what an earlier one left on the display, so it would never clear it.
+            if (fresh) result = new(OrNull(result.Page), OrNull(result.Alert));
             accept(result);
             failures.Remove(id);
             return null;
@@ -44,6 +47,9 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         await Unload(id);
         return failures[id] = new(code, (previous?.Count ?? 0) + 1, now + 30000);
     }
+
+    static JsonElement OrNull(JsonElement output) =>
+        output.ValueKind == JsonValueKind.Undefined ? JsonSerializer.SerializeToElement<object?>(null) : output;
 
     public async Task ResetAsync(string id)
     {
