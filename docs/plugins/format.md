@@ -153,7 +153,7 @@ One in-flight GET per plugin, at most one start per 60 seconds per plugin, 5 sec
 
 ### Helper protocol
 
-Launch one `CydStats.exe --plugin-host` in a kill-on-close Windows job with 256 MiB process memory limit. Use private redirected stdin/stdout, one compact JSON object per LF, maximum 524288 bytes before LF, depth ≤10. Bound reads before allocating. No stdout diagnostics. Serialize operations: one app command outstanding, zero or more synchronous broker exchanges during `tick`, then one final reply. No unsolicited messages. The app binds every exchange to the outstanding plugin and current grants; the helper cannot select another identity. Reject malformed, oversized or out-of-sequence messages and terminate the helper.
+Launch one `CydStats.exe --plugin-host` in a kill-on-close Windows job with 256 MiB process memory limit and at most one process. Use private redirected stdin/stdout, one compact JSON object per LF, maximum 524288 bytes before LF, depth ≤10. Bound reads before allocating. No stdout diagnostics. Serialize operations: one app command outstanding, zero or more synchronous broker exchanges during `tick`, then one final reply. No unsolicited messages. The app binds every exchange to the outstanding plugin and current grants; the helper cannot select another identity. Reject malformed, oversized or out-of-sequence messages and terminate the helper.
 
 | Direction | JSON shape |
 | --- | --- |

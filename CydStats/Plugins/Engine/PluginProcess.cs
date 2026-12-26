@@ -16,7 +16,8 @@ internal sealed class PluginProcess : IDisposable
     {
         var limits = new ExtendedLimits
         {
-            Basic = new() { Flags = 0x2000 | 0x100 }, // Kill on close and process memory
+            // Kill on close, process memory and number of processes
+            Basic = new() { Flags = 0x2000 | 0x100 | 0x8, ActiveProcesses = 1 },
             ProcessMemoryLimit = 256 * 1024 * 1024
         };
         try

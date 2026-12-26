@@ -198,6 +198,24 @@ public class PluginEngineTests : IPluginScripts, IPluginStorage, IPluginWeb, IPl
     }
 
     [Fact]
+    public void HelperJobTakesNoSecondProcess()
+    {
+        using var helper = new PluginProcess();
+        using var other = Process.Start(new ProcessStartInfo("cmd.exe", "/d /c pause")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true })!;
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+        try
+        {
+            object job = typeof(PluginProcess).GetField("job", hidden)!.GetValue(helper)!;
+            Assert.False((bool)typeof(PluginProcess).GetMethod("AssignProcessToJobObject", hidden)!
+                .Invoke(null, [job, other.SafeHandle])!);
+            Assert.False(helper.Child.HasExited);
+        }
+        finally { if (!other.HasExited) other.Kill(); }
+    }
+
+    [Fact]
     public void UnexpectedCommandsTerminateTheHelper()
     {
         using var helper = new PluginProcess();
