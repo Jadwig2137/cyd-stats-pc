@@ -1,0 +1,262 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CydStats.Plugins;
+
+namespace CydStats.Tests;
+
+// The bundled plugin in the real helper, fed by HTTP events like those of the two tools.
+public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
+{
+    sealed class Clock : TimeProvider
+    {
+        public long Ms = 1_790_000_000_000;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Ms;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.FromUnixTimeMilliseconds(Ms);
+    }
+
+    readonly string root = Path.Combine(Path.GetTempPath(), "cyd-agents-" + Guid.NewGuid().ToString("N"));
+    readonly Clock clock = new();
+    readonly HttpClient client = new(new HttpClientHandler { UseProxy = false });
+    readonly List<string> log = [];
+    AgentService agents = null!;
+    PluginRunner runner = null!;
+    PluginFeed feed = null!;
+
+    string TokenFile => Path.Combine(root, "token.bin");
+
+    public async Task InitializeAsync()
+    {
+        Directory.CreateDirectory(root);
+        agents = Service(FreePort(), clock);
+        await agents.SetEnabledAsync(true);
+        Assert.Equal("", agents.Error);
+        runner = new PluginRunner(new PluginStore(Path.Combine(root, "store")), this, clock);
+        await BuiltInPlugins.InstallAsync(runner, log.Add, id => id == "agent-status" ? BuiltInPlugins.Read(id) : null);
+        Assert.Empty(log);
+        feed = new PluginFeed(15, () => { }, agents.Tracker.Active);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await runner.DisposeAsync();
+        await agents.DisposeAsync();
+        client.Dispose();
+        Directory.Delete(root, true);
+    }
+
+    internal static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    AgentService Service(int port, TimeProvider? time = null) => new(TokenFile, Path.Combine(root, "claude"),
+        Path.Combine(root, "opencode"), port) { Tracker = new AgentStateTracker(time) };
+
+    public IReadOnlyList<AgentState> Agents() => agents.Tracker.Snapshot();
+    public PluginReadings Readings() => throw new InvalidOperationException();
+    public IReadOnlyList<ProgramUsage> Programs() => throw new InvalidOperationException();
+    public PluginTrack? Track() => throw new InvalidOperationException();
+
+    async Task Post(object body)
+    {
+        clock.Ms += 10;
+        using var request = new HttpRequestMessage(HttpMethod.Post, agents.Address)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new("Bearer", AgentToken.LoadOrCreate(TokenFile));
+        using var reply = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NoContent, reply.StatusCode);
+    }
+
+    Task OpenCode(string session, string status, string project, bool child = false) =>
+        Post(new { session, project, status, subagent = child, revision = clock.Ms + 10 });
+    Task Claude(string session, string hook, string project, string? child = null) => Post(new
+    {
+        session_id = session, hook_event_name = hook, cwd = @"C:\private-parent\" + project, agent_id = child,
+        prompt = "private-prompt", tool_input = new { command = "private-command" }
+    });
+
+    // Rows as "project=status", and the alert as "level title detail wake".
+    async Task<(string Page, string Alert)> Shown()
+    {
+        clock.Ms += 1000;
+        await runner.TickAsync();
+        Assert.Equal(PluginState.Running, Assert.Single(runner.Plugins).State);
+        feed.Show(runner.Snapshot, ["agent-status"]);
+        string text = Encoding.UTF8.GetString(feed.Current(clock.Ms));
+        Assert.DoesNotContain("private", text);
+        var message = JsonNode.Parse(text)!;
+        string page = string.Join(' ', message["page"]!["rows"]!.AsArray().Select(row =>
+            (string?)row!["type"] == "pair" ? $"{row["label"]}={row["value"]}" : (string?)row["text"]));
+        var alert = message["alert"];
+        if (alert != null) Assert.InRange((int)alert["slot"]!, 16, 79);
+        return (page, alert == null ? "" : $"{alert["level"]} {alert["title"]} {alert["detail"]} {(bool)alert["wake"]!}");
+    }
+
+    async Task Expect(string page, string alert) => Assert.Equal((page, alert), await Shown());
+
+    [Fact]
+    public async Task OpenCodeStates()
+    {
+        await Expect("No active agents", "");
+        await OpenCode("a", "working", "demo");
+        await Expect("demo=Working", "");
+        await OpenCode("a", "needs_you", "demo");
+        await Expect("demo=Needs you", "needs_you Needs you demo True");
+        clock.Ms += 3_600_000; // It stays until answered.
+        await Expect("demo=Needs you", "needs_you Needs you demo True");
+        await OpenCode("a", "working", "demo");
+        await Expect("demo=Working", "");
+        await OpenCode("a", "finished", "demo");
+        await Expect("demo=Finished", "finished Finished demo False");
+        clock.Ms += 290_000;
+        await Expect("demo=Finished", "finished Finished demo False");
+        clock.Ms += 10_000;
+        await Expect("No active agents", "");
+        await OpenCode("a", "failed", "demo");
+        await Expect("demo=Failed", "finished Failed demo False");
+        await OpenCode("a", "working", "demo");
+        await OpenCode("a", "clear", "demo"); // Interrupted.
+        await Expect("No active agents", "");
+        await OpenCode("a", "needs_you", "demo");
+        clock.Ms += 86_400_000; // Abandoned.
+        await Expect("No active agents", "");
+    }
+
+    [Fact]
+    public async Task ClaudeCodeStates()
+    {
+        await Claude("a", "UserPromptSubmit", "demo");
+        await Expect("demo=Working", "");
+        foreach (string hook in new[] { "PermissionRequest", "Notification" })
+        {
+            await Claude("a", hook, "demo");
+            await Expect("demo=Needs you", "needs_you Needs you demo True");
+            await Claude("a", "PostToolUse", "demo"); // Answered.
+            await Expect("No active agents", "");
+        }
+        await Claude("a", "Stop", "demo");
+        await Expect("demo=Finished", "finished Finished demo False");
+        clock.Ms += 300_000;
+        await Expect("No active agents", "");
+        await Claude("a", "StopFailure", "demo");
+        await Expect("demo=Failed", "finished Failed demo False");
+        await Claude("a", "UserPromptSubmit", "demo");
+        await Claude("a", "Interrupt", "demo");
+        await Expect("No active agents", "");
+        await Claude("a", "UserPromptSubmit", "demo");
+        clock.Ms += 86_400_000;
+        await Expect("No active agents", "");
+    }
+
+    [Fact]
+    public async Task SeveralSessionsAndSubagents()
+    {
+        await OpenCode("a", "working", "one");
+        await Claude("b", "UserPromptSubmit", "two");
+        await OpenCode("c", "finished", "three");
+        await Expect("three=Finished two=Working one=Working", "finished Finished three False");
+        await OpenCode("child", "finished", "one", child: true);
+        await Expect("three=Finished two=Working one=Working", "finished Finished three False");
+        await OpenCode("child", "needs_you", "one", child: true);
+        await Expect("one=Needs you three=Finished two=Working", "needs_you Needs you one True");
+        await Claude("b", "PermissionRequest", "two", child: "helper");
+        await Expect("two=Needs you one=Needs you three=Finished", "needs_you Needs you two True");
+        await Claude("b", "PostToolUse", "two", child: "helper");
+        await Expect("one=Needs you three=Finished", "needs_you Needs you one True");
+        await OpenCode("child", "working", "one", child: true);
+        await Expect("three=Finished one=Working", "finished Finished three False");
+    }
+
+    [Fact]
+    public async Task ClaudeCodeInsideOpenCodeIsOneProject()
+    {
+        await OpenCode("outer", "working", "demo");
+        await Claude("inner", "UserPromptSubmit", "Demo");
+        Assert.Equal("Demo=Working", (await Shown()).Page);
+        await OpenCode("outer", "needs_you", "demo");
+        await Claude("inner", "PermissionRequest", "demo");
+        await Expect("demo=Needs you", "needs_you Needs you demo True");
+        await OpenCode("outer", "working", "demo");
+        await Claude("inner", "PostToolUse", "demo");
+        await Expect("demo=Working", "");
+        await Claude("inner", "Stop", "demo");
+        await OpenCode("outer", "finished", "demo");
+        await Expect("demo=Finished", "finished Finished demo False");
+    }
+
+    [Fact]
+    public async Task UnusualNamesAndManyProjectsKeepThePageValid()
+    {
+        await OpenCode("long", "needs_you", new string('w', 96));
+        await OpenCode("wide", "working", string.Concat(Enumerable.Repeat("\u0105", 48)));
+        await OpenCode("odd", "working", "\U0001F680");
+        var (page, alert) = await Shown();
+        Assert.StartsWith(new string('w', 40) + "=Needs you", page);
+        Assert.Contains(string.Concat(Enumerable.Repeat("\u0105", 20)) + "=Working", page);
+        Assert.Contains(new string('w', 96), alert);
+        for (int i = 0; i < 20; i++) await OpenCode("s" + i, "working", "p" + i);
+        Assert.Equal(7, (await Shown()).Page.Split("=").Length - 1);
+    }
+
+    [Fact]
+    public async Task ReceiverFollowsTheSwitchAndExplainsATakenPort()
+    {
+        await agents.SetEnabledAsync(false);
+        await Assert.ThrowsAsync<HttpRequestException>(() => Claude("a", "Stop", "demo"));
+        int port = new Uri(agents.Address).Port;
+        using (var other = new TcpListener(IPAddress.Loopback, port))
+        {
+            other.Start();
+            await agents.SetEnabledAsync(true);
+            Assert.Contains($"Another program is using port {port}", agents.Error);
+            Assert.Equal("No active agents", (await Shown()).Page);
+        }
+        await agents.SetEnabledAsync(true);
+        Assert.Equal("", agents.Error);
+        await Claude("a", "Stop", "demo");
+        Assert.Equal("demo=Finished", (await Shown()).Page);
+    }
+
+    [Fact]
+    public async Task TokenIsCreatedOnceAndProtected()
+    {
+        string token = AgentToken.LoadOrCreate(TokenFile);
+        var stored = File.ReadAllBytes(TokenFile);
+        Assert.Equal(token, AgentToken.LoadOrCreate(TokenFile));
+        Assert.Equal(stored, File.ReadAllBytes(TokenFile));
+        Assert.DoesNotContain(token, Encoding.Latin1.GetString(stored));
+        using (File.Open(TokenFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Throws<IOException>(() => AgentToken.LoadOrCreate(TokenFile));
+        Assert.Equal(stored, File.ReadAllBytes(TokenFile));
+        File.WriteAllText(TokenFile, "damaged");
+        Assert.NotEqual(token, AgentToken.LoadOrCreate(TokenFile));
+        Assert.Equal([TokenFile], Directory.GetFiles(root));
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task OneBadBuiltInDoesNotStopTheOthers()
+    {
+        await using var other = new PluginRunner(new PluginStore(Path.Combine(root, "other")), this, clock);
+        await BuiltInPlugins.InstallAsync(other, log.Add, id => id == "agent-status"
+            ? throw new InvalidDataException("Bad file.")
+            : PluginPackage.FromBytes(Encoding.UTF8.GetBytes(
+                $$"""{"format":1,"id":"{{id}}","name":"Demo","author":"CYD","version":"1.0.0"}"""), "onUpdate(()=>{})"u8));
+        Assert.Equal("slow-pc", Assert.Single(other.Plugins).Manifest.Id);
+        Assert.Contains("Bad file.", Assert.Single(log));
+        // The real resources, whether or not this build has every plugin.
+        Assert.NotNull(BuiltInPlugins.Read("agent-status"));
+        Assert.Null(BuiltInPlugins.Read("missing"));
+        Assert.Contains("CYD Stats", Encoding.UTF8.GetString(BuiltInPlugins.OpenCodeAdapter()));
+    }
+}

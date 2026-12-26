@@ -69,7 +69,8 @@ foreach (var name in events)
     Check(hook["type"]!.GetValue<string>() == "http" && hook["url"]!.GetValue<string>() == address &&
         hook["headers"]!["Authorization"]!.GetValue<string>() == $"Bearer {token}" &&
         hook["timeout"]!.GetValue<int>() == 2 && hook["onFailure"]!.GetValue<string>() == "continue" &&
-        groups.Last()!["matcher"] is null, $"valid fail-open HTTP hook for {name}");
+        groups.Last()!["matcher"]?.GetValue<string>() == (name == "Notification"
+            ? "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input" : null), $"valid fail-open HTTP hook for {name}");
 }
 Check(!ClaudeHooks.PreviewConnect(path, address, token, events).HasChanges, "connect is idempotent");
 

@@ -14,7 +14,7 @@ using CydStats.Plugins;
 namespace CydStats.Tests;
 
 // The real page on a real store in a temporary folder. The window is never shown.
-public sealed class PluginPageTests : IDisposable
+public sealed partial class PluginPageTests : IDisposable
 {
     const string Show = "onUpdate(()=>show({title:'Demo',rows:[{type:'divider'}]}))";
     const string Fields = """
@@ -26,6 +26,7 @@ public sealed class PluginPageTests : IDisposable
     readonly string root = Path.Combine(Path.GetTempPath(), "cyd-page-" + Guid.NewGuid().ToString("N"));
     readonly List<PluginPrompt> prompts = [];
     bool answer = true;
+    AgentService? agents;
     PluginService service = null!;
     MainWindow window = null!;
 
@@ -49,8 +50,8 @@ public sealed class PluginPageTests : IDisposable
             {
                 try
                 {
-                    service = new PluginService(StoreFolder);
-                    window = new MainWindow(true, service, SettingsFile) { Ask = prompt => { prompts.Add(prompt); return answer; } };
+                    service = new PluginService(StoreFolder) { Agents = agents?.Tracker };
+                    window = new MainWindow(true, service, SettingsFile, agents) { Ask = prompt => { prompts.Add(prompt); return answer; } };
                     await service.Open();
                     await Idle();
                     await test();
@@ -59,6 +60,7 @@ public sealed class PluginPageTests : IDisposable
                 finally
                 {
                     if (service != null) await service.DisposeAsync();
+                    if (agents != null) await agents.DisposeAsync();
                     ((IDisposable?)window?.FindName("Tray"))?.Dispose();
                     frame.Continue = false;
                 }

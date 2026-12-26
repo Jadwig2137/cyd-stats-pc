@@ -1,6 +1,6 @@
 # OpenCode V2 agent status
 
-CYD Stats Connect previews adding `.opencode/plugins/cyd-stats/index.ts` to the selected project folder. Accept the preview to write it. OpenCode V2 discovers the plugin there. Disconnect previews backing up and removing that managed file. Neither action edits `opencode.json(c)` or other plugins.
+CYD Stats Connect previews adding `plugins/cyd-stats/index.ts` to the OpenCode settings folder, normally `~/.config/opencode`. Accept the preview to write it. OpenCode V2 discovers the plugin there for every project. Disconnect previews backing up and removing that managed file. Neither action edits `opencode.json(c)` or other plugins.
 
 The generated file and its backups contain the local receiver token. Keep them private and out of version control. The plugin sends the project folder name, opaque session ID, status, subagent flag and update revision to the PC app on `127.0.0.1:8766`. It never sends prompts, tool data or request IDs. If the receiver is closed, agent work continues while delivery retries in the background.
 

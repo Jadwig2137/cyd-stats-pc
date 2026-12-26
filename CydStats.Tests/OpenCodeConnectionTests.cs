@@ -6,15 +6,14 @@ namespace CydStats.Tests;
 public sealed class OpenCodeConnectionTests : IDisposable
 {
     readonly string folder = Path.Combine(Path.GetTempPath(), "cyd-opencode-" + Guid.NewGuid().ToString("N"));
-    readonly string template;
+    readonly byte[] template;
     const string Content = "// Managed by CYD Stats: OpenCode V2 agent status.\n" +
         "const token = \"__CYD_STATS_AGENT_TOKEN__\"\n";
 
     public OpenCodeConnectionTests()
     {
         Directory.CreateDirectory(folder);
-        template = Path.Combine(folder, "template.ts");
-        File.WriteAllText(template, Content);
+        template = System.Text.Encoding.UTF8.GetBytes(Content);
     }
 
     [Fact]

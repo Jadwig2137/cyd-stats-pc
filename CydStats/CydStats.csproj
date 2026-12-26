@@ -13,6 +13,8 @@
     <PackageReference Include="Lucene.Net.Analysis.Kuromoji" Version="4.8.0-beta00018" />
     <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
     <Resource Include="cyd.ico" />
+    <EmbeddedResource Include="Plugins/BuiltIn/**/manifest.json;Plugins/BuiltIn/**/main.js" LogicalName="BuiltIn/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../integrations/opencode/index.ts" LogicalName="opencode-adapter.ts" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="System.IO.Ports" Version="10.0.3" />
     <PackageReference Include="System.Management" Version="10.0.2" />

@@ -22,9 +22,10 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(false) { }
 
-    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null)
+    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null)
     {
-        this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins"));
+        this.agents = agents ?? (plugins == null ? CreateAgents() : null);
+        this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker };
         this.settingsFile = settingsFile ?? Store.FileName;
         temperatures = new CpuSource(Log);
         Ask = ShowPrompt;
@@ -58,7 +59,7 @@ public partial class MainWindow : Window
         }
         Fill(saved);
         this.plugins.RotationSeconds = saved.Plugins.RotationSeconds;
-        _ = this.plugins.Open();
+        _ = OpenPlugins();
         _ = Task.Run(() => temperatures.Monitor(lifetime.Token));
         _ = Task.Run(() => MonitorLocal(lifetime.Token));
     }
@@ -364,7 +365,8 @@ public partial class MainWindow : Window
         if (busy) return;
         await Stop();
         // Lets a change in progress finish, but a stuck script must not hold up closing. The helper ends with the app.
-        await Task.WhenAny(plugins.DisposeAsync().AsTask(), Task.Delay(2000));
+        var ending = Task.WhenAll(plugins.DisposeAsync().AsTask(), agents?.DisposeAsync().AsTask() ?? Task.CompletedTask);
+        await Task.WhenAny(ending, Task.Delay(2000));
         closed = true;
         Tray.Dispose();
         _ = Dispatcher.InvokeAsync(Close);

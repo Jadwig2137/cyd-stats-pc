@@ -12,10 +12,10 @@ public static class OpenCodeConnection
     const int MaxFile = 32_768;
     static readonly UTF8Encoding Utf8 = new(false, true);
 
-    public static Edit PreviewConnect(string folder, string token, string templatePath)
+    // The folder is the OpenCode settings folder, or .opencode in a project.
+    public static Edit PreviewConnect(string folder, string token, byte[] templateBytes)
     {
         AgentEventReceiver.ValidateToken(token);
-        var templateBytes = Read(templatePath) ?? throw new FileNotFoundException("OpenCode plugin template is missing.");
         string template;
         try { template = Utf8.GetString(templateBytes); }
         catch (DecoderFallbackException) { throw new InvalidDataException("OpenCode plugin template is invalid."); }
@@ -32,8 +32,8 @@ public static class OpenCodeConnection
     {
         var root = Path.GetFullPath(folder);
         if (!Directory.Exists(root))
-            throw new DirectoryNotFoundException("Select an existing OpenCode project folder.");
-        var path = Path.Combine(root, ".opencode", "plugins", "cyd-stats", "index.ts");
+            throw new DirectoryNotFoundException("The OpenCode settings folder does not exist.");
+        var path = Path.Combine(root, "plugins", "cyd-stats", "index.ts");
         CheckPath(root, path);
         var original = Read(path);
         if (original is not null && !Owned(original))

@@ -16,7 +16,7 @@ public partial class MainWindow
     {
         installFile = ActionButton("Install from file", PickPluginFile, true);
         installFolder = ActionButton("Install from folder", PickPluginFolder);
-        retryPlugins = ActionButton("Try again", (_, _) => _ = plugins.Open());
+        retryPlugins = ActionButton("Try again", (_, _) => _ = OpenPlugins());
         pluginProblem.Foreground = Amber;
         foreach (var text in new[] { pluginProblem, pluginResult, pluginsEmpty }) text.Margin = new Thickness(0,0,0,14);
         foreach (var item in new UIElement[] { Buttons(installFile, installFolder), pluginProblem, Buttons(retryPlugins),
@@ -26,6 +26,7 @@ public partial class MainWindow
             Note("Plugins take turns on the Plugins page of the display, in the order shown here. They keep running while the sender is off.") })
             pluginPage.Children.Add(item);
         plugins.Changed += () => Dispatcher.InvokeAsync(ShowPlugins);
+        WatchAgents();
         ShowPlugins();
         return pluginPage;
     }
@@ -107,6 +108,7 @@ public partial class MainWindow
         if (closed) return;
         var runner = plugins.Runner;
         var list = runner?.Plugins ?? [];
+        ShowAgents(list);
         pluginProblem.Text = plugins.Error;
         pluginProblem.Visibility = retryPlugins.Visibility = plugins.Error == "" ? Visibility.Collapsed : Visibility.Visible;
         if (pluginResult.Text == "") TellPlugins("", Muted);

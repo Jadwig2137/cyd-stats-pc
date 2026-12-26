@@ -29,13 +29,16 @@ internal static class PluginData
             CpuPercent = Range(program.CpuPercent, 0, 100), GpuPercent = Range(program.GpuPercent, 0, 100)
         })),
         // The slot is for the sender. Scripts never see how sessions are told apart.
-        "agents" => Copy(sources.Agents().Take(16).Select(agent => new { agent.Project, agent.Status, agent.Time })),
+        "agents" => Copy(sources.Agents().Take(16).Select(agent => new { Project = Folder(agent.Project), agent.Status, agent.Time })),
         "track" => Copy(sources.Track() is { } track ? track with
         {
             Title = Cut(track.Title, 192), Artist = Cut(track.Artist, 192), Album = Cut(track.Album, 192)
         } : null),
         _ => throw new InvalidDataException()
     };
+
+    // The display font lacks some letters. A name without any it can show would make the page invalid.
+    static string Folder(string name) => Cut(Media.Text(name), 96).Trim() is { Length: > 0 } text ? text : "Unnamed project";
 
     static JsonElement Copy<T>(T value) => JsonSerializer.SerializeToElement(value, Json);
 

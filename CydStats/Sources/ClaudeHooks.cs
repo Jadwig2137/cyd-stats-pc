@@ -10,6 +10,8 @@ namespace CydStats;
 public static class ClaudeHooks
 {
     const string Marker = "X-CYD-Stats-Hook";
+    // Other notifications, such as the idle reminder after a finished turn, do not wait for an answer.
+    internal const string WaitingNotifications = "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input";
     static readonly UTF8Encoding StrictUtf8 = new(false, true);
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
     static readonly HashSet<string> SupportedEvents = new(StringComparer.Ordinal)
@@ -59,10 +61,16 @@ public static class ClaudeHooks
                 var groups = (JsonArray?)hooks[name];
                 if (groups is null && handler is not null)
                     hooks[name] = groups = new JsonArray();
-                if (groups is not null && Update(groups, handler))
-                    changed.Add(name);
+                if (groups is null || !Update(groups, handler, name == "Notification" ? WaitingNotifications : null))
+                    continue;
+                changed.Add(name);
+                if (handler is null && groups.Count == 0)
+                    hooks.Remove(name);
             }
         }
+
+        if (handler is null && changed.Count > 0 && hooks!.Count == 0)
+            settings.Remove("hooks");
 
         if (changed.Count == 0)
             return new Edit(path, "No Claude Code hooks need to change.", original, null);
@@ -72,8 +80,12 @@ public static class ClaudeHooks
         return new Edit(path, summary, original, Encoding.UTF8.GetBytes(settings.ToJsonString(Indented) + "\n"));
     }
 
-    static bool Update(JsonArray groups, JsonObject? handler)
+    static bool Update(JsonArray groups, JsonObject? handler, string? matcher)
     {
+        // A group the user extended with other fields is not ours to remove.
+        bool Own(JsonObject group) => matcher is null ? group.Count == 1
+            : group.Count == 2 && Text(group["matcher"]) == matcher;
+
         var kept = false;
         var changed = false;
         for (var i = 0; i < groups.Count; i++)
@@ -89,7 +101,7 @@ public static class ClaudeHooks
                         Text(header.Value) == "1"))
                     continue;
 
-                if (!kept && handler is not null && group.Count == 1 && JsonNode.DeepEquals(existing, handler))
+                if (!kept && handler is not null && Own(group) && JsonNode.DeepEquals(existing, handler))
                     kept = true;
                 else
                 {
@@ -97,13 +109,17 @@ public static class ClaudeHooks
                     removed = changed = true;
                 }
             }
-            if (removed && handlers.Count == 0 && group.Count == 1)
+            if (removed && handlers.Count == 0 && (group.Count == 1 || Own(group)))
                 groups.RemoveAt(i--);
         }
 
         if (handler is null || kept)
             return changed;
-        groups.Add(new JsonObject { ["hooks"] = new JsonArray(handler.DeepClone()) });
+        var added = new JsonObject();
+        if (matcher is not null)
+            added["matcher"] = matcher;
+        added["hooks"] = new JsonArray(handler.DeepClone());
+        groups.Add(added);
         return true;
     }
 

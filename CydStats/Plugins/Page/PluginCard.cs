@@ -15,6 +15,7 @@ public partial class MainWindow
         readonly Button up, down, details;
         readonly StackPanel more = new() { Visibility = Visibility.Collapsed };
         readonly PluginForm form;
+        readonly AgentPanel? agents;
         PluginStatus plugin;
 
         public Border View { get; }
@@ -58,6 +59,8 @@ public partial class MainWindow
             error.Foreground = Amber;
             content.Children.Add(error);
             content.Children.Add(row);
+            if (!broken && manifest.Id == AgentStatusId && window.agents is { } service)
+                content.Children.Add((agents = new(window, service)).View);
             content.Children.Add(more);
             View = PanelFor(content);
         }
@@ -81,6 +84,8 @@ public partial class MainWindow
 
         // The last one moved cannot move further, so its button cannot take the focus back.
         public bool FocusFirst() => up.IsEnabled && up.Focus() || down.Focus() || enabled.Focus();
+
+        public void ShowAgentError() => agents?.ShowError();
 
         void Toggle()
         {
