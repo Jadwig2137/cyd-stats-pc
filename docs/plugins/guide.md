@@ -94,7 +94,7 @@ Keys use lowercase letters, digits and `_`, start with a letter and have up to 3
 | `fetch(url)`, `fetch(url, secretKey)` | Returns `{status, body}` or `null`. This is not the browser's `fetch`. |
 | `readings()`, `programs()`, `agents()`, `track()` | Return data that needs a [permission](#permissions) |
 
-Variables keep their values between updates. They are lost when the app restarts, the plugin fails, or its settings change. Use `storage` for anything that must last.
+Variables keep their values between updates. They are lost when the app restarts, the plugin fails, its settings change, or another plugin stops the shared plugin process. Use `storage` for anything that must last.
 
 Call `show` at most once per update, and `alert` or `clearAlert` at most once. Without a call, the previous page or alert stays.
 
@@ -205,6 +205,8 @@ An update fails when the script throws an error, reaches a limit, or sends a pag
 2. The card in the app shows **Paused after an error** and the kind of problem. It does not show the text of the error.
 3. After 30 seconds the script starts again from the top, with its storage kept.
 4. After 3 failures in a row the plugin is turned off until you turn it on again.
+
+All plugins share one process. When a script hangs so badly that the app must stop that process, the pages and alerts of all plugins disappear until their next update. A plugin that causes this 3 times is turned off, even if it worked in between. Turning it on by hand, an update or an app restart starts the count again.
 
 You can catch `denied` and `invalid` with `try`. Breaking a limit or calling a function in the wrong way fails the update even inside `try`.
 

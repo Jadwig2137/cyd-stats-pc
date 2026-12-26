@@ -168,7 +168,7 @@ Use pinned Jint 4.x ≥4.16 and its [untrusted code settings](https://sebastienr
 
 Implementation mapping: `Execute` a trusted JS bootstrap before main.js. A closure retains the registered callback, stages show/alert/clear and freezes settings parsed from JSON. `Invoke` the tick wrapper with a primitive timestamp. Bind only a bounded string-in/string-out broker function for reads, storage and fetch. Parse/stringify inside the engine under limits, verify primitive result types and lengths, then validate again in the app. No CLR service objects, native collections, tasks, user source interpolation or unrestricted `ToObject()` needed.
 
-On a fault stop the affected engine, mark its error and clear output. On hang or exit kill and restart the helper, reloading unaffected plugins. Suspend the failing plugin for 30 seconds before a fresh attempt. Reset consecutive failures on a successful tick. At 3 consecutive failures keep disabled until manually re-enabled. Keep all helper work off the telemetry path.
+On a fault stop the affected engine, mark its error and clear output. On hang or exit kill and restart the helper. Every loaded plugin loses its variables with it, so clear the output of all of them and reload the others on their next tick. Count the times a plugin's own command took the helper down apart from ordinary failures: 3 keep it disabled until manually re-enabled, and good updates in between do not reset the count. Manual enable, a package update and an app restart do. Suspend the failing plugin for 30 seconds before a fresh attempt. Reset consecutive failures on a successful tick. At 3 consecutive failures keep disabled until manually re-enabled. Keep all helper work off the telemetry path.
 
 ## Agent input
 

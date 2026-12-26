@@ -366,9 +366,11 @@ public sealed class PluginRunnerTests : IPluginSources, IAsyncLifetime
         onRead = helper.Kill;
         await Tick();
         onRead = null;
-        Assert.Equal("other", Assert.Single(runner.Snapshot.Pages).Id);
+        // Both scripts lost their variables, so neither output stays.
+        Assert.Empty(runner.Snapshot.Pages);
         Assert.Contains("stopped unexpectedly", Status("victim").Error);
         await Tick();
+        Assert.Equal("other", Assert.Single(runner.Snapshot.Pages).Id);
         Assert.Equal(2, launches);
         Assert.Equal("1", Text()); // Fresh engine
         Assert.Equal("", Status("other").Error);
@@ -382,6 +384,38 @@ public sealed class PluginRunnerTests : IPluginSources, IAsyncLifetime
         second.WaitForExit();
         await Tick();
         Assert.All(runner.Plugins, plugin => Assert.Equal(PluginState.Running, plugin.State));
+    }
+
+    [Fact]
+    public async Task ThreeHelperKillsTurnThePluginOffDespiteGoodUpdates()
+    {
+        await Install("victim", Page + "readings();", """{"readings":true}""");
+        async Task Kill()
+        {
+            onRead = () => { using var helper = Process.GetProcessById(runner.HelperId!.Value); helper.Kill(); };
+            await Tick(30000);
+            onRead = null;
+        }
+        async Task KillAndRecover()
+        {
+            await Kill();
+            Assert.Equal(PluginState.Retrying, Status("victim").State);
+            await Tick(30000);
+            Assert.Equal(PluginState.Running, Status("victim").State);
+        }
+        await Tick();
+        await KillAndRecover();
+        await KillAndRecover();
+        await Install("victim", Page + "readings();", """{"readings":true}""", version: "1.1.0");
+        await KillAndRecover();
+        await KillAndRecover();
+        await Kill();
+        Assert.Equal((false, PluginState.Failed), (Status("victim").Enabled, Status("victim").State));
+        Assert.Contains("This happened 3 times, so it was turned off.", Status("victim").Error);
+        await Tick(60000);
+        Assert.Empty(runner.Snapshot.Pages);
+        await runner.SetEnabledAsync("victim", true);
+        await KillAndRecover();
     }
 
     [Fact]

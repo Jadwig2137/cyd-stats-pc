@@ -27,7 +27,8 @@ public interface IPluginStorage
 
 // Undefined preserves the previous output; JSON null clears it. The first update after a load is never undefined.
 public sealed record PluginOutput(JsonElement Page, JsonElement Alert);
-public sealed record PluginFailure(string Code, int Count, long RetryAt)
+// Count is a row of failures. Kills counts how often the plugin took the helper down, also between good updates.
+public sealed record PluginFailure(string Code, int Count, long RetryAt, int Kills = 0)
 {
-    public bool Disabled => Count >= 3;
+    public bool Disabled => Count >= 3 || Kills >= 3;
 }

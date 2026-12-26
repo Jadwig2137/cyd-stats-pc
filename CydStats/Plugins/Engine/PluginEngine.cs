@@ -9,10 +9,13 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
     : IDisposable
 {
     readonly Dictionary<string, PluginFailure> failures = [];
+    readonly Dictionary<string, int> kills = [];
     readonly HashSet<string> loaded = [];
     PluginProcess? helper;
     internal int? ProcessId => helper?.Child.Id;
     internal Func<PluginProcess> Launch { get; init; } = () => new();
+    // Called for every plugin whose script was lost with the helper.
+    internal Action<string>? Lost { get; init; }
 
     // The runner validates and commits both outputs in accept, or throws.
     // On failure it clears output and persists Disabled until manual re-enable.
@@ -45,7 +48,7 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         catch (Exception ex) when (ex is IOException or Win32Exception) { code = "host"; }
         catch (Exception) { }
         await Unload(id);
-        return failures[id] = new(code, (previous?.Count ?? 0) + 1, now + 30000);
+        return failures[id] = new(code, (previous?.Count ?? 0) + 1, now + 30000, kills.GetValueOrDefault(id));
     }
 
     static JsonElement OrNull(JsonElement output) =>
@@ -55,13 +58,17 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
     {
         failures.Remove(id);
         await Unload(id);
+        ForgetKills(id);
     }
+
+    public void ForgetKills(string id) => kills.Remove(id);
 
     // A configuration change keeps the count and pause of earlier failures.
     public Task ReloadAsync(string id) => Unload(id);
 
     async Task Unload(string id)
     {
+        if (helper?.Child.HasExited == true) Stop(); // Between calls, so nobody's fault.
         if (!loaded.Remove(id)) return;
         try { await Command(id, new { op = "unload", id }); }
         catch { Stop(); }
@@ -115,12 +122,12 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            Stop();
+            Kill(id);
             throw new TimeoutException();
         }
         catch
         {
-            Stop();
+            Kill(id);
             throw new IOException();
         }
     }
@@ -160,11 +167,19 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         }
     }
 
+    void Kill(string id)
+    {
+        kills[id] = kills.GetValueOrDefault(id) + 1;
+        Stop();
+    }
+
     void Stop()
     {
         helper?.Dispose();
         helper = null;
+        var lost = loaded.ToArray();
         loaded.Clear();
+        foreach (string id in lost) Lost?.Invoke(id);
     }
 
     public void Dispose() => Stop();

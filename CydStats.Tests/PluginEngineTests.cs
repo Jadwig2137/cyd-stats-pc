@@ -133,6 +133,21 @@ public class PluginEngineTests : IPluginScripts, IPluginStorage, IPluginWeb, IPl
     }
 
     [Fact]
+    public async Task NativeWorkBeyondTheScriptLimitsCostsAKill()
+    {
+        var lost = new List<string>();
+        using var engine = new PluginEngine(this, this, this, this) { Lost = lost.Add };
+        scripts["other"] = "onUpdate(()=>{})";
+        scripts["demo"] = "onUpdate(now=>{ if (now > 0) BigInt('0x'+'f'.repeat(4e6)).toString() })";
+        Assert.Null(await engine.TickAsync("other", 0, _ => { }));
+        Assert.Null(await engine.TickAsync("demo", 0, _ => { }));
+        var failure = await engine.TickAsync("demo", 1000, _ => { });
+        Assert.Equal(("limit", 1), (failure?.Code, failure?.Kills));
+        Assert.Equal(["demo", "other"], lost.Order());
+        Assert.Null(await engine.TickAsync("other", 2000, _ => { }));
+    }
+
+    [Fact]
     public async Task WatchdogKillsHelperStalledDuringExchange()
     {
         using var engine = Start();

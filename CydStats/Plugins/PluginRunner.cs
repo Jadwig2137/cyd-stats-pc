@@ -47,7 +47,12 @@ public sealed class PluginRunner : IAsyncDisposable
         this.store = store;
         this.clock = clock ?? TimeProvider.System;
         access = new(store, sources, Find, () => OpenWeb!());
-        engine = new(access, access, access, access) { Launch = () => Launch!() };
+        engine = new(access, access, access, access) 
+        {
+            Launch = () => Launch!(),
+            // The scripts start again without their variables, so nobody would end what they showed.
+            Lost = id => displays.Remove(id)
+        };
         Refresh();
         Publish();
     }
@@ -125,6 +130,7 @@ public sealed class PluginRunner : IAsyncDisposable
     async Task Replace(string id)
     {
         await Reload(id);
+        engine.ForgetKills(id);
         displays.Remove(id);
         Refresh();
     }
@@ -223,7 +229,8 @@ public sealed class PluginRunner : IAsyncDisposable
             _ => "The plugin sent something that is not allowed."
         };
         if (state == PluginState.Retrying) error += " It will be tried again after 30 seconds.";
-        if (state == PluginState.Failed) error += " It failed 3 times in a row and was turned off.";
+        if (state == PluginState.Failed) error += fault!.Count < 3
+            ? " This happened 3 times, so it was turned off." : " It failed 3 times in a row and was turned off.";
         return new(plugin.Manifest, plugin.Enabled, state, error, plugin.Settings);
     }
 
