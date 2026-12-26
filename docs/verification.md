@@ -1,5 +1,47 @@
 # Verification snapshot
 
+## 5.0.0 (2026-12-26)
+
+Verified on Windows, without a board and without starting the app window by hand:
+
+- Full C# suite: **570 passed**. It includes the exchange rate sample and the example from the author guide, installed from files and run in the real helper process with a fake web server.
+- Python host and firmware source tests: **124 passed**.
+- Firmware host tests: **8 of 8 passed** (`alert_banner`, `lyrics_window`, `playback_clock`, `plugin_http`, `plugin_page`, `spectrum_bars`, `text_fit`, `touch_gate`).
+- Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
+  - RAM: 64,512 / 327,680 bytes (19.7%).
+  - Application flash: 1,372,837 / 1,966,080 bytes (69.8%).
+  - `firmware.bin`: 1,379,408 bytes; SHA-256 `1ABDE6994B1D85C34DDA9A0FD41E0A23946E98B6DCAB6FEFB04E8E4EF6B45E06`.
+- Author guide: its steps were followed once through the plugin code, without the app window. The folder and the `.cydplugin` file made with its PowerShell commands both installed and ran.
+- Exchange rate sample against the live Frankfurter service: it showed the current rate and a chart of 24 values.
+
+Not run: `publish.ps1` with its self-test, and the separate plugin package tests in `CydStats/Plugins/Package/.tests`, which are not part of the solution.
+
+**PENDING** on a real board. None of these has a result yet:
+
+- [ ] Alert banner: all three levels in all three themes, on Home, Media and Settings, with and without a detail line.
+- [ ] Tapping the banner near its edges and corners, including just above it. It hides once and never changes the page. The tabs work again after that.
+- [ ] Waking: an urgent alert lights the display during scheduled sleep on every page. It sleeps again after a tap, after the alert ends and after the connection is lost. A finished alert does not wake it.
+- [ ] Plugins page: every row type, color and icon in all three themes, and all four empty messages.
+- [ ] Plugins page after the connection is lost: the last page stays, the header shows `! OFFLINE`, and the page updates again after reconnecting.
+- [ ] Sending over USB and over Wi-Fi, and switching between them during an alert.
+- [ ] Wi-Fi: the 38-byte empty message gets its answer within 1500 ms. Also lengths of 4096 and 4097 bytes, an interrupted request, and an alert that times out and is then cleared.
+- [ ] An unchanged alert comes back after a 10 s gap in the data on the same connection.
+- [ ] Plugin rotation while music plays: lyrics and spectrum stay smooth over USB.
+- [ ] Heap: run for 30 minutes with rotation and music. `min_free_heap` stays stable and `serial_crc_errors` does not rise.
+- [ ] Closing the app during an alert.
+- [ ] 5.0.0 app with 4.0.0 firmware, and 4.0.0 app with 5.0.0 firmware.
+
+**PENDING** in real use on the PC:
+
+- [ ] The Plugins page in the running app: install from a file and from a folder, update, settings, order, turning off, removing and the rotation time.
+- [ ] Connect and Disconnect for Claude Code and OpenCode: the file is the one shown, the backup matches the earlier file, and other settings stay.
+- [ ] Real Claude Code and OpenCode sessions: permission request, answer, finish, failure and interruption.
+- [ ] Both tools work normally while CYD Stats is closed.
+- [ ] Claude Code running inside OpenCode does not show up twice.
+- [ ] The slow PC alert under a real load, and the cost of reading usage per program.
+
+The unfinished checks from 4.0.0 below are still pending too.
+
 ## 4.0.0 (2026-12-25)
 
 Verified on Windows, without a board:

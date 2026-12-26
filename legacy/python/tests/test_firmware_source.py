@@ -172,7 +172,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "4.0.0"', self.source)
+        self.assertIn('FIRMWARE_VERSION = "5.0.0"', self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 

@@ -196,7 +196,7 @@ public partial class MainWindow
         Page("\uE9F9","Activity","Device diagnostics and build output",new StackPanel { Children = {
             logBox, Buttons(ActionButton("Clear",(_,_)=>logBox.Clear()), ActionButton("Copy log",(_,_)=>Clipboard.SetText(logBox.Text)))
         } });
-        Page("\uE713","Preferences","CYD Stats v4   /   Windows",new StackPanel { Children = {
+        Page("\uE713","Preferences","CYD Stats v5   /   Windows",new StackPanel { Children = {
             PanelFor(new StackPanel { Children = { startup, new Border{ Height=18 }, minimize } }),
             Buttons(ActionButton("Import settings",Import),ActionButton("Open data folder",OpenFolder)),
             Note("Save settings to apply preferences. Startup also starts the sender. Double-click the tray icon to restore the window. Closing the window exits the app."),

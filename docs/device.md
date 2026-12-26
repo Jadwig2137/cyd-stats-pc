@@ -12,7 +12,7 @@ The interface is designed for landscape orientation. This board's touch wiring i
 
 ## On-device interface
 
-The bottom bar always provides large Home, Trends, Media, and Settings touch targets. One touch triggers one action; holding a finger on the screen does not repeat it.
+The bottom bar always provides large Home, Plugins, Media, and Settings touch targets, unless an [alert banner](#alert-banner) covers it. One touch triggers one action; holding a finger on the screen does not repeat it.
 
 ### Home
 
@@ -22,9 +22,34 @@ Shows the most important PC readings at a glance. Choose one of three layouts:
 - **Performance** gives the four main hardware readings (CPU, GPU, VRAM, Memory) more space.
 - **Media** prioritizes the current track and artwork while retaining compact CPU, GPU, VRAM, and Memory cards.
 
-### Trends
+### Plugins
 
-Tap the upper part of the page to switch between 60- and 300-second windows. Tap the graph area to switch between hardware graphs (CPU %, GPU %, dual CPU/GPU temperature, Memory %) and network/disk graphs.
+Shows pages from plugins that run in the Windows app. They take turns, 15 seconds each by default. The top line shows the page title and its place, such as `2/4`. The page has no buttons.
+
+When there is no page, a message says why:
+
+| Message | Meaning |
+| --- | --- |
+| `Waiting for the PC` | The display has started and has not received any data yet. |
+| `Use the latest Windows app` | Data arrives, but no plugin messages. The app is older than 5.0.0. It can also appear for a moment after connecting. |
+| `No plugins installed` | No plugin has anything to show. They may also be turned off. |
+| `Offline` | The connection was lost while no page was shown. |
+
+When the connection is lost, the last page stays and the header shows `! OFFLINE`.
+
+### Alert banner
+
+A plugin alert covers the bottom bar on Home, Media, and Settings with a banner. On Plugins the bar stays, and the page of that plugin comes to the front.
+
+| Colour | Meaning |
+| --- | --- |
+| Danger, with the agent icon | Something needs you, such as a coding agent waiting for an answer |
+| Warning, with the warning icon | The PC is slow |
+| Good, with the check icon | Something has finished |
+
+In `monochrome` the colours are nearly the same, so look at the icon. Tap the banner to hide it. The same alert does not come back until the display restarts, but a new one does.
+
+An alert can wake the display during scheduled sleep. It goes back to sleep when the alert ends or the connection is lost. While the display is awake for an alert, tap the banner to hide it and let the display sleep again. "Finished" alerts never wake it.
 
 ### Media
 
@@ -53,7 +78,7 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** theme, home layout, value smoothing, reduced motion, brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`), and trend window (`60`/`300` seconds)
+- **Display:** theme, home layout, value smoothing, reduced motion, and brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode or when no telemetry token is configured)
 
@@ -72,10 +97,11 @@ The firmware exposes these local-network endpoints:
 - `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
 - `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
 - `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
+- `POST /api/v2/plugin`: authenticated (`telemetry_token`) plugin page and alert, limited to 4096 bytes
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
 
-The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3 and v4 firmware.
+The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3, v4 and v5 firmware.
 
 Artwork is obtained from Windows SMTC, cropped to 112×112, JPEG-encoded, hashed, and sent only when its hash changes or the device cache is missing it.
 
@@ -98,12 +124,25 @@ Both fields are optional parts of the `media` section. The protocol version is s
 
 `SPECTRUM` = 12 goes from the app to the display with sequence 0 and exactly 32 bytes, one level (0–255) per band, lowest band first. The display never answers it with ACK or NACK, even before authentication or when the length is wrong. It fades the spectrum out after 500 ms without frames. A damaged frame gets no answer either, but it still counts in `serial_crc_errors`. There is no HTTP equivalent.
 
+### Plugin messages (USB type 13 and HTTP)
+
+`PLUGIN` = 13 over USB and `POST /api/v2/plugin` over Wi-Fi carry the same JSON: one page and one alert, either of which can be `null`. Unlike the spectrum, every message is answered. The display draws what it gets. Rotation, permissions, and the choice of alert are up to the app. See the [plugin format](plugins/format.md) for the fields.
+
+While the display has no plugin content for the current connection, its replies to telemetry include `"plugin_sync": true`, and the app sends the latest message again.
+
+`trend_seconds` in the display settings is left over from the removed Trends page. The firmware still accepts, saves, and reports it so that older apps keep working. It changes nothing on the screen.
+
 ### Capabilities and compatibility
 
-Firmware 4.0.0 adds three entries to `capabilities` in `/status`: `media_lyrics`, `media_accent`, and `audio_spectrum`. The app sends frame 12 only when `/status` in the current USB session lists `audio_spectrum`, so older firmware never receives it.
+Firmware 5.0.0 adds `plugin_pages` to `capabilities` in `/status` and removes `extended_trends`. The app sends plugin messages only to a display that lists `plugin_pages`.
 
-- **4.0.0 app with 3.0.1 firmware:** the firmware ignores the new telemetry fields and has no lyrics view.
-- **3.0.1 app with 4.0.0 firmware:** the lyrics view shows `Enable lyrics in Sources`, the page keeps the theme colours, and there is no spectrum.
+- **5.0.0 app with older firmware:** the display gets no plugin messages. Everything else works as before.
+- **Older app with 5.0.0 firmware:** the Plugins page shows `Use the latest Windows app`.
+
+Firmware 4.0.0 added three entries to `capabilities` in `/status`: `media_lyrics`, `media_accent`, and `audio_spectrum`. The app sends frame 12 only when `/status` in the current USB session lists `audio_spectrum`, so older firmware never receives it.
+
+- **4.0.0 or newer app with 3.0.1 firmware:** the firmware ignores the new telemetry fields and has no lyrics view.
+- **3.0.1 app with 4.0.0 or newer firmware:** the lyrics view shows `Enable lyrics in Sources`, the page keeps the theme colours, and there is no spectrum.
 
 ## Fonts
 

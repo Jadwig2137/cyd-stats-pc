@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "exchange-rate",
+  "name": "Exchange rate",
+  "author": "CYD Stats example",
+  "version": "1.0.0",
+  "permissions": { "hosts": ["api.frankfurter.dev"] },
+  "settings": [
+    { "key": "base", "label": "From currency", "type": "text", "default": "EUR" },
+    { "key": "quote", "label": "To currency", "type": "text", "default": "USD" }
+  ]
+}

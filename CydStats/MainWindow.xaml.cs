@@ -138,7 +138,7 @@ public partial class MainWindow : Window
         Connection.Text = "Sender off";
         Toggle.Content = "Start sender";
         Dot.Fill = Muted;
-        Tray.ToolTipText = "CYD Stats v4";
+        Tray.ToolTipText = "CYD Stats v5";
     }
     async Task Stop()
     {
