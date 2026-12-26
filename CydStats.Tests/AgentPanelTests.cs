@@ -64,15 +64,17 @@ public sealed partial class PluginPageTests
         int asked = prompts.Count;
         await Press("Connect Claude Code");
         Assert.Contains("already connected", Result);
+        await Press("Connect OpenCode");
         await Press("Disconnect Claude Code");
+        Assert.Contains("The backup contains the old key.", Text(prompts[^1]));
+        Assert.Equal(token, AgentToken.LoadOrCreate(TokenFile)); // OpenCode still uses it.
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(UserSettings), JsonNode.Parse(File.ReadAllText(ClaudeFile))));
         await Press("Disconnect Claude Code");
         Assert.Contains("is not connected", Result);
-        Assert.Equal(asked + 1, prompts.Count);
+        Assert.Equal(asked + 2, prompts.Count);
 
-        await Press("Connect OpenCode");
-        Assert.Contains(OpenCodeFile, Text(prompts[^1]));
-        Assert.Contains("nothing to back up", Text(prompts[^1]));
+        Assert.Contains(OpenCodeFile, Text(prompts[asked]));
+        Assert.Contains("nothing to back up", Text(prompts[asked]));
         Assert.Contains(token, File.ReadAllText(OpenCodeFile));
         await Press("Disconnect OpenCode");
         question = Text(prompts[^1]);
@@ -83,9 +85,14 @@ public sealed partial class PluginPageTests
         backup = Assert.Single(Backups(OpenCodeFolder));
         Assert.Contains(token, File.ReadAllText(backup));
         Assert.Contains($"Removed {OpenCodeFile}. The backup is {backup}.", Result);
+        string fresh = AgentToken.LoadOrCreate(TokenFile);
+        Assert.NotEqual(token, fresh);
+        await Press("Connect OpenCode");
+        Assert.Contains(fresh, File.ReadAllText(OpenCodeFile));
 
         string said = Words(Page) + Private<TextBox>("logBox").Text + string.Concat(prompts.Select(Text)) + File.ReadAllText(TokenFile);
         Assert.DoesNotContain(token, said);
+        Assert.DoesNotContain(fresh, said);
         await Press("Details");
         typeof(MainWindow).GetMethod("Open", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(window, ["Plugins"]);

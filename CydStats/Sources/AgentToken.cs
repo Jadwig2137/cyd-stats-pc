@@ -10,6 +10,12 @@ internal static class AgentToken
     public static string LoadOrCreate(string path)
     {
         if (File.Exists(path) && Read(path) is { } saved) return saved;
+        return Create(path);
+    }
+
+    // Replaces an earlier key.
+    public static string Create(string path)
+    {
         string token = AgentEventReceiver.CreateToken();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

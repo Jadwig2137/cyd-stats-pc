@@ -100,7 +100,7 @@ public partial class MainWindow
                 var edit = await Task.Run(tool.PreviewDisconnect);
                 if (!edit.HasChanges) return $"{tool.Name} is not connected. Nothing was changed.";
                 if (!window.Ask(AgentText.Disconnect(tool, edit)) || window.quitting) return "Nothing was changed.";
-                return AgentText.Done(tool, edit, await Task.Run(edit.Apply), false);
+                return AgentText.Done(tool, edit, await agents.DisconnectAsync(edit), false);
             });
             Refresh();
         }

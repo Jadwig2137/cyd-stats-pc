@@ -100,6 +100,28 @@ public sealed class AgentService : IAsyncDisposable
     internal Task<AgentEdit> PreviewConnectAsync(AgentConnection connection) =>
         WithToken(key => connection.PreviewConnect(Address, key));
 
+    // The backup keeps the old key, so that key ends with the last connection. Returns the path of the backup.
+    internal Task<string?> DisconnectAsync(AgentEdit edit) => Task.Run(async () =>
+    {
+        string? backup = edit.Apply();
+        await single.WaitAsync();
+        try
+        {
+            if (Connections.Any(connection => connection.MayHoldKey)) return backup;
+            try { token = AgentToken.Create(tokenFile); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException("Disconnected, but Windows could not save a new key, so the key in the backup still works. " +
+                    "To try again, choose Connect and then Disconnect.", ex);
+            }
+            try { await Stop(); }
+            catch (Exception) { } // The old receiver is gone anyway, and Update reports a port that stays taken.
+        }
+        finally { single.Release(); }
+        await Update();
+        return backup;
+    });
+
     Task<T> WithToken<T>(Func<string, T> work) => Task.Run(async () =>
     {
         string key;

@@ -28,6 +28,7 @@ internal static class AgentText
             [
                 tool.OwnFile ? $"The file is moved to a backup in the same folder, named {Path.GetFileName(edit.File)}.cydstats-<random>.bak."
                     : "The current file is first copied to a backup in the same folder.",
+                "The backup contains the old key. Once neither tool is connected, CYD Stats makes a new key and the old one stops working.",
                 "To undo, choose Connect here."
             ])
         ], []);

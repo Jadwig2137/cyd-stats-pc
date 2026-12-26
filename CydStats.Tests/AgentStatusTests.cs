@@ -316,6 +316,31 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
     }
 
     [Fact]
+    public async Task OldKeyStopsWorkingAfterTheLastDisconnect()
+    {
+        var claude = agents.Connections[0];
+        string folder = Path.Combine(root, "claude"), old = AgentToken.LoadOrCreate(TokenFile);
+        Directory.CreateDirectory(folder);
+        await Task.Run((await agents.PreviewConnectAsync(claude)).Apply);
+        var disconnect = claude.PreviewDisconnect();
+        using (File.Open(TokenFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Contains("the key in the backup still works",
+                (await Assert.ThrowsAsync<IOException>(() => agents.DisconnectAsync(disconnect))).Message);
+        await OpenCode("a", "working", "demo");
+
+        await Task.Run((await agents.PreviewConnectAsync(claude)).Apply);
+        string backup = (await agents.DisconnectAsync(claude.PreviewDisconnect()))!;
+        Assert.Contains(old, File.ReadAllText(backup));
+        Assert.Equal("", agents.Error);
+        using var request = new HttpRequestMessage(HttpMethod.Post, agents.Address) { Content = new StringContent("{}") };
+        request.Headers.Authorization = new("Bearer", old);
+        using var reply = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, reply.StatusCode);
+        await OpenCode("a", "working", "demo"); // Sends the new key.
+        await Expect("demo=Working", "");
+    }
+
+    [Fact]
     public async Task TokenIsCreatedOnceAndProtected()
     {
         string token = AgentToken.LoadOrCreate(TokenFile);

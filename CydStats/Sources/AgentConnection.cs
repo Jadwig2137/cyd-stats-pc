@@ -47,6 +47,17 @@ internal abstract class AgentConnection(string folder)
         catch (Exception ex) { return new(AgentLinkState.Problem, ex.Message); }
     }
 
+    // Also true when the file cannot be read, because it may still hold the key.
+    public bool MayHoldKey
+    {
+        get
+        {
+            if (!Directory.Exists(folder)) return false;
+            try { return Disconnect().HasChanges; }
+            catch (Exception) { return true; }
+        }
+    }
+
     string NotFound => $"{Name} was not found. Start it once on this PC and try again. Expected folder: {folder}";
 
     void RequireFolder()
