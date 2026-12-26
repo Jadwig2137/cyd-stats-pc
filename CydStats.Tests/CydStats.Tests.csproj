@@ -9,5 +9,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
     <ProjectReference Include="../CydStats/CydStats.csproj" />
     <None Include="../config/settings.example.json" Link="example.json" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="../tests/fixtures/plugins/*-manifest.json" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

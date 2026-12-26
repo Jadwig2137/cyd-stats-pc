@@ -4,7 +4,7 @@
 
 Verified on Windows, without a board and without starting the app window by hand:
 
-- Full C# suite: **570 passed**. It includes the exchange rate sample and the example from the author guide, installed from files and run in the real helper process with a fake web server.
+- Full C# suite: **748 passed**. It includes the plugin package tests, the exchange rate sample and the example from the author guide, installed from files and run in the real helper process with a fake web server.
 - Python host and firmware source tests: **124 passed**.
 - Firmware host tests: **8 of 8 passed** (`alert_banner`, `lyrics_window`, `playback_clock`, `plugin_http`, `plugin_page`, `spectrum_bars`, `text_fit`, `touch_gate`).
 - Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
@@ -13,8 +13,9 @@ Verified on Windows, without a board and without starting the app window by hand
   - `firmware.bin`: 1,379,408 bytes; SHA-256 `1ABDE6994B1D85C34DDA9A0FD41E0A23946E98B6DCAB6FEFB04E8E4EF6B45E06`.
 - Author guide: its steps were followed once through the plugin code, without the app window. The folder and the `.cydplugin` file made with its PowerShell commands both installed and ran.
 - Exchange rate sample against the live Frankfurter service: it showed the current rate and a chart of 24 values.
+- OpenCode adapter tests: **8 passed** with Node 24 and with Bun.
 
-Not run: `publish.ps1` with its self-test, and the separate plugin package tests in `CydStats/Plugins/Package/.tests`, which are not part of the solution.
+Not run: `publish.ps1` with its self-test.
 
 **PENDING** on a real board. None of these has a result yet:
 
