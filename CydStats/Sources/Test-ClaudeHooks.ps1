@@ -128,26 +128,45 @@ Check(before.SequenceEqual(File.ReadAllBytes(recovered)) && !File.Exists(abandon
     File.ReadAllText(unrelated) == "keep" && File.ReadAllText(otherSettings) == "keep",
     "retry removes interrupted staging for this file and backs up the original");
 
+var odd = JsonNode.Parse("""
+    {"before":true,"hooks":{
+        "Stop":[
+            {"matcher":{"future":"selector"},"hooks":[
+                {"type":"future","option":{"z":1,"a":2}}, {},
+                {"type":"prompt","prompt":"","continueOnBlock":"false"},
+                {"type":"agent","prompt":""},
+                {"type":"http","headers":{"Bad Header":"first\nsecond"},"allowedEnvVars":[""]},
+                {"type":"command","command":"example","shell":"future-shell"}
+            ],"extra":null},
+            {"hooks":[],"after":["keep",7]}
+        ],
+        "Notification":null,"FutureEvent":{"opaque":[null,0]}},
+        "after":{"z":1,"a":2}}
+    """)!.AsObject();
+File.WriteAllText(path, odd.ToJsonString());
+before = File.ReadAllBytes(path);
+var oddConnect = ClaudeHooks.PreviewConnect(path, address, token, ["Stop"]).Apply()!;
+Check(before.SequenceEqual(File.ReadAllBytes(oddConnect)), "connect backs up opaque hook data");
+var connected = Load();
+var groupsWithOwned = connected["hooks"]!["Stop"]!.AsArray();
+var owned = groupsWithOwned[2]!["hooks"]![0]!.DeepClone();
+groupsWithOwned.RemoveAt(2);
+Check(connected.ToJsonString() == odd.ToJsonString(), "connect preserves opaque data and its order");
+groupsWithOwned[0]!["hooks"]!.AsArray().Insert(1, owned);
+File.WriteAllText(path, connected.ToJsonString());
+before = File.ReadAllBytes(path);
+var oddDisconnect = ClaudeHooks.PreviewDisconnect(path, ["Stop"]).Apply()!;
+Check(before.SequenceEqual(File.ReadAllBytes(oddDisconnect)) && Load().ToJsonString() == odd.ToJsonString(),
+    "disconnect removes only the owned hook from an opaque group and preserves order");
+
 var backups = Directory.GetFiles(args[0], "*.bak").Length;
 foreach (var malformed in new[]
 {
-    "", "{", "[]", """{"hooks":null}""", """{"hooks":{"Stop":[{}]}}""",
-    """{"hooks":{"Stop":[{"hooks":[0]}]}}""", """{"env":{"DUP":"a","DUP":"b"}}""",
-    SettingsWith("""{"type":"http"}"""),
-    SettingsWith("""{"type":"http","url":"not a URL"}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","headers":[]}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Authorization":42}}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Bad Header":"value"}}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Example":"first\nsecond"}}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Example":"first\rsecond"}}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Example":"first\u0000second"}}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","allowedEnvVars":[false]}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","timeout":"2"}"""),
-    SettingsWith("""{"type":"http","url":"https://example.test","onFailure":"invalid"}"""),
-    SettingsWith("""{"type":"command","args":[]}"""), SettingsWith("""{"type":"mcp_tool","server":"example"}"""),
-    SettingsWith("""{"type":"agent"}"""), SettingsWith("""{"type":"prompt","prompt":42}"""),
-    SettingsWith("""{"type":"prompt","prompt":"example","continueOnBlock":"false"}"""),
-    SettingsWith("""{"type":"unknown"}""")
+    "", "{", "[]", """{"hooks":null}""", """{"hooks":[]}""",
+    """{"hooks":{"Stop":null}}""", """{"hooks":{"Stop":{}}}""",
+    """{"hooks":{"Stop":[null]}}""", """{"hooks":{"Stop":[{}]}}""",
+    """{"hooks":{"Stop":[{"hooks":{}}]}}""", """{"hooks":{"Stop":[{"hooks":[0]}]}}""",
+    """{"env":{"DUP":"a","DUP":"b"}}""", """{"hooks":{"FutureEvent":{"DUP":1,"DUP":2}}}"""
 })
 {
     RejectMalformed(Encoding.UTF8.GetBytes(malformed));
@@ -184,7 +203,6 @@ void ChangeMarkerCase()
     headers["x-cyd-stats-hook"] = marker;
     File.WriteAllText(path, config.ToJsonString());
 }
-static string SettingsWith(string handler) => "{\"hooks\":{\"Stop\":[{\"hooks\":[" + handler + "]}]}}";
 static void Check(bool success, string scenario)
 {
     if (!success) throw new Exception(scenario);

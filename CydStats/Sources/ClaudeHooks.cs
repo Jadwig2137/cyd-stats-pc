@@ -46,7 +46,7 @@ public static class ClaudeHooks
 
         var path = Path.GetFullPath(settingsPath);
         var original = Read(path);
-        var settings = Parse(original);
+        var settings = Parse(original, selected);
         var hooks = (JsonObject?)settings["hooks"];
         if (hooks is null && handler is not null)
             settings["hooks"] = hooks = new JsonObject();
@@ -107,7 +107,7 @@ public static class ClaudeHooks
         return true;
     }
 
-    static JsonObject Parse(byte[]? original)
+    static JsonObject Parse(byte[]? original, string[] selected)
     {
         if (original is null)
             return new JsonObject();
@@ -124,13 +124,15 @@ public static class ClaudeHooks
                 return settings;
             if (settings["hooks"] is not JsonObject hooks)
                 throw new InvalidDataException("Claude Code hooks must be a JSON object.");
-            foreach (var entry in hooks)
+            // Only check the containers we edit. Other hook data belongs to Claude Code.
+            foreach (var name in selected)
             {
-                if (entry.Value is not JsonArray groups ||
+                if (!hooks.TryGetPropertyValue(name, out var entry))
+                    continue;
+                if (entry is not JsonArray groups ||
                     groups.Any(item => item is not JsonObject group ||
-                        group.ContainsKey("matcher") && Text(group["matcher"]) is null ||
                         group["hooks"] is not JsonArray handlers ||
-                        handlers.Any(h => h is not JsonObject hook || !ValidHandler(hook))))
+                        handlers.Any(h => h is not JsonObject)))
                     throw new InvalidDataException("A Claude Code hook has an invalid structure.");
             }
             return settings;
@@ -144,49 +146,6 @@ public static class ClaudeHooks
             throw new InvalidDataException("Claude Code settings must use valid UTF-8.");
         }
     }
-
-    static bool ValidHandler(JsonObject hook)
-    {
-        if (hook.ContainsKey("if") && Text(hook["if"]) is null ||
-            hook.ContainsKey("statusMessage") && Text(hook["statusMessage"]) is null ||
-            !OptionalBoolean(hook, "once") ||
-            hook.ContainsKey("timeout") && (hook["timeout"] is not JsonValue timeout ||
-                !timeout.TryGetValue<double>(out var seconds) || !double.IsFinite(seconds) || seconds <= 0))
-            return false;
-
-        return Text(hook["type"]) switch
-        {
-            "http" => Uri.TryCreate(Text(hook["url"]), UriKind.Absolute, out var url) &&
-                url.Scheme is "http" or "https" &&
-                (!hook.ContainsKey("headers") || hook["headers"] is JsonObject headers &&
-                    headers.All(h => ValidHeader(h.Key, Text(h.Value)))) &&
-                OptionalStrings(hook, "allowedEnvVars") && ValidFailureMode(hook),
-            "command" => !string.IsNullOrWhiteSpace(Text(hook["command"])) &&
-                OptionalStrings(hook, "args") && OptionalBoolean(hook, "async") &&
-                OptionalBoolean(hook, "asyncRewake") && ValidFailureMode(hook) &&
-                (!hook.ContainsKey("shell") || Text(hook["shell"]) is "bash" or "powershell"),
-            "mcp_tool" => !string.IsNullOrWhiteSpace(Text(hook["server"])) &&
-                !string.IsNullOrWhiteSpace(Text(hook["tool"])) &&
-                (!hook.ContainsKey("input") || hook["input"] is JsonObject) && ValidFailureMode(hook),
-            "prompt" or "agent" => Text(hook["prompt"]) is not null &&
-                (!hook.ContainsKey("model") || Text(hook["model"]) is not null) &&
-                (Text(hook["type"]) != "prompt" || OptionalBoolean(hook, "continueOnBlock")),
-            _ => false
-        };
-    }
-
-    static bool ValidHeader(string name, string? value) =>
-        name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c)) &&
-        value is not null && value.All(c => c is '\t' or (>= ' ' and <= '~') or (>= '\u0080' and <= '\u00ff'));
-
-    static bool OptionalStrings(JsonObject hook, string name) =>
-        !hook.ContainsKey(name) || hook[name] is JsonArray values && values.All(v => Text(v) is not null);
-
-    static bool OptionalBoolean(JsonObject hook, string name) =>
-        !hook.ContainsKey(name) || hook[name] is JsonValue value && value.TryGetValue<bool>(out _);
-
-    static bool ValidFailureMode(JsonObject hook) =>
-        !hook.ContainsKey("onFailure") || Text(hook["onFailure"]) is "continue" or "block";
 
     static string? Text(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
