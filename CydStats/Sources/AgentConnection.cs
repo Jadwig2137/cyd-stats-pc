@@ -76,7 +76,7 @@ internal sealed class ClaudeConnection(string folder) : AgentConnection(folder)
 
     public override IReadOnlyList<string> Sent =>
         ["Claude Code sends whole events, which can include prompts and tool contents, but only to CYD Stats on this PC. " +
-            "CYD Stats keeps the session number, project folder name, status and time, and drops the rest at once."];
+            "CYD Stats keeps the session and subagent numbers, project folder name, status and time, and drops the rest at once."];
 
     protected override AgentEdit Connect(string address, string token) =>
         Wrap(ClaudeHooks.PreviewConnect(SettingsPath, address, token, Events));

@@ -3,7 +3,8 @@ using System.Text.Json;
 
 namespace CydStats;
 
-internal sealed record AgentEventInput(string Session, string Project, string Status, bool Subagent, long? Revision)
+// Subagent is null for the main session. Claude Code names its subagents, OpenCode gives each its own session.
+internal sealed record AgentEventInput(string Session, string Project, string Status, string? Subagent, long? Revision)
 {
     static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
@@ -42,18 +43,19 @@ internal sealed record AgentEventInput(string Session, string Project, string St
             !root.TryGetProperty("revision", out var value) || value.ValueKind != JsonValueKind.Number ||
             !value.TryGetInt64(out long revision) || revision is < 0 or > 9_007_199_254_740_991)
             throw new JsonException();
-        return new AgentEventInput(session, project!, status, subagent, revision);
+        return new AgentEventInput(session, project!, status, subagent ? "child" : null, revision);
     }
 
     static AgentEventInput? Native(JsonElement root)
     {
         var status = Text(root, "hook_event_name", 64) switch
         {
-            "PermissionRequest" or "Notification" => "needs_you",
-            "UserPromptSubmit" => "working",
+            "PermissionRequest" => "needs_you",
+            "Notification" => AgentStateTracker.Reminder,
+            "UserPromptSubmit" or "PostToolUse" or "PostToolUseFailure" => "working",
             "Stop" => "finished",
             "StopFailure" => "failed",
-            "PostToolUse" or "PostToolUseFailure" or "Interrupt" or "SessionEnd" => "clear",
+            "Interrupt" or "SessionEnd" => "clear",
             _ => null
         };
         var session = Text(root, "session_id", 128);
@@ -62,8 +64,10 @@ internal sealed record AgentEventInput(string Session, string Project, string St
         if (status is null || session is null || !Basename(project) ||
             project is { Length: 2 } && project[1] == ':' && char.IsAsciiLetter(project[0]))
             return null;
-        bool subagent = root.TryGetProperty("agent_id", out var agent) &&
-            agent.ValueKind == JsonValueKind.String && agent.GetString() is { Length: > 0 };
+        // An odd id must not make a subagent look like the main session.
+        string? subagent = root.TryGetProperty("agent_id", out var agent) &&
+            agent.ValueKind == JsonValueKind.String && agent.GetString() is { Length: > 0 }
+            ? Text(root, "agent_id", 256) ?? "unknown" : null;
         return new AgentEventInput(session, project!, status, subagent, null);
     }
 

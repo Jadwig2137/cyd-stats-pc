@@ -4,10 +4,20 @@ public sealed record AgentState(string Project, string Status, long Time, int Sl
 
 public sealed class AgentStateTracker(TimeProvider? clock = null)
 {
+    // Claude Code repeats an open request as a notification, which does not say whose request it is.
+    internal const string Reminder = "reminder";
     const int Capacity = 64;
 
     readonly record struct Key(bool OpenCode, string Session);
-    sealed record Entry(AgentState State, long Received, long? Revision);
+    sealed record Entry(AgentState State, long Received, long? Revision, ClaudeSession? Claude = null);
+
+    // What the main session does, kept apart from requests of its subagents.
+    sealed class ClaudeSession
+    {
+        public string? Status;
+        public long Time, Received;
+        public readonly HashSet<string> Waiting = new(StringComparer.Ordinal);
+    }
 
     readonly object gate = new();
     readonly Dictionary<Key, Entry> active = [];
@@ -41,7 +51,7 @@ public sealed class AgentStateTracker(TimeProvider? clock = null)
 
     long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
 
-    internal bool Accept(string session, string project, string status, bool subagent, long? revision)
+    internal bool Accept(string session, string project, string status, string? subagent, long? revision)
     {
         lock (gate)
         {
@@ -49,21 +59,25 @@ public sealed class AgentStateTracker(TimeProvider? clock = null)
             if (revision > now + 60_000)
                 return false;
             Expire(now);
-            var key = new Key(revision.HasValue, session);
+            if (revision is null)
+            {
+                AcceptClaude(session, project, status, subagent, now);
+                return true;
+            }
+            var key = new Key(true, session);
             active.TryGetValue(key, out var previous);
             history.TryGetValue(session, out var inactive);
-            if (key.OpenCode && revision <= (previous?.Revision ?? inactive?.Value.Revision))
+            if (revision <= (previous?.Revision ?? inactive?.Value.Revision))
                 return true;
 
-            if (status == "clear" || (subagent && status is "finished" or "failed"))
+            if (status == "clear" || subagent is not null && status is "finished" or "failed")
             {
                 active.Remove(key);
-                if (revision is long cleared)
-                    Remember(session, cleared);
+                Remember(session, revision.Value);
                 return true;
             }
 
-            if (key.OpenCode && inactive is not null)
+            if (inactive is not null)
                 Forget(session, inactive);
             if (previous?.State is { } state && state.Project == project && state.Status == status)
             {
@@ -71,15 +85,58 @@ public sealed class AgentStateTracker(TimeProvider? clock = null)
                 return true;
             }
 
-            if (active.Count == Capacity && previous is null)
-                Remove(active.MinBy(x => (x.Value.Received, x.Value.State.Time)).Key);
-
-            int slot = previous?.State.Slot ?? FirstFreeSlot();
-            lastTime = Math.Max(now, lastTime + 1);
-            active[key] = new Entry(new AgentState(project, status, lastTime, slot), now, revision);
+            int slot = previous?.State.Slot ?? TakeSlot();
+            active[key] = new Entry(new AgentState(project, status, NextTime(now), slot), now, revision);
             return true;
         }
     }
+
+    void AcceptClaude(string session, string project, string status, string? subagent, long now)
+    {
+        var key = new Key(false, session);
+        active.TryGetValue(key, out var previous);
+        if (subagent is null && status == "clear")
+        {
+            active.Remove(key);
+            return;
+        }
+
+        var claude = previous?.Claude ?? new ClaudeSession();
+        if (subagent is not null)
+        {
+            if (status is "needs_you" or Reminder)
+            {
+                if (claude.Waiting.Count < Capacity) claude.Waiting.Add(subagent);
+            }
+            else if (!claude.Waiting.Remove(subagent))
+                return;
+        }
+        else if (status != Reminder || claude.Waiting.Count == 0)
+        {
+            if (status == Reminder) status = "needs_you";
+            // A denied subagent request has no event of its own, so the end of the turn also ends it.
+            if (status is "finished" or "failed") claude.Waiting.Clear();
+            if (claude.Status != status) (claude.Status, claude.Time) = (status, NextTime(now));
+            claude.Received = now;
+        }
+
+        var shown = claude.Waiting.Count > 0 ? "needs_you" : claude.Status;
+        if (shown is null)
+            active.Remove(key);
+        else if (previous?.State.Status == shown)
+            active[key] = previous with { Received = now };
+        else
+        {
+            // Going back to the main session continues its old state, including the time a finished one has left.
+            bool ended = shown is "finished" or "failed";
+            int slot = previous?.State.Slot ?? TakeSlot();
+            // The folder follows every cd of the agent. The first name stays, so the page does not jump between folders.
+            active[key] = new Entry(new AgentState(previous?.State.Project ?? project, shown,
+                shown == claude.Status ? claude.Time : NextTime(now), slot), ended ? claude.Received : now, null, claude);
+        }
+    }
+
+    long NextTime(long now) => lastTime = Math.Max(now, lastTime + 1);
 
     internal void DropNativeNeedsYou()
     {
@@ -98,8 +155,10 @@ public sealed class AgentStateTracker(TimeProvider? clock = null)
             Remove(item.Key);
     }
 
-    int FirstFreeSlot()
+    int TakeSlot()
     {
+        if (active.Count == Capacity)
+            Remove(active.MinBy(x => (x.Value.Received, x.Value.State.Time)).Key);
         var used = active.Values.Select(x => x.State.Slot).ToHashSet();
         return Enumerable.Range(16, Capacity).First(slot => !used.Contains(slot));
     }

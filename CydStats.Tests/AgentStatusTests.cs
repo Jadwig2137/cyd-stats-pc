@@ -141,8 +141,8 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
         {
             await Claude("a", hook, "demo");
             await Expect("demo=Needs you", "needs_you Needs you demo True");
-            await Claude("a", "PostToolUse", "demo"); // Answered.
-            await Expect("No active agents", "");
+            await Claude("a", hook == "Notification" ? "PostToolUseFailure" : "PostToolUse", "demo"); // Answered.
+            await Expect("demo=Working", "");
         }
         await Claude("a", "Stop", "demo");
         await Expect("demo=Finished", "finished Finished demo False");
@@ -172,9 +172,82 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
         await Claude("b", "PermissionRequest", "two", child: "helper");
         await Expect("two=Needs you one=Needs you three=Finished", "needs_you Needs you two True");
         await Claude("b", "PostToolUse", "two", child: "helper");
-        await Expect("one=Needs you three=Finished", "needs_you Needs you one True");
+        await Expect("one=Needs you three=Finished two=Working", "needs_you Needs you one True");
         await OpenCode("child", "working", "one", child: true);
-        await Expect("three=Finished one=Working", "finished Finished three False");
+        await Expect("three=Finished one=Working two=Working", "finished Finished three False");
+    }
+
+    [Fact]
+    public async Task ToolCallsKeepClaudeCodeWorkingWithoutFlicker()
+    {
+        await Claude("a", "UserPromptSubmit", "demo");
+        await OpenCode("b", "working", "other");
+        await Expect("other=Working demo=Working", "");
+        var message = feed.Current(clock.Ms);
+        var states = agents.Tracker.Active();
+        int changes = 0;
+        runner.SnapshotChanged += () => changes++;
+        for (int i = 0; i < 5; i++)
+        {
+            // The agent moves between folders with cd.
+            await Claude("a", i == 2 ? "PostToolUseFailure" : "PostToolUse", i % 2 == 0 ? "demo" : @"demo\src");
+            await Claude("a", "PostToolUse", "demo", child: "helper");
+            await Expect("other=Working demo=Working", "");
+            Assert.Same(message, feed.Current(clock.Ms));
+        }
+        Assert.Equal(0, changes);
+        Assert.Equal(states, agents.Tracker.Active());
+
+        await Claude("a", "Stop", "demo");
+        await Expect("demo=Finished other=Working", "finished Finished demo False");
+        message = feed.Current(clock.Ms);
+        await Claude("a", "PostToolUse", "demo", child: "helper");
+        await Expect("demo=Finished other=Working", "finished Finished demo False");
+        Assert.Same(message, feed.Current(clock.Ms));
+        Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public async Task InterruptDuringToolCallsClears()
+    {
+        await Claude("a", "UserPromptSubmit", "demo");
+        await Claude("a", "PostToolUse", "demo");
+        await Claude("a", "PermissionRequest", "demo", child: "helper");
+        await Claude("a", "Interrupt", "demo");
+        await Expect("No active agents", "");
+        await Claude("a", "PostToolUse", "demo", child: "helper");
+        await Expect("No active agents", "");
+    }
+
+    [Fact]
+    public async Task SubagentRequestsArePendingOnTheirOwn()
+    {
+        const string alert = "needs_you Needs you demo True";
+        await Claude("a", "UserPromptSubmit", "demo");
+        await Claude("a", "PermissionRequest", "demo", child: "one");
+        await Expect("demo=Needs you", alert);
+        var message = feed.Current(clock.Ms);
+        await Claude("a", "PermissionRequest", "demo", child: "two");
+        await Claude("a", "Notification", "demo"); // Repeats an open request.
+        await Claude("a", "PostToolUse", "demo"); // Another tool of the main session.
+        await Claude("a", "PostToolUse", "demo", child: "one");
+        await Expect("demo=Needs you", alert);
+        Assert.Same(message, feed.Current(clock.Ms));
+        await Claude("a", "PostToolUseFailure", "demo", child: "two");
+        await Expect("demo=Working", "");
+
+        await Claude("a", "Stop", "demo");
+        clock.Ms += 200_000;
+        await Claude("a", "PermissionRequest", "demo", child: "late");
+        await Expect("demo=Needs you", alert);
+        await Claude("a", "PostToolUse", "demo", child: "late");
+        await Expect("demo=Finished", "finished Finished demo False");
+        clock.Ms += 100_000; // Five minutes after the stop, not after the answer.
+        await Expect("No active agents", "");
+
+        await Claude("a", "PermissionRequest", "demo", child: "denied");
+        await Claude("a", "Stop", "demo");
+        await Expect("demo=Finished", "finished Finished demo False");
     }
 
     [Fact]
@@ -184,12 +257,12 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
         await Claude("inner", "UserPromptSubmit", "Demo");
         Assert.Equal("Demo=Working", (await Shown()).Page);
         await OpenCode("outer", "needs_you", "demo");
-        await Claude("inner", "PermissionRequest", "demo");
-        await Expect("demo=Needs you", "needs_you Needs you demo True");
+        await Claude("inner", "PermissionRequest", "Demo");
+        await Expect("Demo=Needs you", "needs_you Needs you Demo True");
         await OpenCode("outer", "working", "demo");
-        await Claude("inner", "PostToolUse", "demo");
-        await Expect("demo=Working", "");
-        await Claude("inner", "Stop", "demo");
+        await Claude("inner", "PostToolUse", "Demo");
+        await Expect("Demo=Working", "");
+        await Claude("inner", "Stop", "Demo");
         await OpenCode("outer", "finished", "demo");
         await Expect("demo=Finished", "finished Finished demo False");
     }
