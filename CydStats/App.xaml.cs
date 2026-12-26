@@ -13,6 +13,11 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--plugin-host"])
+        {
+            Shutdown(PluginHost.Run());
+            return;
+        }
         if (e.Args is ["--cpu-reader", var id])
         {
             Shutdown(CpuSource.RunReader(id));
