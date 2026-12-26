@@ -133,11 +133,84 @@ public class PackageTests : IDisposable
     [InlineData(0x00000400)] // Windows reparse point
     [InlineData(0x60000000)] // Unix block device
     [InlineData(0x00000010)] // DOS directory
+    [InlineData(0x00000008)] // DOS volume label
     public void RejectsNonRegularZipEntries(uint attributes)
     {
         WriteZip(("manifest.json", Manifest), ("main.js", Script));
-        EditZip(bytes => BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(Central(bytes) + 38), attributes));
+        EditZip(bytes =>
+        {
+            int central = Central(bytes);
+            if (attributes == 8) bytes[central + 5] = 0; // MS-DOS creator
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(central + 38), attributes);
+        });
         BadZip();
+    }
+
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(8, true)]
+    [InlineData(9, false)]
+    [InlineData(9, true)]
+    public void RequiresExactlyOneCompleteCompressedStream(int method, bool trailingBytes)
+    {
+        WriteZip(CompressionLevel.NoCompression, ("manifest.json", Manifest), ("main.js", Script));
+        var storedZip = File.ReadAllBytes(Archive);
+        var storedBlock = new byte[5 + Script.Length];
+        storedBlock[0] = 1; // Final stored DEFLATE block.
+        BinaryPrimitives.WriteUInt16LittleEndian(storedBlock.AsSpan(1), (ushort)Script.Length);
+        BinaryPrimitives.WriteUInt16LittleEndian(storedBlock.AsSpan(3), (ushort)~Script.Length);
+        Script.CopyTo(storedBlock, 5);
+        ReplacePackedScript(storedZip, method, storedBlock);
+        Assert.Equal(Encoding.UTF8.GetString(Script), PluginPackage.ReadArchive(Archive).Source);
+        storedBlock[0] = 0;
+        ReplacePackedScript(storedZip, method, [.. storedBlock, 1, 0, 0, 0xff, 0xff]); // Empty final block.
+        Assert.Equal(Encoding.UTF8.GetString(Script), PluginPackage.ReadArchive(Archive).Source);
+
+        if (trailingBytes)
+        {
+            storedBlock[0] = 1;
+            ReplacePackedScript(storedZip, method, [.. storedBlock, 0x11, 0x22, 0x33, 0x44]);
+        }
+        else
+            ReplacePackedScript(storedZip, method, storedBlock);
+        BadZip();
+    }
+
+    [Fact]
+    public void ReadsFixedDeflate64WithAnExtendedLength()
+    {
+        byte[] script = Encoding.UTF8.GetBytes(new string('a', 19));
+        WriteZip(CompressionLevel.NoCompression, ("manifest.json", Manifest), ("main.js", script));
+        // A fixed tree, one literal and a distance-one copy of length 18 (code 285).
+        ReplacePackedScript(File.ReadAllBytes(Archive), 9, Convert.FromHexString("4b1c7d000000"));
+        Assert.Equal(Encoding.UTF8.GetString(script), PluginPackage.ReadArchive(Archive).Source);
+    }
+
+    [Fact]
+    public void ReadsDynamicDeflateAtTheExpandedSizeLimit()
+    {
+        var script = "//" + new string('x', 49998);
+        WriteZip(CompressionLevel.NoCompression, ("manifest.json", Manifest), ("main.js", Encoding.UTF8.GetBytes(script)));
+        // Raw zlib DEFLATE of the same script, with a dynamic Huffman tree.
+        var packed = Convert.FromHexString("edc1010900000002a049dd6b7e3f424d0a" + new string('0', 94) + "c09101");
+        ReplacePackedScript(File.ReadAllBytes(Archive), 8, packed);
+        Assert.Equal(script, PluginPackage.ReadArchive(Archive).Source);
+    }
+
+    void ReplacePackedScript(byte[] original, int method, byte[] packed)
+    {
+        int central = Central(original);
+        int main = central + 46 + "manifest.json".Length;
+        int local = Read32(original, main + 42);
+        int start = local + 30 + "main.js".Length;
+        byte[] zip = [.. original[..start], .. packed, .. original[central..]];
+        int delta = start + packed.Length - central;
+        BinaryPrimitives.WriteUInt16LittleEndian(zip.AsSpan(local + 8), (ushort)method);
+        BinaryPrimitives.WriteUInt16LittleEndian(zip.AsSpan(main + delta + 10), (ushort)method);
+        Write32(zip, local + 18, packed.Length);
+        Write32(zip, main + delta + 20, packed.Length);
+        Write32(zip, zip.Length - 6, central + delta);
+        File.WriteAllBytes(Archive, zip);
     }
 
     [Theory]

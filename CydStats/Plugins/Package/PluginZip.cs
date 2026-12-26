@@ -6,6 +6,7 @@ namespace CydStats.Plugins;
 
 sealed class PluginZip(byte[] bytes)
 {
+    const uint NonRegularAttributes = 0x458; // Volume label, directory, device or reparse point.
     record Entry(string Name, int Local, int Packed, int Size, uint Crc, int Flags, int Method);
 
     public static (byte[] Manifest, byte[] Script) Read(byte[] bytes)
@@ -39,7 +40,7 @@ sealed class PluginZip(byte[] bytes)
             int nameLength = U16(at + 28), extraLength = U16(at + 30), commentLength = U16(at + 32);
             string name = Name(at + 46, nameLength);
             uint attributes = U32(at + 38);
-            Require((attributes & 0x450) == 0 && RegularMode((int)(attributes >> 16)));
+            Require((attributes & NonRegularAttributes) == 0 && RegularMode((int)(attributes >> 16)));
             var zip64 = CheckExtras(at + 46 + nameLength, extraLength, name);
             int size = Extended(U32(at + 24), ref zip64);
             int packed = Extended(U32(at + 20), ref zip64);
@@ -95,13 +96,18 @@ sealed class PluginZip(byte[] bytes)
         int localSize = Extended(U32(at + 22), ref zip64);
         int localPacked = Extended(U32(at + 18), ref zip64);
         uint localCrc = U32(at + 14);
-        int dataEnd = at + 30 + nameLength + extraLength + entry.Packed;
+        int dataStart = at + 30 + nameLength + extraLength;
+        int dataEnd = dataStart + entry.Packed;
         if ((entry.Flags & 8) == 0)
-        {
             Require(localSize == entry.Size && localPacked == entry.Packed && localCrc == entry.Crc && dataEnd == end);
-            return;
-        }
+        else
+            CheckDescriptor(entry, dataEnd, end, localSize, localPacked, localCrc);
 
+        if (entry.Method != 0) PluginDeflate.Validate(Part(dataStart, entry.Packed), entry.Size, entry.Method == 9);
+    }
+
+    void CheckDescriptor(Entry entry, int dataEnd, int end, int localSize, int localPacked, uint localCrc)
+    {
         Require((localSize == 0 || localSize == entry.Size) && (localPacked == 0 || localPacked == entry.Packed) &&
             (localCrc == 0 || localCrc == entry.Crc));
         int descriptor = end - dataEnd;
