@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     Sender? runningSender;
     readonly CpuSource temperatures;
     readonly PluginService plugins;
+    readonly ProgramSource programs = new();
     readonly string settingsFile;
     bool busy, closed, quitting, settingsNotBackedUp;
     readonly CancellationTokenSource lifetime = new();
@@ -25,7 +26,7 @@ public partial class MainWindow : Window
     public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null)
     {
         this.agents = agents ?? (plugins == null ? CreateAgents() : null);
-        this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker };
+        this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker, Programs = programs.Read };
         this.settingsFile = settingsFile ?? Store.FileName;
         temperatures = new CpuSource(Log);
         Ask = ShowPrompt;
@@ -366,6 +367,7 @@ public partial class MainWindow : Window
         await Stop();
         // Lets a change in progress finish, but a stuck script must not hold up closing. The helper ends with the app.
         var ending = Task.WhenAll(plugins.DisposeAsync().AsTask(), agents?.DisposeAsync().AsTask() ?? Task.CompletedTask);
+        programs.Dispose();
         await Task.WhenAny(ending, Task.Delay(2000));
         closed = true;
         Tray.Dispose();
