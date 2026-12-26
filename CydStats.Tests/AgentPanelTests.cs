@@ -43,6 +43,7 @@ public sealed partial class PluginPageTests
         Directory.CreateDirectory(ClaudeFolder);
         Directory.CreateDirectory(OpenCodeFolder);
         File.WriteAllText(ClaudeFile, UserSettings);
+        await agents!.StatusAsync(); // The service creates the key. Two creators at once would leave two keys.
         string token = AgentToken.LoadOrCreate(TokenFile);
 
         answer = false;
