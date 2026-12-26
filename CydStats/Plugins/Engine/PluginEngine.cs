@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using static CydStats.PluginPipe;
 
 namespace CydStats;
@@ -11,6 +12,7 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
     readonly HashSet<string> loaded = [];
     PluginProcess? helper;
     internal int? ProcessId => helper?.Child.Id;
+    internal Func<PluginProcess> Launch { get; init; } = () => new();
 
     // The runner validates and commits both outputs in accept, or throws.
     // On failure it clears output and persists Disabled until manual re-enable.
@@ -26,7 +28,7 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
             {
                 var (source, settings) = scripts.GetScript(id);
                 CheckScript(source, settings);
-                helper ??= new();
+                helper ??= Launch();
                 await Command(id, new { op = "load", id, source, settings });
                 loaded.Add(id);
             }
@@ -37,7 +39,7 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         }
         catch (ScriptFailure ex) { code = ex.Message; }
         catch (TimeoutException) { code = "limit"; }
-        catch (IOException) { code = "host"; }
+        catch (Exception ex) when (ex is IOException or Win32Exception) { code = "host"; }
         catch (Exception) { }
         await Unload(id);
         return failures[id] = new(code, (previous?.Count ?? 0) + 1, now + 30000);
@@ -48,6 +50,9 @@ public sealed class PluginEngine(IPluginScripts scripts, IPluginData data, IPlug
         failures.Remove(id);
         await Unload(id);
     }
+
+    // A configuration change keeps the count and pause of earlier failures.
+    public Task ReloadAsync(string id) => Unload(id);
 
     async Task Unload(string id)
     {
