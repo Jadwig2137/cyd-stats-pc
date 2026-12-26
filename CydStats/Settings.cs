@@ -30,6 +30,7 @@ public sealed class Settings
     public Forecast Weather { get; set; } = new();
     public Sensors Sensors { get; set; } = new();
     public Display Display { get; set; } = new();
+    public Music Music { get; set; } = new();
     public Tokens Security { get; set; } = new();
     public Protocol Protocol { get; set; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -40,10 +41,12 @@ public sealed class Settings
     public void Validate()
     {
         if (Wifi is null || Time is null || Esp32 is null || Connection is null || Weather is null ||
-            Sensors is null || Display is null || Security is null || Protocol is null)
+            Sensors is null || Display is null || Music is null || Security is null || Protocol is null)
             throw new InvalidDataException("A settings section is missing.");
         Connection.Validate(Esp32.Ip);
         Display.Validate();
+        if (Music.LyricsOffsetMs is < -5000 or > 5000)
+            throw new InvalidDataException("The lyrics offset must be between -5000 and 5000 ms.");
         if (Protocol.Version != 2 || Protocol.StaleAfterMs <= 0)
             throw new InvalidDataException("Use protocol 2 with a positive timeout.");
         if (Media != null && (Media.CommandPort is < 1 or > 65535 ||
@@ -108,6 +111,13 @@ public sealed class Sensors
 {
     public bool LhmEnabled { get; set; } = true;
     public string LhmUrl { get; set; } = "http://localhost:8085/data.json";
+}
+public sealed class Music
+{
+    // Off by default because titles are sent to lrclib.net.
+    public bool Lyrics { get; set; }
+    public bool Spectrum { get; set; } = true;
+    public int LyricsOffsetMs { get; set; }
 }
 public sealed class Tokens
 {

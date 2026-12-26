@@ -12,6 +12,9 @@ enum RenderDirty : uint16_t {
   RENDER_MEDIA_ARTWORK = 1 << 5,
   RENDER_MEDIA_PROGRESS = 1 << 6,
   RENDER_SETTINGS = 1 << 7,
+  RENDER_MEDIA_LYRICS = 1 << 8,
+  RENDER_MEDIA_FRAME = 1 << 9,
+  RENDER_MEDIA_SPECTRUM = 1 << 10,
   RENDER_FULL = 1 << 15,
 };
 

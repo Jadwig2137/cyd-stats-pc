@@ -1,0 +1,133 @@
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <string>
+
+#include "lyrics_window.h"
+
+// Not assert(): that disappears when NDEBUG is defined.
+#define CHECK(condition) \
+  do { \
+    if (!(condition)) { \
+      fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #condition); \
+      exit(1); \
+    } \
+  } while (0)
+
+static bool selects(const LyricsWindow &window, float position, int previous, int current, int next) {
+  LyricsSelection shown = window.select(position);
+  return shown.previous == previous && shown.current == current && shown.next == next;
+}
+
+// Every character is 10 px wide, so a 100 px line holds ten of them.
+static std::string wrapped(const char *text) {
+  size_t rest = 0;
+  size_t length = wrapLine(text, 100, [&](size_t bytes) {
+    CHECK(bytes <= strlen(text));
+    int characters = 0;
+    for (size_t index = 0; index < bytes; index++) characters += (text[index] & 0xC0) != 0x80;
+    return characters * 10;
+  }, rest);
+  CHECK(length <= rest && rest <= strlen(text));
+  return std::string(text, length) + "|" + (text + rest);
+}
+
+int main() {
+  {
+    LyricsWindow window;
+    CHECK(window.count() == 0);
+    CHECK(selects(window, 10, -1, -1, -1));
+    CHECK(!strcmp(window.text(-1), ""));
+    CHECK(!strcmp(window.text(0), ""));
+  }
+  {
+    LyricsWindow window;
+    CHECK(window.add(-1.5f, "one"));
+    CHECK(window.add(5, "two"));
+    CHECK(window.add(9.25f, ""));
+    CHECK(window.add(12, "four"));
+    CHECK(window.count() == 4);
+    CHECK(selects(window, -2, -1, -1, 0));  // Before the first line.
+    CHECK(selects(window, NAN, -1, -1, 0));
+    CHECK(selects(window, -1.5f, -1, 0, 1));
+    CHECK(selects(window, 4.99f, -1, 0, 1));
+    CHECK(selects(window, 5, 0, 1, 2));
+    CHECK(selects(window, 10, 1, 2, 3));  // An instrumental break is a line too.
+    CHECK(!strcmp(window.text(2), ""));
+    CHECK(selects(window, 12, 2, 3, -1));
+    CHECK(selects(window, 500, 2, 3, -1));  // After the last line.
+    CHECK(!strcmp(window.text(3), "four"));
+    CHECK(!strcmp(window.text(4), ""));
+    window.clear();
+    CHECK(window.count() == 0);
+    CHECK(!strcmp(window.text(3), ""));
+  }
+  {
+    LyricsWindow window;
+    CHECK(!window.add(-10.5f, "too early"));
+    CHECK(!window.add(604801, "too late"));
+    CHECK(!window.add(NAN, "no time"));
+    CHECK(!window.add(1, nullptr));
+    CHECK(window.add(-10, "a"));
+    CHECK(window.add(3, "b"));
+    CHECK(!window.add(3, "same time"));
+    CHECK(!window.add(2, "backwards"));
+    CHECK(window.add(4, "c"));  // A skipped line does not block the good ones after it.
+    CHECK(window.add(5, "d"));
+    CHECK(window.add(6, "e"));
+    CHECK(window.add(604800, "f"));
+    CHECK(window.count() == 6);
+    CHECK(!window.add(604800, "seventh"));
+    CHECK(window.count() == 6);
+    CHECK(!strcmp(window.text(2), "c"));
+  }
+  {
+    // 180 two-byte characters fit whole, the rest is cut between characters.
+    std::string longLine;
+    for (int index = 0; index < 200; index++) longLine += "\xC5\x82";
+    LyricsWindow window;
+    CHECK(window.add(1, longLine.c_str()));
+    CHECK(strlen(window.text(0)) == 360);
+    CHECK(longLine.compare(0, 360, window.text(0)) == 0);
+    CHECK(window.add(2, std::string(500, 'x').c_str()));
+    CHECK(strlen(window.text(1)) == 180);
+    // Three-byte characters run out of storage first, still between characters.
+    std::string quotes = "x";
+    for (int index = 0; index < 200; index++) quotes += "\xE2\x80\x99";
+    CHECK(window.add(3, quotes.c_str()));
+    CHECK(strlen(window.text(2)) == 358);
+    CHECK(window.add(4, "  a\nb\tc"));  // A line break would move the smooth-font cursor.
+    CHECK(!strcmp(window.text(3), "a b c"));
+  }
+  CHECK(wrapped("") == "|");
+  CHECK(wrapped("short") == "short|");
+  CHECK(wrapped("exactly 10") == "exactly 10|");
+  CHECK(wrapped("exactly ten") == "exactly|ten");
+  CHECK(wrapped("ten chars, then") == "ten chars,|then");  // The space itself may be over the edge.
+  CHECK(wrapped("one two three four five") == "one two|three four five");
+  CHECK(wrapped("one  two    three") == "one  two|three");
+  CHECK(wrapped("extraordinarily long") == "extraordin|arily long");
+  CHECK(wrapped("a extraordinarily") == "a|extraordinarily");
+  // Never split inside a character: eleven two-byte letters give ten and one.
+  CHECK(wrapped("\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82") ==
+        "\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82\xC5\x82|\xC5\x82");
+  {
+    // Not even one character fits: everything is left for the second line.
+    size_t rest = 99;
+    CHECK(wrapLine("wide", 5, [](size_t bytes) { return (int)bytes * 10; }, rest) == 0);
+    CHECK(rest == 0);
+  }
+  {
+    // Measuring stops at the edge, apart from the first check of the whole text.
+    int calls = 0;
+    size_t rest = 0;
+    std::string word(180, 'x');
+    CHECK(wrapLine(word.c_str(), 100, [&](size_t bytes) { calls++; return (int)bytes * 10; }, rest) == 10);
+    CHECK(rest == 10);
+    CHECK(calls == 12);
+  }
+  puts("lyrics_window_test: OK");
+  return 0;
+}

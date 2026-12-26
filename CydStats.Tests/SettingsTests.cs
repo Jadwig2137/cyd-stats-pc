@@ -26,6 +26,33 @@ public class SettingsTests
     }
 
     [Fact]
+    public void MusicHasSafeDefaultsAndLimits()
+    {
+        var old = Wire.Parse<Settings>("{}");
+        old.Validate();
+        Assert.False(old.Music.Lyrics);
+        Assert.True(old.Music.Spectrum);
+        Assert.Equal(0, old.Music.LyricsOffsetMs);
+
+        var file = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "example.json")))!.AsObject();
+        Assert.Equal(["lyrics", "spectrum", "lyrics_offset_ms"], file["music"]!.AsObject().Select(x => x.Key));
+        file.Remove("music");
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, file.ToJsonString());
+            Assert.True(Store.Load(path).Music.Spectrum);
+            File.WriteAllText(path, "{\"music\":null}");
+            Assert.Throws<InvalidDataException>(() => Store.Load(path));
+        }
+        finally { File.Delete(path); }
+
+        foreach (var offset in new[] { -5000, 5000 }) new Settings { Music = { LyricsOffsetMs = offset } }.Validate();
+        foreach (var offset in new[] { -5001, 5001 })
+            Assert.Throws<InvalidDataException>(() => new Settings { Music = { LyricsOffsetMs = offset } }.Validate());
+    }
+
+    [Fact]
     public void SyncOnlyUpdatesDisplayAndRejectsBadWrites()
     {
         var path = Path.GetTempFileName();

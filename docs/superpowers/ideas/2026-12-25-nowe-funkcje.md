@@ -1,6 +1,6 @@
 # Pomysły na nowe funkcje
 
-Propozycje do wyboru. Wybrane dostaną osobny projekt i plan. Nakład to przybliżona wielkość zmiany: **S** jeden moduł, **M** kilka modułów, **L** aplikacja, firmware i protokół.
+Lista na okres po v4 (trybie muzycznym). Propozycje do wyboru, wybrane dostaną osobny projekt i plan. Nakład to przybliżona wielkość zmiany: **S** jeden moduł, **M** kilka modułów, **L** aplikacja, firmware i protokół.
 
 ## Polecane na początek
 
@@ -22,13 +22,17 @@ Ekran sam wybiera widok: **Performance** przy dużym obciążeniu GPU, **Media**
 
 | Funkcja | Co daje | Nakład | Uwagi |
 | --- | --- | --- | --- |
-| Start/stop nadajnika z menu w zasobniku | sterowanie bez otwierania okna | S | tylko aplikacja |
 | Min./maks. sesji na stronie Trends | najwyższa temperatura i obciążenie od startu | S | tylko firmware |
 | Szyfrowanie haseł i tokenów (DPAPI) | sekrety nie leżą jawnym tekstem | M | plik nie da się przenieść na inne konto Windows; potrzebna migracja |
 | Kalibracja dotyku | celny dotyk na egzemplarzach z innym panelem | M | dziś zakres 300–3800 jest wpisany na stałe |
 | Timer skupienia (Pomodoro) na ekranie | odliczanie bez telefonu | M | tylko firmware; potrzebne miejsce w interfejsie |
 | Strona skrótów | przyciski uruchamiające wybrane akcje na PC | L | tylko lista akcji ustawiona w aplikacji, nigdy dowolne polecenia z sieci |
 | Kilka ekranów CYD naraz | np. statystyki na jednym, media na drugim | L | jedna sesja i ustawienia na każde urządzenie |
+| Tryb gry (FPS) | liczba klatek i obciążenie podczas gry | L | aplikacja nie odczytuje dziś FPS; trzeba wybrać źródło i sprawdzić jego uprawnienia |
+| Pilot do pokoju (IR) | sterowanie urządzeniami na podczerwień z ekranu | M | firmware ma już kody i endpointy `/ir/*`; brakuje przycisków na ekranie |
+| Maskotka | postać reagująca na stan komputera | M | tylko firmware; przy `reduced_motion` bez ruchu |
+| Próg alertu temperatury CPU | ostrzeżenie o przegrzaniu procesora | L | dziś próg temperatury ma tylko GPU; nowe pole w `alert_thresholds` |
+| Oryginalne tytuły japońskich utworów | teksty także wtedy, gdy odtwarzacz podaje tytuł w romaji | M | gdy LRCLIB nic nie znajdzie, zapytać japoński katalog Apple o oryginalny zapis i szukać ponownie; tytuł i wykonawca trafiają wtedy też do Apple, więc osobna opcja, domyślnie wyłączona; najpierw sprawdzić, czy katalog znajduje takie utwory |
 
 ## Rekomendacja
-Najpierw poprawki z planu stabilności, potem 2 → 1 → 3. Powiadomienia są najmniejsze i wykorzystują gotowe progi. Obsługa AMD/Intel pomoże największej grupie osób, ale wymaga testów na sprzęcie.
+Po wydaniu v4: 2 → 1 → 3. Powiadomienia są najmniejsze i wykorzystują gotowe progi. Obsługa AMD/Intel pomoże największej grupie osób, ale wymaga testów na sprzęcie.

@@ -45,6 +45,11 @@
       "end": "07:00"
     }
   },
+  "music": {
+    "lyrics": false,
+    "spectrum": true,
+    "lyrics_offset_ms": 0
+  },
   "security": {
     "telemetry_token": "",
     "media_control_token": ""
