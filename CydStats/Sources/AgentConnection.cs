@@ -17,6 +17,8 @@ internal abstract class AgentConnection(string folder)
     public abstract IReadOnlyList<string> Sent { get; }
     // What Connect says about the backup when the file does not exist yet.
     public virtual string NoFile => "There is no such file yet, so there is nothing to back up.";
+    // What Connect warns about, besides the key.
+    public virtual IReadOnlyList<string> Risks => [];
     // Whether Disconnect removes the whole file instead of editing it.
     public virtual bool OwnFile => false;
     protected abstract AgentEdit Connect(string address, string token);
@@ -86,14 +88,21 @@ internal sealed class ClaudeConnection(string folder) : AgentConnection(folder)
     public override IReadOnlyList<string> Added(string address) =>
     [
         "One HTTP hook for each of these events: " + string.Join(", ", Events),
-        $"Each hook sends its event to {address} with a private key, waits at most 2 seconds and never blocks Claude Code",
+        $"Each hook sends its event to {address} with a private key and waits at most 2 seconds. Without an answer Claude Code continues",
         "Notification is limited to requests that wait for you: " + ClaudeHooks.WaitingNotifications.Replace("|", ", "),
         "Your other settings and hooks stay as they are"
     ];
 
     public override IReadOnlyList<string> Sent =>
-        ["Claude Code sends whole events, which can include prompts and tool contents, but only to CYD Stats on this PC. " +
-            "CYD Stats keeps the session and subagent numbers, project folder name, status and time, and drops the rest at once."];
+        ["Claude Code sends each whole event to this address on this PC. It can include prompts and tool contents.",
+            "CYD Stats keeps only the project folder name and status, with session numbers and times to tell them apart. " +
+            "It drops the rest at once and never answers a request for you."];
+
+    // An HTTP hook can answer with a decision: https://code.claude.com/docs/en/hooks
+    public override IReadOnlyList<string> Risks =>
+        ["While CYD Stats is closed or Agent status is off, another program on this PC could use this address instead. " +
+            "It would receive these events, and Claude Code can act on its answer, for example allow a permission request. " +
+            "Choose Disconnect when you do not use this. Do not connect on a PC you share."];
 
     protected override AgentEdit Connect(string address, string token) =>
         Wrap(ClaudeHooks.PreviewConnect(SettingsPath, address, token, Events));

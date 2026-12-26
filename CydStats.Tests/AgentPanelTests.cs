@@ -52,6 +52,12 @@ public sealed partial class PluginPageTests
         string question = Text(prompts[^1]);
         foreach (string part in new[] { "Connect Claude Code?", ClaudeFile, "PermissionRequest", agents!.Address, "backup", "Disconnect" })
             Assert.Contains(part, question);
+        string warning = prompts[^1].Warnings[^1];
+        foreach (string part in new[] { "is closed or Agent status is off", "another program", "act on its answer", "Disconnect", "share" })
+            Assert.Contains(part, warning);
+        Assert.Contains("prompts and tool contents", question);
+        Assert.DoesNotContain("never blocks", question);
+        Assert.DoesNotContain("only to CYD Stats", question);
 
         answer = true;
         await Press("Connect Claude Code");
@@ -75,6 +81,7 @@ public sealed partial class PluginPageTests
 
         Assert.Contains(OpenCodeFile, Text(prompts[asked]));
         Assert.Contains("nothing to back up", Text(prompts[asked]));
+        Assert.Single(prompts[asked].Warnings); // Its plugin ignores what the receiver answers.
         Assert.Contains(token, File.ReadAllText(OpenCodeFile));
         await Press("Disconnect OpenCode");
         question = Text(prompts[^1]);

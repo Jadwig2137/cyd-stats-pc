@@ -16,7 +16,8 @@ internal static class AgentText
                 "To undo, choose Disconnect here. It removes only what CYD Stats added."
             ])
         ],
-        ["The file will contain a private key for this PC. Do not share it or its backups, and do not add them to a repository."]);
+        ["The file will contain a private key for this PC. Do not share it or its backups, and do not add them to a repository.",
+            .. tool.Risks]);
 
     public static PluginPrompt Disconnect(AgentConnection tool, AgentEdit edit) =>
         new($"Disconnect {tool.Name}?", "Disconnect",

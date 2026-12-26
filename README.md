@@ -114,7 +114,7 @@ Urgent alerts can wake the display during scheduled sleep. The built-in plugins 
 
 ### Built-in plugins
 
-- **Agent status** shows the projects in which Claude Code or OpenCode is working, waits for you or has ended. It sees only the project folder name, the status and the time, not your prompts or code.
+- **Agent status** shows the projects in which Claude Code or OpenCode is working, waits for you or has ended. The plugin gets only the project folder name, the status and the time. What the tools send to the app is described below.
 - **What is slowing the PC** shows the programs that use the most CPU, GPU and memory. After more than 30 seconds over an alert limit of the display it raises an alert and names the likely program if one stands out. Then it stays quiet for 10 minutes.
 
 ### Connecting Claude Code and OpenCode
@@ -130,7 +130,9 @@ If the file already exists, the app first copies it to a backup in the same fold
 
 The file and its backups contain a private key for this PC. Do not share them or add them to a repository. Once neither tool is connected after a **Disconnect**, the app makes a new key and the one in old backups stops working.
 
-The tools report to `127.0.0.1:8766`, which other computers cannot reach. Claude Code sends whole events, which can include prompts and tool contents. CYD Stats keeps the session and subagent numbers, folder name, status and time, and drops the rest at once. OpenCode sends only the folder name, session number, status and time. CYD Stats never answers permission requests for you. Both connections are made so that the tools keep working while CYD Stats is closed. The app receives updates only while **Agent status** is on.
+The tools report to `127.0.0.1:8766`, which other computers cannot reach. Claude Code sends whole events, which can include prompts and tool contents. CYD Stats keeps the session and subagent numbers, folder name, status and time, and drops the rest at once. OpenCode sends only the folder name, session number, status and time. CYD Stats never answers permission requests for you. Both tools continue when nothing answers at this address. The app receives updates only while **Agent status** is on.
+
+While CYD Stats is closed or **Agent status** is off, another program on this PC could use this address instead. It would receive what the tools send, including the key and, from Claude Code, whole events. Claude Code can also [act on the answer](https://code.claude.com/docs/en/hooks#http-response-handling), for example allow or deny a permission request. The OpenCode plugin ignores the content of answers. Choose **Disconnect** when you do not use this, and do not connect Claude Code on a PC you share with others.
 
 ### What plugins can and cannot do
 
