@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "page": {
+    "id": "sample",
+    "title": "System",
+    "position": 2,
+    "count": 4,
+    "rows": [
+      {"type":"text","text":"Ready","icon":"check","color":"good"},
+      {"type":"number","label":"CPU","value":"42%","icon":"cpu"},
+      {"type":"progress","label":"Memory","value":70,"icon":"memory","color":"warning"},
+      {"type":"pair","label":"GPU","value":"65 C","icon":"gpu","color":"danger"},
+      {"type":"chart","values":[0,15,50,100,40],"color":"primary"},
+      {"type":"divider","color":"muted"}
+    ]
+  },
+  "alert": {
+    "id": "sample:event1",
+    "level": "needs_you",
+    "title": "Needs you",
+    "detail": "Review the request",
+    "wake": true
+  }
+}

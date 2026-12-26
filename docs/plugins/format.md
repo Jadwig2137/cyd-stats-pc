@@ -1,0 +1,151 @@
+# Plugin format 1
+
+The Windows app owns permissions, rotation and alert selection. A helper runs JavaScript. The display receives only the selected snapshot. Examples for both implementations are in `tests/fixtures/plugins/`. `valid-*` must be accepted and `invalid-*` rejected. All examples are syntactically valid JSON.
+
+## Conventions
+
+Use one UTF-8 JSON object without BOM, comments or trailing data. Keys and enum strings are case-sensitive. Use unique keys. Reject duplicates in packages and helper messages. For the display use the last value if a key repeats, as in ArduinoJson 6. Count all occurrences against input limits. Missing fields are errors unless a default is given. Null is allowed only where specified. No coercion. Integers use decimal integer notation. All numbers are finite. Ranges include both ends. String limits are bytes after JSON decoding. Strings are nonempty, single-line and free of C0 and DEL controls unless specified otherwise. Reject unknown fields except on the display wire and in native hook input, where extra fields are ignored. Depth counts open arrays and objects, including the root.
+
+## Display transport
+
+Keep protocol **2**. Add `plugin_pages` to the `capabilities` string array in USB STATUS and `GET /status`. Remove `extended_trends` but retain `trend_seconds` (60 or 300) in display config and status. Check capabilities anew per connection and transport before sending. With an absent capability, unknown status or older firmware send no plugin messages. Older senders need no changes.
+
+* USB `PLUGIN = 13`: existing v2 framing, CRC, normal request sequence, authenticated HELLO required. Reply ACK on success, NACK `unauthorized` or `invalid plugin` on failure, same sequence. Existing frame size and CRC rejection rules still apply.
+* `POST /api/v2/plugin`, `Content-Type: application/json`, `Authorization: Bearer <telemetry token>`, same authentication as telemetry. Return 200 `{"status":"ok","protocol":2}`, 401 `{"error":"unauthorized"}`, 400 `{"error":"invalid plugin"}` or 413 `{"error":"too large"}` for excess length.
+* Same body both ways: **1..4096 bytes** including whitespace, depth at most 5 and at most 128 object members plus array elements combined, recursively. Reject malformed, oversized, out-of-range or incomplete snapshots atomically. Keep the previous state. No plugin packet updates telemetry freshness, settings or authentication.
+
+### Snapshot
+
+`{"version":2,"page":null,"alert":null}` is the explicit empty snapshot. All three keys are required. `version` is integer 2. Each accepted message replaces both parts. `page:null` clears page content; `alert:null` clears banner and wake override. They work independently, including alerts with no page.
+
+| Page field | Type and meaning |
+| --- | --- |
+| `id` | Plugin id as in the manifest |
+| `title` | String, 48 bytes |
+| `position` | Integer 1..`count`, one-based position in normal order even when pinned |
+| `count` | Integer 1..16, number of enabled plugins with a page |
+| `rows` | Array of 1..8 row objects |
+
+The app runs visible strings through `Media.Text`, trims and checks the decoded byte limits before sending. Reject oversized output; never cut a UTF-8 sequence. Preserve ids verbatim. On the display fit each line to its pixel box with `fitText()`. Keep the `PLUGINS` header at y 0..27. At x 8..311, y 28..51, use 240 px for the page title and 64 px for `position/count`, right aligned. Rows stack at y 52..203, width 304 px, **152 px total** including dividers. Clear remaining space and redraw changed regions only.
+
+Each row has `type` (string up to 24 bytes), optional `color` (`primary` default, `good`, `warning`, `danger`, `muted`) and optional `icon` (absent by default, `cpu`, `gpu`, `memory`, `agent`, `check`, `warning`, `clock`, `music`). Icons are 14×14 px in a 20 px leading column, leaving 284 px; without one use all 304 px. Reject icons on dividers. Apply the theme role to the main text, value, fill, trace or rule and icon. Use theme text for labels.
+
+| `type` | Other required fields | Height | Layout |
+| --- | --- | ---: | --- |
+| `text` | `text`: string ≤96 | 20 | Body 14 px |
+| `number` | `label`: string ≤40, `value`: string ≤20 | 36 | Body label left, hero 30 px value right |
+| `progress` | `label`: string ≤40, `value`: integer 0..100 | 28 | Body label and percent above a 6 px bar |
+| `pair` | `label`: string ≤40, `value`: string ≤56 | 20 | Body label left, body value right |
+| `chart` | `values`: array of 2..24 integers 0..100 | 40 | Line, oldest left, equal spacing, fixed scale 0 bottom to 100 top |
+| `divider` | None | 8 | Centered 1 px horizontal rule |
+
+Split paired text columns evenly. Unknown row types with a valid `type` string consume an array slot but no height; skip the entire row, even if all are unknown (show title only). Reject invalid known rows, unknown icons or colors on known rows, and stacks over 152 px. Scripts may emit only known types.
+
+### Alerts and lifetime
+
+| Alert field | Type and meaning |
+| --- | --- |
+| `id` | String matching `^[a-z0-9][a-z0-9._:-]{0,63}$`, unique per occurrence across plugins |
+| `level` | `needs_you` (danger), `slow` (warning) or `finished` (good) |
+| `title` | String ≤48 bytes |
+| `detail` | String ≤96 bytes, empty allowed, default `""` |
+| `wake` | Boolean, default false. Always false for `finished`; reject true for that level |
+
+The sender namespaces a script's occurrence key as `pluginId:key`. Keep the same id through refreshes, changes to detail, preemption and reconnects. New occurrences need fresh keys. The highest active level wins: `needs_you`, then `slow`, then `finished`. Within a level newest activation wins, then earlier plugin in configured order. Updating an existing id does not advance its time. Pin the winner's page if present, otherwise continue ordinary rotation. On release resume ordinary rotation with a fresh interval. Rotate in configured order, skipping null pages, every 15 seconds by default (integer 5..300). With 0 pages send null, with 1 stay on it. Send changes, resends after reconnect and refreshes every 30 seconds, including empty snapshots. Nudge on alert changes. Coalesce pending snapshots to the latest, isolate work and failures from telemetry and spectrum, and serialize USB writes and reply handling with the existing transport.
+
+On Home, Media and Settings cover the tabs at x 0..319, y 204..239 with a static banner. Use 20 px title and 10 px detail, fitting their ink inside the 36 px band. On Plugins leave tabs visible. A banner tap consumes the touch, restores tabs and dismisses that id locally. Remember the last 16 distinct dismissed ids FIFO in RAM across page changes, nulls, preemption and stale periods, until eviction or reboot. Never redisplay or wake for a remembered id. A different undismissed id can show immediately. Dismissal does not resolve a PC alert or unpin its page.
+
+Only a fresh, undismissed alert with `wake:true` overrides scheduled sleep, on every page, in both wake and sleep checks. Resume ordinary sleep immediately on dismissal, replacement without wake, clearing or stale telemetry. Before first telemetry show `Waiting for the PC`. With fresh telemetry but no snapshot in this connection show `Use the latest Windows app`; with explicit null page show `No plugins installed`. On stale telemetry freeze the last page, mark offline and clear the alert. Ignore snapshot effects while stale; require a new snapshot after telemetry resumes. Send telemetry first on reconnect.
+
+### ESP32 budget
+
+ArduinoJson 6 on 32-bit ESP32 uses 16-byte variant slots. With a writable, length-bounded USB payload or HTTP body, zero-copy parsing needs at most 128 × 16 = 2048 bytes for slots. With read-only input allow 6144 bytes total for the pool: decoded strings including terminators fit within the 4096 source bytes (each string loses two quotes). Bound nesting at 5. Check full consumption, strict syntax, lengths and embedded NULs; ArduinoJson alone accepts some non-JSON input. Never retain pointers into a discarded buffer.
+
+For example, one fixed snapshot fits in 1536 bytes: eight 112-byte row records (two terminated strings totaling at most 98 bytes or 24 chart samples, plus tags), 96 bytes for page metadata, 224 for alert and 320 spare. Validate first and copy once. Dismissal history takes 16 × 65 = 1040 bytes plus counters. Mutable input + pool + snapshot + history = 8720 bytes plus bookkeeping, below the 9 × 300 × 4 = 10800 bytes of removed history. Even a 4096-byte body plus a 6144-byte read-only pool is smaller than the existing telemetry pool alone (12288 bytes). Use heap or static storage for large buffers, avoid HTTP body copies and fail cleanly on allocation errors. These are storage budgets; measure actual heap with the firmware.
+
+## Package and consent
+
+A folder or `.cydplugin` ZIP contains exactly two regular files at its root, named literally `manifest.json` (1..16384 bytes) and `main.js` (1..50000 bytes UTF-8 JavaScript, multiline). Maximum expanded total 66384 bytes, ZIP file 131072 bytes. Enforce lengths while reading, including compressed entries. Reject extra entries, duplicate names even by case, paths, links, reparse points, encrypted entries and corrupt archives. Read the two validated files directly and install those same bytes after approval. Keep package files separate from private data under the app's `v3/plugins` area.
+
+| Manifest field | Type and limits |
+| --- | --- |
+| `format` | Integer 1 |
+| `id` | String matching `^[a-z][a-z0-9-]{0,31}$`. Reject Windows device names `con`, `prn`, `aux`, `nul`, `com1`..`com9`, `lpt1`..`lpt9` |
+| `name`, `author` | Strings ≤64 bytes each |
+| `version` | String `major.minor.patch`, each decimal 0..65535 without leading zeros |
+| `permissions` | Object below, default `{}` |
+| `settings` | Array of 0..16 field objects, default `[]` |
+
+Limit 16 installed including two reserved built-ins `agent-status` and `slow-pc`. Only bundled code can be built-in. Reject duplicate ids except an explicitly confirmed update to a higher numeric version. Show identity, author, version, all requested data, each host and wake permission before install. Require renewed consent for additions; never retain removed grants. Removal clears grants, settings, secrets, storage and output. Default newly approved installs to enabled and append to rotation.
+
+`permissions` has booleans `readings`, `programs`, `agents`, `track`, `wake` (each false by default) and `hosts` (default `[]`, at most 8 distinct strings). Each host is an exact lowercase ASCII DNS name of 2 or more labels, ≤253 bytes total. Labels are 1..63 letters, digits or hyphens, beginning and ending alphanumeric. No IP literals, wildcards, trailing dot, scheme, port or path. The app checks current grants on every call, including data reads and wake requests. A built-in alone may wake without a grant. Warn that code with both data and host access can transmit that data.
+
+Settings fields have `key` (unique `^[a-z][a-z0-9_]{0,31}$`, exclude `constructor` and `prototype`), `label` (string ≤64), `type` and optional `default`:
+
+* `text`: string 0..256 bytes, default `""`.
+* `boolean`: boolean, default false.
+* `integer`: integer, optional `min` and `max` default -1000000 and 1000000, within that range, min ≤ max. Default 0. Enforce range including the default.
+* `secret`: no `default` field. Initially unset. User input is 1..512 printable ASCII bytes without spaces, empty clears it. Requires at least one approved host. Mask input, protect with current-user DPAPI and bind to the plugin and field. Never export, log, include in diagnostics or pass the value to the helper. Require new entry on host expansion or field type change.
+
+Manifest depth ≤5. Reject unknown permissions, malformed settings and nonapplicable fields. Use defaults for missing user values. Only the plugin's own nonsecret values and secret presence booleans appear in `settings`.
+
+## JavaScript and app broker
+
+`main.js` runs once in strict mode and calls `onUpdate(fn)` exactly once to register a synchronous function. No other API calls during load. Call `fn(now)` with UTC Unix milliseconds (integer 0..9007199254740991) about once per second while enabled. Skip missed ticks. No timers, modules, promises as results, DOM, console, file, process or .NET access. Ignore the callback's ordinary return value. Globals persist until reload. Recreate the engine on configuration change.
+
+| Global | Contract during an update |
+| --- | --- |
+| `settings` | Frozen object keyed as above; initialize before running the script |
+| `show(page)` | Page with only `title` and `rows`, or null to withdraw. App adds id and rotation |
+| `alert(a)` | Alert object as above with `id` replaced by `key` matching `^[a-z0-9][a-z0-9_-]{0,30}$`. App supplies id and forces wake false without permission or for finished |
+| `clearAlert()` | Withdraw current alert |
+| `readings()`, `programs()`, `agents()`, `track()` | Fresh JSON copies of the corresponding permitted snapshots below |
+| `storage.get(key)` | Own stored string or null. Key as for settings |
+| `storage.set(key,value)` | String 0..1024 bytes or null to delete. At most 32 keys and 8192 UTF-8 bytes of compact JSON object per plugin, persisted by the app |
+| `fetch(url, secretKey)` | App-managed HTTPS GET. Optional second argument is the declared secret field name. Returns cached result or null while unavailable; never waits for network I/O in JavaScript |
+
+Mutators return undefined. Allow at most one show and one alert operation (set or clear) per tick. Omitting either operation preserves its prior output, initially null. Commit both outputs together after success. An alert replaces that plugin's previous one. Expire `finished` after 300 seconds from first activation, ignoring repeats of the same key until withdrawn or replaced. Clear all output when disabled, removed or failed. Check page and alert independently in the app, reserving room for any combination: compact UTF-8 page including added fields ≤3072 bytes and alert ≤768 bytes; check final wire limits too. Invalid output fails the tick.
+
+### Data
+
+* `readings`: object with `cpu_percent`, `gpu_percent`, `memory_percent` (numbers 0..100), `gpu_temperature_c` (number -50..200) and `limits`. Missing measurements are null. `limits` is null until current device status is known, then the four integer fields from `display.alert_thresholds` (same names, percentages 1..100, temperature 1..120). No saved substitute.
+* `programs`: array of up to 32 entries `{name,cpu_percent,gpu_percent,memory_bytes}`. Name is the executable base name without path or `.exe`, ≤96 bytes. Percentages as above, memory integer 0..9007199254740991 bytes; unavailable metrics null. Combine by name ignoring case, skip inaccessible processes, cap totals at 100%, include leaders for each metric. Sample only on demand. For `slow-pc`, require continuous readings strictly over a reported limit for 30 seconds, reset on missing data or recovery. Identify the leading program for that resource, describe GPU heat attribution as likely. Wake on activation, clear on recovery and allow no new activation for 600 seconds from activation.
+* `agents`: array of up to 16 `{project,status,time}` from the tracker below. No raw event or session id. `agent-status` shows project and status only. Alert for the first needs-you project with wake or, if none, the newest finished or failed project at `finished` level without wake. Clear when neither remains. Use occurrence time for stable keys and withdraw finished events at source expiry.
+* `track`: null or `{title,artist,album,state}`. Each metadata string 0..192 bytes, `state` is `playing`, `paused` or `stopped`. No lyrics, artwork or control access.
+
+Empty lists return `[]`. Truncate source strings on UTF-8 boundaries. Denied reads throw a generic JS error.
+
+### Web
+
+URL string ≤2048 bytes. Only absolute HTTPS on port 443, approved DNS hosts, no userinfo, fragment or backslashes. Validate before lookup and on each of at most 3 redirects. Resolve all addresses, reject any non-public destination including local, private, reserved, link-local and mapped forms. Connect to a checked address with TLS verification for the original hostname. Disable proxies, automatic redirects, cookies and default credentials. Send no identifying headers. If a valid configured secret was requested, the app alone sets `Authorization: Bearer <value>` on that host; reject cross-host redirects for that request. A trusted host could echo a secret: reject responses containing the literal secret and explain this trust when granting access.
+
+One in-flight GET per plugin, at most one start per 60 seconds per plugin, 5 seconds total including redirects, 32768 bytes maximum response body after decoding, UTF-8 text. Cache one result per plugin keyed by exact URL and secret field for 60 seconds from completion. First eligible miss schedules a request and returns null. Pending, throttled or failed requests return null. Hits return `{status,body}` (HTTP integer 100..599 and string, empty and multiline allowed). Cancel and discard on disable, update, removal or grant/settings change. Reject invalid or denied requests with generic errors. Never pass headers, app credentials or exception details to scripts.
+
+### Helper protocol
+
+Launch one `CydStats.exe --plugin-host` in a kill-on-close Windows job with 256 MiB process memory limit. Use private redirected stdin/stdout, one compact JSON object per LF, maximum 524288 bytes before LF, depth ≤10. Bound reads before allocating. No stdout diagnostics. Serialize operations: one app command outstanding, zero or more synchronous broker exchanges during `tick`, then one final reply. No unsolicited messages. The app binds every exchange to the outstanding plugin and current grants; the helper cannot select another identity. Reject malformed, oversized or out-of-sequence messages and terminate the helper.
+
+| Direction | JSON shape |
+| --- | --- |
+| App to helper | `{"op":"load","id":"sample","source":"...","settings":{}}` creates a new engine. `source` is main.js text. `settings` as exposed to JS. No app settings, tokens, private keys or manifest grants |
+| App to helper | `{"op":"tick","id":"sample","now":0}` or `{"op":"unload","id":"sample"}` for a loaded id |
+| Helper to app | `{"op":"call","method":"storage.get","args":["key"]}`. Only the four data functions, `storage.get`, `storage.set` and `fetch`. `args` is the exact positional array above, 0..2 items. At most 32 calls per tick |
+| App to helper | `{"op":"result","value":null}` with the API result (null for void), or `{"op":"error","code":"denied"}`. Broker codes: `denied`, `invalid`, `unavailable` |
+| Helper to app | `{"op":"done"}` for success. For tick only, optional `page` and `alert` fields contain the script arguments, null to withdraw, omission for unchanged |
+| Helper to app | `{"op":"failed","code":"limit"}` ends command. Codes: `script`, `limit`, `invalid`. No script error text |
+
+Use pinned Jint 4.x ≥4.16 and its [untrusted code settings](https://sebastienros.github.io/jint/4.x/guide/untrusted-code/). Disable string compilation, agent suspension, CLR access and writes, reflection, debugging and module loading. Copy arrays, enable stack guard and cancellation. Per load or tick: 2 seconds, 50000 statements, 16000000 allocated bytes, recursion 64, array length 100000, regex timeout 250 ms, promise timeout 2 seconds, whole operation deadline 3 seconds. App watchdog 5 seconds per command including parsing and IPC. Apply input limits before parsing.
+
+Implementation mapping: `Execute` a trusted JS bootstrap before main.js. A closure retains the registered callback, stages show/alert/clear and freezes settings parsed from JSON. `Invoke` the tick wrapper with a primitive timestamp. Bind only a bounded string-in/string-out broker function for reads, storage and fetch. Parse/stringify inside the engine under limits, verify primitive result types and lengths, then validate again in the app. No CLR service objects, native collections, tasks, user source interpolation or unrestricted `ToObject()` needed.
+
+On a fault stop the affected engine, mark its error and clear output. On hang or exit kill and restart the helper, reloading unaffected plugins. Suspend the failing plugin for 30 seconds before a fresh attempt. Reset consecutive failures on a successful tick. At 3 consecutive failures keep disabled until manually re-enabled. Keep all helper work off the telemetry path.
+
+## Agent input
+
+Separate receiver: `POST http://127.0.0.1:8766/agent`, loopback IPv4 only, JSON, `Authorization: Bearer <token>` with its own random 32 bytes encoded as 64 lowercase hex characters. No query credentials. Limit body to 65536 bytes, depth 32, read timeout 2 seconds. Return empty 401 for bad auth, 413 for excess length, 400 for malformed JSON, 404 for wrong route and 405 for wrong method. Return empty 204 immediately after accepting or ignoring an event. No decision or wait for plugin execution. Connectors use a 2 second timeout and ignore delivery failures.
+
+OpenCode adapter sends `{"session":"s1","project":"demo","status":"working","subagent":false}`. `session` is an opaque string ≤128 bytes, `project` a folder basename ≤96 bytes without slash, backslash, `.` or `..` path components. `subagent` defaults false. `status` is `working`, `needs_you`, `finished`, `failed` or `clear`. Map permission.asked and form.created to needs_you, permission.replied, form.replied and form.cancelled to working, known session.execution start/resume events to working, completion to finished, failure to failed and interruption to clear. Ignore unknown events.
+
+Claude Code HTTP hooks send their native JSON directly. Detect by `hook_event_name` (string ≤64 bytes), take `session_id` as session and only the final folder name of `cwd` (string ≤4096 bytes, either separator). A nonempty `agent_id` denotes a subagent. Map `PermissionRequest` and `Notification` to needs_you, `UserPromptSubmit` to working, `Stop` to finished, `StopFailure` to failed and `PostToolUse`, `PostToolUseFailure`, `Interrupt`, `SessionEnd` to clear. Ignore missing or invalid required data and unknown events. Discard all other data immediately, including prompts, tool contents and paths. Never log request bodies.
+
+Track at most 64 sessions keyed by session id, replacing in receipt order, evicting oldest first. Retain only session id, project, status and receipt time (UTC Unix ms as above). Clear deletes a session. Ignore subagent completion and failure as notifications but remove its pending request. Honor subagent needs_you. Repeated identical state preserves occurrence time. Expire working and needs_you after 24 hours, finished and failed after 300 seconds. Merge projects case-insensitively for output: needs_you first, then finished/failed, then working; within a group newest first then project name ordinal, one entry per project. Keep the first 16. No writes to agent settings without preview, approval and backup.
