@@ -34,6 +34,21 @@ public sealed class ProgramSamplerTests
     }
 
     [Fact]
+    public void ExecutableNamesWithLeadingSpacesKeepSeparateUsage()
+    {
+        var totals = new ProgramTotals(timestampFrequency: 1, processorCount: 1);
+        totals.Combine(new([ProcessAt(1, "SamplerFixture"), ProcessAt(2, " SamplerFixture")], null), 1);
+
+        var programs = totals.Combine(new(
+            [ProcessAt(1, "SamplerFixture", 1, 200), ProcessAt(2, " SamplerFixture", 0, 300)],
+            [new(1, "render", 20), new(2, "render", 65)]), 3);
+
+        Assert.Equal(2, programs.Count);
+        Assert.Contains(new ProgramUsage("SamplerFixture", 50, 20, 200), programs);
+        Assert.Contains(new ProgramUsage(" SamplerFixture", 0, 65, 300), programs);
+    }
+
+    [Fact]
     public void ExitedProcessesDisappearAndNewOrReusedPidsNeedABaseline()
     {
         var totals = new ProgramTotals(timestampFrequency: 1, processorCount: 1);

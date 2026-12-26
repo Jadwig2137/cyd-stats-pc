@@ -24,7 +24,7 @@ internal sealed class ProgramTotals(long timestampFrequency, int processorCount)
         double elapsed = (timestamp - lastTime) / (double)timestampFrequency;
         foreach (var process in sample.Processes)
         {
-            string name = CleanName(process.Name);
+            string name = process.Name;
             if (name.Length == 0) continue;
             running.Add(process.Id, process);
             if (!groups.TryGetValue(name, out var group)) groups.Add(name, group = new Group());
@@ -47,7 +47,7 @@ internal sealed class ProgramTotals(long timestampFrequency, int processorCount)
                     group.Engines[engine.Engine] = group.Engines.GetValueOrDefault(engine.Engine) + engine.Percent;
 
         // Different engines can run in parallel. Use the busiest engine rather than adding them all.
-        var programs = groups.Select(pair => new ProgramUsage(ShortName(pair.Key), pair.Value.Cpu,
+        var programs = groups.Select(pair => new ProgramUsage(DisplayName(pair.Key), pair.Value.Cpu,
             pair.Value.Engines.Count == 0 ? null : Math.Min(100, pair.Value.Engines.Values.Max()),
             pair.Value.Memory)).ToArray();
         return Leaders(programs);
@@ -75,13 +75,11 @@ internal sealed class ProgramTotals(long timestampFrequency, int processorCount)
         }
     }
 
-    static string CleanName(string name) =>
-        name.Any(IsControl) ? string.Concat(name.Select(c => IsControl(c) ? ' ' : c)).Trim() : name.Trim();
-
     static bool IsControl(char c) => c < ' ' || c == '\x7f';
 
-    static string ShortName(string name)
+    static string DisplayName(string name)
     {
+        if (name.Any(IsControl)) name = string.Concat(name.Select(c => IsControl(c) ? ' ' : c));
         if (Encoding.UTF8.GetByteCount(name) <= 96) return name;
         int bytes = 0, chars = 0;
         foreach (var rune in name.EnumerateRunes())
@@ -90,6 +88,6 @@ internal sealed class ProgramTotals(long timestampFrequency, int processorCount)
             if (bytes > 96) break;
             chars += rune.Utf16SequenceLength;
         }
-        return name[..chars].TrimEnd();
+        return name[..chars];
     }
 }
