@@ -192,22 +192,58 @@ public sealed class PluginRunnerTests : IPluginSources, IAsyncLifetime
     {
         await runner.DisposeAsync();
         var service = new PluginService(Path.Combine(root, "store"));
-        for (int i = 0; i < 2; i++)
+        await Task.WhenAll(service.Open(), service.Open());
+        var current = service.Runner;
+        Assert.NotNull(current);
+        await service.Open();
+        Assert.Same(current, service.Runner);
+        await service.DisposeAsync();
+        await service.Open();
+        Assert.Null(service.Runner);
+        runner = Open();
+    }
+
+    [Fact]
+    public async Task ServiceExplainsADamagedStoreAndCanTryAgain()
+    {
+        string folder = Path.Combine(root, "other"), state = Path.Combine(folder, "private.json");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(state, "{");
+        await using var service = new PluginService(folder);
+        int changes = 0;
+        service.Changed += () => changes++;
+        await service.Open();
+        Assert.Null(service.Runner);
+        Assert.StartsWith("Plugins could not start. The saved plugin list is damaged", service.Error);
+        File.Delete(state);
+        await service.Open();
+        Assert.NotNull(service.Runner);
+        Assert.Equal(("", 2), (service.Error, changes));
+    }
+
+    [Fact]
+    public async Task ServiceLendsReadingsOnlyWhileASenderIsAttached()
+    {
+        const string script = "const r = readings(); show({title:String(r.cpu_percent),rows:[{type:'divider'}]})";
+        await Install("reader", script, """{"readings":true}""");
+        await runner.DisposeAsync();
+        await using var service = new PluginService(Path.Combine(root, "store"));
+        await service.Open();
+        async Task Title(string expected)
         {
-            using var stop = new CancellationTokenSource();
-            var shown = new TaskCompletionSource();
-            var first = service.Run(this, (_, _) => shown.TrySetResult(), stop.Token);
-            await shown.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var current = service.Runner;
-            Assert.NotNull(current);
-            var second = service.Run(this, (_, _) => Assert.Fail("Two runners share the store."), stop.Token);
-            await Task.Delay(50);
-            Assert.Same(current, service.Runner);
-            stop.Cancel();
-            await first.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
-            Assert.Null(service.Runner);
+            for (int i = 0; i < 100 && service.Runner!.Snapshot.Pages.FirstOrDefault()?.Title != expected; i++) await Task.Delay(100);
+            Assert.Equal(expected, service.Runner!.Snapshot.Pages[0].Title);
         }
+        SenderSources Source(double cpu) => new(() => new Sample(new(cpu, 2, 3, 4, 5, 6, 7, 8, 9), new(10, 11)),
+            () => new Track(new()), () => null);
+        await Title("null");
+        var old = service.Attach(Source(42), () => { });
+        await Title("42");
+        var next = service.Attach(Source(43), () => { });
+        old.Dispose(); // Late, after the next sender started.
+        await Title("43");
+        next.Dispose();
+        await Title("null");
         runner = Open();
     }
 

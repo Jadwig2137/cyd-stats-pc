@@ -8,7 +8,12 @@ namespace CydStats;
 
 public partial class MainWindow
 {
-    static Brush ColorOf(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
+    static Brush ColorOf(string hex)
+    {
+        var brush = (Brush)new BrushConverter().ConvertFromString(hex)!;
+        brush.Freeze(); // Otherwise the shared ones belong to the thread of the first window.
+        return brush;
+    }
     static readonly Brush Mint = ColorOf("#63E5CB"), Muted = ColorOf("#A3AFC3"), Card = ColorOf("#1A2230");
     static TextBlock Label(string text, double size = 14, Brush? brush = null, bool bold = false) => new()
     {

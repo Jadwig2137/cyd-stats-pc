@@ -233,7 +233,7 @@ public class PluginDeliveryTests
 
     // The whole sender loop in simulated time.
     static async Task<Device> Loop(Device device, string mode, bool spectrum,
-        Func<IPluginSources, Action<PluginSnapshot, IReadOnlyList<string>>, CancellationToken, Task>? plugins, List<string>? log = null)
+        PluginService? plugins, List<string>? log = null)
     {
         long now = 0;
         device.Clock = () => now;
@@ -245,7 +245,7 @@ public class PluginDeliveryTests
             Player = _ => Task.FromResult(new Track(new Song("T", "A", State: spectrum ? "playing" : "paused"))),
             Connect = command => new Transport(settings, command, device, _ => device, pluginWifi: device.Exchange),
             Levels = _ => new byte[32],
-            RunPlugins = plugins,
+            Plugins = plugins,
             Pace = new(() => now, async (ms, ct) =>
             {
                 now += ms;
@@ -262,8 +262,6 @@ public class PluginDeliveryTests
     [InlineData("usb_only", true, "none")]
     [InlineData("usb_only", true, "silent")]
     [InlineData("usb_only", true, "refused")]
-    [InlineData("usb_only", true, "crash")]
-    [InlineData("usb_only", true, "hang")]
     [InlineData("usb_only", false, "silent status")]
     [InlineData("wifi_only", false, "silent")]
     [InlineData("wifi_only", false, "silent status")]
@@ -274,15 +272,9 @@ public class PluginDeliveryTests
             SilentPlugin = fault == "silent", SilentStatus = fault == "silent status", Refuses = fault == "refused"
         };
         var log = new List<string>();
-        using var stuck = new ManualResetEventSlim();
-        await Loop(device, mode, spectrum, (_, show, ct) =>
-        {
-            show(new([Page("a"), Page("b")], [Alert("b")]), ["a", "b"]);
-            if (fault == "crash") throw new InvalidDataException("Invalid plugin store.");
-            if (fault == "hang") stuck.Wait(CancellationToken.None);
-            return Task.Delay(Timeout.Infinite, ct);
-        }, log);
-        stuck.Set();
+        var plugins = new PluginService("unused");
+        plugins.Feed.Show(new([Page("a"), Page("b")], [Alert("b")]), ["a", "b"]);
+        await Loop(device, mode, spectrum, plugins, log);
         var telemetry = device.Calls.Where(x => x.Type == Op.Telemetry).Select(x => x.At).ToArray();
         Assert.Equal(Enumerable.Range(0, telemetry.Length).Select(i => i * 1000L), telemetry);
         Assert.InRange(telemetry.Length, 12, 13);
@@ -290,8 +282,19 @@ public class PluginDeliveryTests
         if (spectrum) Assert.InRange(frames.Length, 200, 245);
         Assert.All(frames.Zip(frames.Skip(1)), x => Assert.Equal(50, x.Second - x.First));
         Assert.Equal(fault != "silent status", device.Messages.Length > 0);
-        Assert.Equal(fault == "crash" ? 1 : 0, log.Count(x => x.StartsWith("Plugins: ")));
+        Assert.DoesNotContain(log, x => x.StartsWith("Plugins: "));
         Assert.DoesNotContain(log, x => x.StartsWith("Device: "));
+    }
+
+    [Fact]
+    public async Task RestartedSenderKeepsTheAlertAndItsId()
+    {
+        var plugins = new PluginService("unused");
+        plugins.Feed.Show(new([], [Alert("a")]), ["a"]);
+        var first = await Loop(new(), "usb_only", false, plugins);
+        var second = await Loop(new(), "usb_only", false, plugins);
+        Assert.Contains("\"id\":\"", first.Messages[0]);
+        Assert.Equal(first.Messages[0], second.Messages[0]);
     }
 
     [Fact]

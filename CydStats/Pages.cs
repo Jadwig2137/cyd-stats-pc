@@ -34,10 +34,12 @@ public partial class MainWindow
             Children = { new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16, Width = 30 },
                 new TextBlock { Text = title } } } };
         tab.Click += (_, _) => Select(i);
+        System.Windows.Automation.AutomationProperties.SetName(tab, title);
         tabs.Add((tab, title, caption));
         Nav.Children.Add(tab);
         Pages.Children.Add(body);
     }
+    void Open(string page) => Select(tabs.FindIndex(tab => tab.Name == page));
     void Select(int selected)
     {
         for (int i = 0; i < tabs.Count; i++)
@@ -71,12 +73,19 @@ public partial class MainWindow
         else if (path.Contains("token") || path == "wifi.password") input = new PasswordBox();
         else if (Node(defaults, path) is JsonValue v && v.TryGetValue<bool>(out _)) input = new CheckBox { Content = "Enabled" };
         else input = new TextBox();
+        fields.Add(path, input);
+        return Labeled(name, input);
+    }
+    static StackPanel Labeled(string name, Control input)
+    {
         input.Height = 36;
         input.Margin = new Thickness(0,5,0,0);
         System.Windows.Automation.AutomationProperties.SetName(input, name);
-        fields.Add(path, input);
         return new StackPanel { Margin = new Thickness(0,10,14,0), Children = { Label(name,13,Muted), input } };
     }
+
+    // Older firmware still has this setting. The form does not show it but keeps it with the other display settings.
+    int? trendSeconds;
 
     static readonly JsonNode defaults = JsonSerializer.SerializeToNode(new Settings(), Wire.Json)!;
     static JsonNode? Node(JsonNode data, string path)
@@ -105,9 +114,10 @@ public partial class MainWindow
                 case TextBox t: t.Text = value; break;
                 case PasswordBox p: p.Password = value; break;
                 case ComboBox c when c.IsEditable: c.Text = value; break;
-                case ComboBox c: c.SelectedItem = value == "" ? "device default" : value; break;
+                case ComboBox c: c.SelectedItem = value; break;
             }
         }
+        if (prefix is "" or "display.") trendSeconds = settings.Display.TrendSeconds;
         Preview();
     }
     Settings Read(params string[] sections)
@@ -119,9 +129,7 @@ public partial class MainWindow
             if (sections.Length > 0 && !sections.Contains(parts[0])) continue;
             var parent = Node(obj, key[..key.LastIndexOf('.')])!;
             var raw = Value(key);
-            var baseline = Node(defaults, key);
-            if (key == "display.trend_seconds" && raw == "device default") parent[parts[^1]] = null;
-            else if (baseline == null || baseline.GetValueKind() == JsonValueKind.Number)
+            if (Node(defaults, key)!.GetValueKind() == JsonValueKind.Number)
             {
                 if (!int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n)) throw new InvalidDataException("Enter a whole number for " + key);
                 parent[parts[^1]] = n;
@@ -130,6 +138,7 @@ public partial class MainWindow
             else parent[parts[^1]] = raw;
         }
         var result = obj.Deserialize<Settings>(Wire.Json)!;
+        if (sections.Length == 0 || sections.Contains("display")) result.Display.TrendSeconds = trendSeconds;
         result.Validate();
         return result;
     }
@@ -151,8 +160,7 @@ public partial class MainWindow
             Group("Appearance",Field("display.theme","Theme","cyberpunk","dark_neon","monochrome"),
                 Field("display.layout","Layout","balanced","performance","media"),
                 Field("display.brightness_mode","Brightness","auto","manual"),Field("display.manual_brightness","Manual level (20–100%)"),
-                Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion"),
-                Field("display.trend_seconds","Trend window (seconds)","device default","60","300")),
+                Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion")),
             Group("Alert thresholds",Field("display.alert_thresholds.cpu_percent","CPU (%)"),
                 Field("display.alert_thresholds.gpu_percent","GPU (%)"),Field("display.alert_thresholds.memory_percent","Memory (%)"),
                 Field("display.alert_thresholds.gpu_temperature_c","GPU temperature (°C)")),
@@ -177,6 +185,7 @@ public partial class MainWindow
             }}),
             Note("The built-in CPU reader works independently of the external sensor setting. NVIDIA readings use NVML.")
         } });
+        Page("\uEA86","Plugins","Small programs that add pages and alerts to the display.",PluginsPage());
         Page("\uE950","Firmware","Build the current ESP32 firmware in a separate folder.", new StackPanel { Children = {
             Buttons(ActionButton("Build",(_,_)=>Build("build"),true),ActionButton("Flash USB",(_,_)=>Build("usb")),ActionButton("Flash OTA",(_,_)=>Build("ota"))),
             Group("Device Wi-Fi",Field("wifi.ssid","Network name"),Field("wifi.password","Password")),

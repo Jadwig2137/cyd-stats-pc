@@ -164,14 +164,25 @@ public class PluginSelectionTests
         var track = new Track(new Song("T", "A", "B", State: "unknown"));
         var sample = new Sample(new(1, 2, 3, 4, 5, 6, 7, 8, 9), new(10, 11));
         PluginLimits? limits = null;
-        var sources = new SenderSources(() => sample, () => track, () => limits, null, null);
+        var sources = new SenderSources(() => sample, () => track, () => limits);
         Assert.Equal(new PluginReadings(1, 10, 3, 11, null), sources.Readings());
         limits = new(1, 2, 3, 4);
         Assert.Equal(limits, sources.Readings().Limits);
         Assert.Equal(new PluginTrack("T", "A", "B", "stopped"), sources.Track());
         track = new(new());
         Assert.Null(sources.Track());
-        Assert.Empty(sources.Programs());
-        Assert.Empty(sources.Agents());
+    }
+
+    [Fact]
+    public void NewRotationTimeAppliesToTheCurrentPage()
+    {
+        var feed = Feed(300);
+        Show(feed, [Page("a"), Page("b")]);
+        Assert.Equal("a", Id(feed, 0));
+        Assert.Equal("a", Id(feed, 6000));
+        feed.RotationSeconds = 5;
+        Assert.Equal("b", Id(feed, 6001));
+        Assert.Equal("b", Id(feed, 11000));
+        Assert.Equal("a", Id(feed, 11001));
     }
 }

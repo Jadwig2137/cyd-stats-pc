@@ -236,11 +236,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     public Func<long, byte[]?>? Levels { get; init; }
     public Pacer? Pace { get; init; }
 
-    // Without it the display gets no plugin messages. PluginService.Run is the real one.
-    public Func<IPluginSources, Action<PluginSnapshot, IReadOnlyList<string>>, CancellationToken, Task>? RunPlugins { get; init; }
-    // Sources for the built-in plugins. Until they are set, scripts see empty lists.
-    public Func<IReadOnlyList<ProgramUsage>>? Programs { get; init; }
-    public AgentStateTracker? Agents { get; init; }
+    // Belongs to the app and outlives the sender. Without it the display gets no plugin messages.
+    public PluginService? Plugins { get; init; }
     public Nudge PlayerChanged => media.Changed;
 
     // The song at the moment of sending. Null lines mean that lyrics are disabled.
@@ -395,14 +392,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
             var pacer = Pace ?? new Pacer(delay: jump.Wait);
             PluginDelivery? plugins = null;
-            if (RunPlugins != null)
-            {
-                var feed = new PluginFeed(settings.Plugins.RotationSeconds, jump.Set, () => Agents?.Active() ?? []);
-                plugins = new(feed, link, () => pacer.Now, log);
-                var sources = new SenderSources(() => measured, () => track, () => link.Features?.Limits, Programs, Agents);
-                // Not among the jobs, because stopping must not wait for a stuck script.
-                _ = Background("Plugins", t => RunPlugins(sources, feed.Show, t), log, ct);
-            }
+            using var attached = Plugins?.Attach(
+                new SenderSources(() => measured, () => track, () => link.Features?.Limits), jump.Set);
+            if (Plugins != null) plugins = new(Plugins.Feed, link, () => pacer.Now, log);
             var sample = Sample.Empty;
             bool regular = true;
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;

@@ -24,6 +24,11 @@ internal sealed class PluginFeed(int rotationSeconds, Action alertsChanged, Func
         if (changed) alertsChanged();
     }
 
+    public int RotationSeconds
+    {
+        set { lock (gate) rotation.Interval = value * 1000; }
+    }
+
     // Returns the same array while nothing changes.
     public byte[] Current(long now)
     {

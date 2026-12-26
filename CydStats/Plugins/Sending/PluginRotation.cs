@@ -3,6 +3,7 @@ namespace CydStats;
 // Walks through the pages in the configured order.
 internal sealed class PluginRotation(int intervalMs)
 {
+    public int Interval { get; set; } = intervalMs;
     string? current;
     int index;
     long since;
@@ -26,7 +27,7 @@ internal sealed class PluginRotation(int intervalMs)
         int pinned = Find(pages, winner);
         // Time spent alone or behind an alert does not count, so the next page never follows at once.
         if (pinned >= 0 || pages.Count == 1) since = now;
-        else if (now - since >= intervalMs)
+        else if (now - since >= Interval)
         {
             index = (index + 1) % pages.Count;
             since = now;
