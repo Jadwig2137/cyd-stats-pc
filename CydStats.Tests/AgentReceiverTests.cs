@@ -105,8 +105,10 @@ public sealed class AgentReceiverTests
         Assert.StartsWith("HTTP/1.1 408", line);
     }
 
-    [Fact]
-    public async Task ClearDuringShutdownGetsRetryableResponse()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClearDuringShutdownGetsRetryableResponse(bool bodyKeepsArriving)
     {
         await using var f = await Fixture.Start();
         Assert.Equal(204, await f.OpenCode("session", "needs_you", f.Now));
@@ -121,10 +123,19 @@ public sealed class AgentReceiverTests
             $"Content-Length: {body.Length}\r\nExpect: 100-continue\r\n\r\n"));
         Assert.Equal("HTTP/1.1 100 Continue", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal("", await reader.ReadLineAsync());
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(body[..1]));
+        if (bodyKeepsArriving)
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(body[..1]));
         var stopping = f.Receiver.StopAsync();
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(body[1..]));
-        Assert.StartsWith("HTTP/1.1 503", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        try
+        {
+            if (bodyKeepsArriving)
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(body[1..]));
+            Assert.StartsWith("HTTP/1.1 503", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        // The 503 closes the connection. Body bytes the server has not read by then make Windows reset it, which
+        // can discard the 503. The OpenCode adapter retries a failed connection like a 5xx.
+        catch (IOException error) when (bodyKeepsArriving && error.InnerException is SocketException
+            { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted }) { }
         await stopping;
         Assert.Equal("needs_you", Assert.Single(f.Tracker.Active()).Status);
 
