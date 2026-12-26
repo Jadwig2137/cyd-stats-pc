@@ -24,7 +24,7 @@ Register an ordinary handler like `handleTelemetry`, without a raw callback. Add
 2. JSON content type (400 for other types, including form and multipart).
 3. Present, valid decimal `Content-Length` (400).
 4. Declared length ≤4096 bytes (413).
-5. Exactly one argument, named `plain`, with `server.arg(0).length()` equal to the declaration (400, including truncation at an embedded NUL). WebServer lists query arguments before the body, so any query string is rejected and cannot stand in for it. Test `?plain=...` with a malformed body: 400 and unchanged state.
+5. Exactly one argument, named `plain`, with `server.arg(0).length()` equal to the declaration (400, including truncation at an embedded NUL). WebServer lists query arguments before the body, so any parsed query argument is rejected and cannot stand in for the body. A query string that WebServer parses into no arguments, such as `?ignored`, does not affect validation of the buffered body. Test `?plain=...` with a malformed body: 400 and unchanged state.
 6. Parse and validate the snapshot (400 on failure). Apply only a complete valid snapshot.
 
 Known limits: WebServer buffers the body before handler checks, as for telemetry. A stalled body can block the display loop until the read timeout. Requests dropped by the library, including incomplete bodies, get no reply. USB still checks length before allocation.
