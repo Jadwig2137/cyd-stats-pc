@@ -39,7 +39,9 @@ var initial = """
     {"env":{"TEST_SETTING":"keep"},"hooks":{
         "Stop":[{"hooks":[{"type":"http","url":"http://127.0.0.1:8766/agent","timeout":8}]}],
         "PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"example"}]}],
-        "SessionStart":[{"hooks":[{"type":"command","command":"example"}]}]}}
+        "SessionStart":[{"hooks":[{"type":"command","command":"example","args":[""]},
+            {"type":"mcp_tool","server":"example","tool":"test","input":{"key":9}}]}],
+        "PreToolUse":[{"hooks":[{"type":"prompt","prompt":"example"},{"type":"agent","prompt":"example"}]}]}}
     """;
 File.WriteAllText(path, initial, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 var before = File.ReadAllBytes(path);
@@ -54,7 +56,8 @@ Check(before.SequenceEqual(File.ReadAllBytes(firstBackup)), "connect backs up ex
 var settings = Load();
 var original = JsonNode.Parse(initial)!;
 Check(JsonNode.DeepEquals(original["env"], settings["env"]) &&
-    JsonNode.DeepEquals(original["hooks"]!["SessionStart"], settings["hooks"]!["SessionStart"]),
+    JsonNode.DeepEquals(original["hooks"]!["SessionStart"], settings["hooks"]!["SessionStart"]) &&
+    JsonNode.DeepEquals(original["hooks"]!["PreToolUse"], settings["hooks"]!["PreToolUse"]),
     "unrelated settings and events are preserved");
 foreach (var name in events)
 {
@@ -67,6 +70,11 @@ foreach (var name in events)
 }
 Check(!ClaudeHooks.PreviewConnect(path, address, token, events).HasChanges, "connect is idempotent");
 
+ChangeMarkerCase();
+var reconnect = ClaudeHooks.PreviewConnect(path, address, token, ["Stop"]);
+reconnect.Apply();
+Check(Load()["hooks"]!["Stop"]!.AsArray().Count == 2, "reconnect does not duplicate a case-edited hook");
+
 var freshToken = new string('b', 64);
 var rotate = ClaudeHooks.PreviewConnect(path, address, freshToken, events);
 Check(rotate.Apply() != firstBackup && File.Exists(firstBackup), "rotation keeps the earlier backup");
@@ -74,6 +82,9 @@ settings = Load();
 var stop = settings["hooks"]!["Stop"]!.AsArray();
 Check(stop.Count == 2 && stop[1]!["hooks"]![0]!["headers"]!["Authorization"]!.GetValue<string>()
     == $"Bearer {freshToken}", "new token replaces the owned hook only");
+ChangeMarkerCase();
+settings = Load();
+stop = settings["hooks"]!["Stop"]!.AsArray();
 var stale = ClaudeHooks.PreviewDisconnect(path, events);
 stop[1]!["hooks"]!.AsArray().Add(JsonNode.Parse("""{"type":"command","command":"example new"}"""));
 settings["keep"] = true;
@@ -94,17 +105,53 @@ Check(before.SequenceEqual(File.ReadAllBytes(disconnectBackup)) && settings["kee
     "disconnect backs up and preserves unrelated hooks, even in a mixed group");
 Check(ClaudeHooks.PreviewDisconnect(path, events).Apply() is null, "disconnect is idempotent");
 
+var recovery = ClaudeHooks.PreviewConnect(path, address, token, events);
+before = File.ReadAllBytes(path);
+if (OperatingSystem.IsWindows())
+{
+    using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        Reject<IOException>(() => recovery.Apply());
+    Check(before.SequenceEqual(File.ReadAllBytes(path)) && !Directory.GetFiles(args[0], "*.tmp").Any(),
+        "an OS-denied replacement keeps the original and cleans staging");
+}
+var abandoned = path + $".cydstats-{Guid.NewGuid():N}.tmp";
+var unrelated = path + ".cydstats-unrelated.tmp";
+var otherSettings = Path.Combine(args[0], $"other.json.cydstats-{Guid.NewGuid():N}.tmp");
+File.WriteAllText(abandoned, token);
+File.WriteAllText(unrelated, "keep");
+File.WriteAllText(otherSettings, "keep");
+var recovered = recovery.Apply()!;
+Check(before.SequenceEqual(File.ReadAllBytes(recovered)) && !File.Exists(abandoned) &&
+    File.ReadAllText(unrelated) == "keep" && File.ReadAllText(otherSettings) == "keep",
+    "retry removes interrupted staging for this file and backs up the original");
+
 var backups = Directory.GetFiles(args[0], "*.bak").Length;
 foreach (var malformed in new[]
 {
     "", "{", "[]", """{"hooks":null}""", """{"hooks":{"Stop":[{}]}}""",
-    """{"hooks":{"Stop":[{"hooks":[0]}]}}""", """{"env":{"DUP":"a","DUP":"b"}}"""
+    """{"hooks":{"Stop":[{"hooks":[0]}]}}""", """{"env":{"DUP":"a","DUP":"b"}}""",
+    SettingsWith("""{"type":"http"}"""),
+    SettingsWith("""{"type":"http","url":"not a URL"}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","headers":[]}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Authorization":42}}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","allowedEnvVars":[false]}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","timeout":"2"}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","onFailure":"invalid"}"""),
+    SettingsWith("""{"type":"command","args":[]}"""), SettingsWith("""{"type":"mcp_tool","server":"example"}"""),
+    SettingsWith("""{"type":"agent"}"""), SettingsWith("""{"type":"prompt","prompt":42}"""),
+    SettingsWith("""{"type":"unknown"}""")
 })
 {
-    File.WriteAllText(path, malformed);
+    RejectMalformed(Encoding.UTF8.GetBytes(malformed));
+}
+RejectMalformed([.. "{\"env\":{\"VALUE\":\""u8, 0xff, .. "\"}}"u8]);
+
+void RejectMalformed(byte[] malformed)
+{
+    File.WriteAllBytes(path, malformed);
     Reject<InvalidDataException>(() => ClaudeHooks.PreviewConnect(path, address, token, events));
     Reject<InvalidDataException>(() => ClaudeHooks.PreviewDisconnect(path, events));
-    Check(File.ReadAllText(path) == malformed && Directory.GetFiles(args[0], "*.bak").Length == backups,
+    Check(File.ReadAllBytes(path).SequenceEqual(malformed) && Directory.GetFiles(args[0], "*.bak").Length == backups,
         "malformed settings are untouched");
 }
 
@@ -120,6 +167,16 @@ Check(File.ReadAllText(first.Apply()!).Trim() == "{}" && Load()["hooks"]!["Stop"
 Console.WriteLine("Claude Code hook behavior checks passed.");
 
 JsonObject Load() => JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+void ChangeMarkerCase()
+{
+    var config = Load();
+    var headers = config["hooks"]!["Stop"]![1]!["hooks"]![0]!["headers"]!.AsObject();
+    var marker = headers["X-CYD-Stats-Hook"]!.GetValue<string>();
+    headers.Remove("X-CYD-Stats-Hook");
+    headers["x-cyd-stats-hook"] = marker;
+    File.WriteAllText(path, config.ToJsonString());
+}
+static string SettingsWith(string handler) => "{\"hooks\":{\"Stop\":[{\"hooks\":[" + handler + "]}]}}";
 static void Check(bool success, string scenario)
 {
     if (!success) throw new Exception(scenario);

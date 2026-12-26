@@ -1,13 +1,16 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 
 namespace CydStats;
 
 public static class ClaudeHooks
 {
     const string Marker = "X-CYD-Stats-Hook";
+    static readonly UTF8Encoding StrictUtf8 = new(false, true);
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
     static readonly HashSet<string> SupportedEvents = new(StringComparer.Ordinal)
     {
@@ -82,7 +85,8 @@ public static class ClaudeHooks
             {
                 var existing = (JsonObject)handlers[j]!;
                 if (Text(existing["type"]) != "http" || existing["headers"] is not JsonObject headers ||
-                    Text(headers[Marker]) != "1")
+                    !headers.Any(header => header.Key.Equals(Marker, StringComparison.OrdinalIgnoreCase) &&
+                        Text(header.Value) == "1"))
                     continue;
 
                 if (!kept && handler is not null && group.Count == 1 && JsonNode.DeepEquals(existing, handler))
@@ -112,6 +116,7 @@ public static class ClaudeHooks
             ReadOnlyMemory<byte> json = original;
             if (json.Span.StartsWith(Encoding.UTF8.Preamble))
                 json = json[Encoding.UTF8.Preamble.Length..];
+            StrictUtf8.GetCharCount(json.Span);
             var settings = JsonNode.Parse(json.Span,
                 documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
                 ?? throw new InvalidDataException("Claude Code settings must be a JSON object.");
@@ -125,7 +130,7 @@ public static class ClaudeHooks
                     groups.Any(item => item is not JsonObject group ||
                         group.ContainsKey("matcher") && Text(group["matcher"]) is null ||
                         group["hooks"] is not JsonArray handlers ||
-                        handlers.Any(h => h is not JsonObject hook || string.IsNullOrEmpty(Text(hook["type"])))))
+                        handlers.Any(h => h is not JsonObject hook || !ValidHandler(hook))))
                     throw new InvalidDataException("A Claude Code hook has an invalid structure.");
             }
             return settings;
@@ -134,7 +139,49 @@ public static class ClaudeHooks
         {
             throw new InvalidDataException("Claude Code settings contain invalid JSON.");
         }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidDataException("Claude Code settings must use valid UTF-8.");
+        }
     }
+
+    static bool ValidHandler(JsonObject hook)
+    {
+        if (hook.ContainsKey("if") && Text(hook["if"]) is null ||
+            hook.ContainsKey("statusMessage") && Text(hook["statusMessage"]) is null ||
+            !OptionalBoolean(hook, "once") ||
+            hook.ContainsKey("timeout") && (hook["timeout"] is not JsonValue timeout ||
+                !timeout.TryGetValue<double>(out var seconds) || !double.IsFinite(seconds) || seconds <= 0))
+            return false;
+
+        return Text(hook["type"]) switch
+        {
+            "http" => Uri.TryCreate(Text(hook["url"]), UriKind.Absolute, out var url) &&
+                url.Scheme is "http" or "https" &&
+                (!hook.ContainsKey("headers") || hook["headers"] is JsonObject headers &&
+                    headers.All(h => h.Key.Length > 0 && Text(h.Value) is not null)) &&
+                OptionalStrings(hook, "allowedEnvVars") && ValidFailureMode(hook),
+            "command" => !string.IsNullOrWhiteSpace(Text(hook["command"])) &&
+                OptionalStrings(hook, "args") && OptionalBoolean(hook, "async") &&
+                OptionalBoolean(hook, "asyncRewake") && ValidFailureMode(hook) &&
+                (!hook.ContainsKey("shell") || Text(hook["shell"]) is "bash" or "powershell"),
+            "mcp_tool" => !string.IsNullOrWhiteSpace(Text(hook["server"])) &&
+                !string.IsNullOrWhiteSpace(Text(hook["tool"])) &&
+                (!hook.ContainsKey("input") || hook["input"] is JsonObject) && ValidFailureMode(hook),
+            "prompt" or "agent" => Text(hook["prompt"]) is not null &&
+                (!hook.ContainsKey("model") || Text(hook["model"]) is not null),
+            _ => false
+        };
+    }
+
+    static bool OptionalStrings(JsonObject hook, string name) =>
+        !hook.ContainsKey(name) || hook[name] is JsonArray values && values.All(v => Text(v) is not null);
+
+    static bool OptionalBoolean(JsonObject hook, string name) =>
+        !hook.ContainsKey(name) || hook[name] is JsonValue value && value.TryGetValue<bool>(out _);
+
+    static bool ValidFailureMode(JsonObject hook) =>
+        !hook.ContainsKey("onFailure") || Text(hook["onFailure"]) is "continue" or "block";
 
     static string? Text(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
@@ -148,7 +195,6 @@ public static class ClaudeHooks
 
     public sealed class Edit
     {
-        static readonly object SaveLock = new();
         public string SettingsPath { get; }
         public string Summary { get; }
         public bool HasChanges => replacement is not null;
@@ -169,38 +215,64 @@ public static class ClaudeHooks
             if (replacement is null)
                 return null;
 
-            var prefix = $"{SettingsPath}.cydstats-{Guid.NewGuid():N}";
-            var backup = prefix + ".bak";
-            var staged = prefix + ".tmp";
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            var key = OperatingSystem.IsWindows() ? SettingsPath.ToUpperInvariant() : SettingsPath;
+            using var saveLock = new Mutex(false, "CydStats.ClaudeHooks." +
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
             try
             {
-                using (var file = new FileStream(staged, FileMode.CreateNew, FileAccess.Write))
+                if (!saveLock.WaitOne(TimeSpan.FromSeconds(5)))
+                    throw new IOException("Claude Code settings are being edited. Try again.");
+            }
+            catch (AbandonedMutexException) { } // The lock was acquired after a previous edit stopped.
+            try
+            {
+                return Save(replacement);
+            }
+            finally { saveLock.ReleaseMutex(); }
+        }
+
+        string Save(byte[] content)
+        {
+            var directory = Path.GetDirectoryName(SettingsPath)!;
+            var namePrefix = Path.GetFileName(SettingsPath) + ".cydstats-";
+            Directory.CreateDirectory(directory);
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (var abandoned in Directory.EnumerateFiles(directory, "*.tmp"))
+            {
+                var name = Path.GetFileName(abandoned);
+                if (name.Length == namePrefix.Length + 36 && name.StartsWith(namePrefix, comparison) &&
+                    name.EndsWith(".tmp", comparison) &&
+                    Guid.TryParseExact(name.AsSpan(namePrefix.Length, 32), "N", out _))
+                    File.Delete(abandoned);
+            }
+
+            var prefix = Path.Combine(directory, namePrefix + Guid.NewGuid().ToString("N"));
+            var backup = prefix + ".bak";
+            var staged = prefix + ".tmp";
+            try
+            {
+                WriteNew(staged, content);
+                var current = Read(SettingsPath);
+                if ((current is null) != (original is null) || !current.AsSpan().SequenceEqual(original))
+                    throw new IOException("Claude Code settings changed. Preview the changes again.");
+                if (original is not null)
+                    File.Replace(staged, SettingsPath, backup);
+                else
                 {
-                    file.Write(replacement);
-                    file.Flush(flushToDisk: true);
-                }
-                lock (SaveLock)
-                {
-                    var current = Read(SettingsPath);
-                    if ((current is null) != (original is null) || !current.AsSpan().SequenceEqual(original))
-                        throw new IOException("Claude Code settings changed. Preview the changes again.");
-                    if (original is not null)
-                        File.Replace(staged, SettingsPath, backup);
-                    else
-                    {
-                        // A missing file has no original bytes; an empty object restores the default settings.
-                        using (var file = new FileStream(backup, FileMode.CreateNew, FileAccess.Write))
-                        {
-                            file.Write("{}\n"u8);
-                            file.Flush(flushToDisk: true);
-                        }
-                        File.Move(staged, SettingsPath);
-                    }
+                    // A missing file has no original bytes; an empty object restores the default settings.
+                    WriteNew(backup, "{}\n"u8);
+                    File.Move(staged, SettingsPath);
                 }
                 return backup;
             }
             finally { File.Delete(staged); }
+        }
+
+        static void WriteNew(string path, ReadOnlySpan<byte> content)
+        {
+            using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            file.Write(content);
+            file.Flush(flushToDisk: true);
         }
     }
 }
