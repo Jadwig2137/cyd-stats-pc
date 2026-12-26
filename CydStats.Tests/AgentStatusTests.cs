@@ -341,6 +341,36 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
     }
 
     [Fact]
+    public async Task LinkedClaudeSettingsAreRefused()
+    {
+        string real = Path.Combine(root, "real"), linked = Path.Combine(root, "claude"), file = Path.Combine(real, "settings.json");
+        Directory.CreateDirectory(real);
+        File.WriteAllText(file, "{}");
+        // Changed to a link after the preview.
+        Directory.CreateDirectory(linked);
+        var claude = agents.Connections[0];
+        var early = await agents.PreviewConnectAsync(claude);
+        Directory.Delete(linked);
+        using (var link = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+            $"/d /c mklink /J \"{linked}\" \"{real}\"") { UseShellExecute = false, CreateNoWindow = true })!)
+            await link.WaitForExitAsync();
+        Assert.True(File.Exists(Path.Combine(linked, "settings.json")));
+        try
+        {
+            const string message = "symbolic link or junction";
+            Assert.Contains(message, Assert.Throws<IOException>(early.Apply).Message);
+            Assert.Contains(message, (await Assert.ThrowsAsync<IOException>(() => agents.PreviewConnectAsync(claude))).Message);
+            Assert.Contains(message, Assert.Throws<IOException>(claude.PreviewDisconnect).Message);
+            var status = claude.Status(agents.Address, AgentToken.LoadOrCreate(TokenFile));
+            Assert.Equal(AgentLinkState.Problem, status.State);
+            Assert.Contains(message, status.Message);
+            Assert.Equal("{}", File.ReadAllText(file));
+            Assert.Equal([file], Directory.GetFileSystemEntries(real));
+        }
+        finally { Directory.Delete(linked); }
+    }
+
+    [Fact]
     public async Task TokenIsCreatedOnceAndProtected()
     {
         string token = AgentToken.LoadOrCreate(TokenFile);

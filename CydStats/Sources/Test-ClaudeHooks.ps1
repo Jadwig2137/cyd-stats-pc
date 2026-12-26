@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $directory = Join-Path $ArtifactsPath ("hook-tests-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 try {
-    Copy-Item (Join-Path $PSScriptRoot 'ClaudeHooks.cs') $directory
+    Copy-Item (Join-Path $PSScriptRoot 'ClaudeHooks.cs'), (Join-Path $PSScriptRoot 'LinkedPath.cs') $directory
     @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -18,7 +18,7 @@ try {
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="ClaudeHooks.cs;Program.cs" />
+    <Compile Include="ClaudeHooks.cs;LinkedPath.cs;Program.cs" />
   </ItemGroup>
 </Project>
 '@ | Set-Content (Join-Path $directory 'ClaudeHooksTests.csproj') -Encoding UTF8

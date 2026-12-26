@@ -48,20 +48,8 @@ public static class OpenCodeConnection
             text.StartsWith(Encoding.UTF8.GetBytes(Marker + "\r\n"));
     }
 
-    static void CheckPath(string root, string path)
-    {
-        for (string? item = path; item is not null; item = Path.GetDirectoryName(item))
-        {
-            try
-            {
-                if (File.GetAttributes(item).HasFlag(FileAttributes.ReparsePoint))
-                    throw new IOException("The OpenCode plugin path contains a symbolic link or junction.");
-            }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
-            if (item == root) break;
-        }
-    }
+    static void CheckPath(string root, string path) =>
+        LinkedPath.Refuse(root, path, "The OpenCode plugin path contains a symbolic link or junction.");
 
     static byte[]? Read(string path)
     {

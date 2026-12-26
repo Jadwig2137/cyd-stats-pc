@@ -47,6 +47,7 @@ public static class ClaudeHooks
             throw new ArgumentException("Select supported Claude Code events.", nameof(events));
 
         var path = Path.GetFullPath(settingsPath);
+        CheckPath(path);
         var original = Read(path);
         var settings = Parse(original, selected);
         var hooks = (JsonObject?)settings["hooks"];
@@ -79,6 +80,9 @@ public static class ClaudeHooks
             : $"Set CYD Stats HTTP hooks to {address}: {string.Join(", ", changed)}.";
         return new Edit(path, summary, original, Encoding.UTF8.GetBytes(settings.ToJsonString(Indented) + "\n"));
     }
+
+    static void CheckPath(string path) => LinkedPath.Refuse(Path.GetDirectoryName(path)!, path,
+        "The Claude Code settings file or its folder is a symbolic link or junction. CYD Stats does not change linked settings.");
 
     static bool Update(JsonArray groups, JsonObject? handler, string? matcher)
     {
@@ -213,6 +217,7 @@ public static class ClaudeHooks
 
         string Save(byte[] content)
         {
+            CheckPath(SettingsPath);
             var directory = Path.GetDirectoryName(SettingsPath)!;
             var namePrefix = Path.GetFileName(SettingsPath) + ".cydstats-";
             Directory.CreateDirectory(directory);
