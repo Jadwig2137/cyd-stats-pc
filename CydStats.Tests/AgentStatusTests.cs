@@ -301,6 +301,21 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
     }
 
     [Fact]
+    public async Task TurningOffForgetsRequestsAndRuns()
+    {
+        await OpenCode("a", "needs_you", "one");
+        await OpenCode("b", "working", "two");
+        await Claude("c", "PermissionRequest", "three");
+        await Claude("d", "UserPromptSubmit", "four");
+        await OpenCode("e", "finished", "five");
+        await agents.SetEnabledAsync(false);
+        await agents.SetEnabledAsync(true);
+        await Expect("five=Finished", "finished Finished five False");
+        await OpenCode("a", "needs_you", "one");
+        await Expect("one=Needs you five=Finished", "needs_you Needs you one True");
+    }
+
+    [Fact]
     public async Task TokenIsCreatedOnceAndProtected()
     {
         string token = AgentToken.LoadOrCreate(TokenFile);

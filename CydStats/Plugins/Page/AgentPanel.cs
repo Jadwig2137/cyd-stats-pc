@@ -88,16 +88,9 @@ public partial class MainWindow
                 if (!edit.HasChanges) return $"{tool.Name} is already connected. Nothing was changed.";
                 bool exists = File.Exists(edit.File);
                 if (!window.Ask(AgentText.Connect(tool, edit, agents.Address, exists)) || window.quitting) return "Nothing was changed.";
-                return AgentText.Done(tool, edit, exists ? await Task.Run(edit.Apply) : await Created(edit), true);
+                return AgentText.Done(tool, edit, await Task.Run(edit.Apply), true);
             });
             Refresh();
-        }
-
-        // Without an earlier file there is nothing worth offering as a backup.
-        static async Task<string?> Created(AgentEdit edit)
-        {
-            await Task.Run(edit.Apply);
-            return null;
         }
 
         async void Disconnect(AgentConnection tool)

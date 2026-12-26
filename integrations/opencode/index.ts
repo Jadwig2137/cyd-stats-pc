@@ -14,7 +14,7 @@ const eventTypes = [
 
 type Status = "working" | "needs_you" | "finished" | "failed" | "clear"
 type Identity = { project: string; subagent: boolean }
-type Session = { pairs: Set<string>; overflow: boolean; seen: number; identity?: Identity }
+type Session = { pairs: Set<string>; overflow: boolean; seen: number; cleared: boolean; identity?: Identity }
 type Update = { status: Status; revision: number; session: Session; due: number; retries: number }
 type Event = {
   type: string
@@ -26,6 +26,7 @@ type Options = {
   send: (event: Identity & { session: string; status: Status; revision: number }, signal: AbortSignal) => Promise<number>
   now?: () => number
   retryDelays?: readonly number[]
+  closeLimit?: number
 }
 
 const utf8 = new TextEncoder()
@@ -65,13 +66,14 @@ function directoryPath(path: string) {
   return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized
 }
 
-export function createAdapter({ lookup, send, now = Date.now, retryDelays = delays }: Options) {
+export function createAdapter({ lookup, send, now = Date.now, retryDelays = delays, closeLimit = 500 }: Options) {
   const stop = new AbortController()
   const sessions = new Map<string, Session>()
   const pending = new Map<string, Update>()
   const inFlight = new Set<string>()
   let revision = -1
   let timer: ReturnType<typeof setTimeout> | undefined
+  let closing: Promise<void> | undefined
 
   function expire() {
     const time = now()
@@ -116,6 +118,7 @@ export function createAdapter({ lookup, send, now = Date.now, retryDelays = dela
       const code = await send({ session: id, project: identity.project, status: work.status,
         subagent: identity.subagent, revision: work.revision }, deadline())
       retry = code >= 500 && code <= 599
+      if (pending.get(id) === work) work.session.cleared = work.status === "clear" && code === 204
     } catch {
       retry = true
     } finally {
@@ -171,7 +174,7 @@ export function createAdapter({ lookup, send, now = Date.now, retryDelays = dela
         sessions.delete(oldest)
         pending.delete(oldest)
       }
-      session = { pairs: new Set(), overflow: false, seen: now() }
+      session = { pairs: new Set(), overflow: false, seen: now(), cleared: false }
     }
     if (pair) {
       if (adding) {
@@ -188,6 +191,7 @@ export function createAdapter({ lookup, send, now = Date.now, retryDelays = dela
       status = "needs_you"
     }
     session.seen = now()
+    session.cleared = false
     sessions.delete(id)
     sessions.set(id, session)
     revision = Math.max(session.seen, revision + 1)
@@ -195,14 +199,39 @@ export function createAdapter({ lookup, send, now = Date.now, retryDelays = dela
     schedule()
   }
 
+  // Nobody reports these sessions any more, so the PC must not keep waiting for an answer.
+  async function clearAll() {
+    // Without an identity nothing was ever sent.
+    const open = [...sessions].filter(([, session]) => session.identity && !session.cleared)
+    stop.abort()
+    clearTimeout(timer)
+    pending.clear()
+    sessions.clear()
+    if (!open.length) return
+    const limit = new AbortController()
+    const worker = async () => {
+      for (let next = open.pop(); next && !limit.signal.aborted; next = open.pop()) {
+        const [id, { identity }] = next
+        revision = Math.max(now(), revision + 1)
+        try {
+          await send({ session: id, project: identity!.project, status: "clear",
+            subagent: identity!.subagent, revision }, limit.signal)
+        } catch {}
+      }
+    }
+    let end: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.all(Array.from({ length: 8 }, worker)),
+      new Promise((resolve) => { end = setTimeout(resolve, closeLimit) }),
+    ])
+    clearTimeout(end)
+    limit.abort()
+  }
+
   return {
     event,
-    close() {
-      stop.abort()
-      clearTimeout(timer)
-      pending.clear()
-      sessions.clear()
-    },
+    // Takes at most closeLimit and never fails.
+    close: () => closing ??= clearAll(),
   }
 }
 
@@ -227,7 +256,7 @@ export default Plugin.define({
     })
     const close = () => {
       controller.abort()
-      adapter.close()
+      return adapter.close()
     }
     void (async () => {
       for await (const event of ctx.event.subscribe({ types: [...eventTypes], signal: controller.signal })) {

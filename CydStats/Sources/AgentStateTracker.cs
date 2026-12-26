@@ -148,6 +148,16 @@ public sealed class AgentStateTracker(TimeProvider? clock = null)
         }
     }
 
+    // Nobody listens from here on, so a request may be answered or a run may end unnoticed.
+    internal void DropUnfinished()
+    {
+        lock (gate)
+        {
+            foreach (var key in active.Where(x => x.Value.State.Status is "needs_you" or "working").Select(x => x.Key).ToArray())
+                Remove(key);
+        }
+    }
+
     void Expire(long now)
     {
         foreach (var item in active.Where(x => now - x.Value.Received >=

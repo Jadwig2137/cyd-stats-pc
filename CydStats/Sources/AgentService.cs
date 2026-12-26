@@ -74,7 +74,8 @@ public sealed class AgentService : IAsyncDisposable
     {
         if (receiver is not { } current) return;
         receiver = null;
-        await current.DisposeAsync();
+        try { await current.DisposeAsync(); }
+        finally { Tracker.DropUnfinished(); }
     }
 
     string Token() => token ??= AgentToken.LoadOrCreate(tokenFile);

@@ -114,6 +114,50 @@ test("keeps at most 64 queued sessions and ignores replies for evicted pairs", a
   assert.equal(sent.find((item) => item.session === "s64")?.status, "working")
 })
 
+test("closing clears every session that the PC still shows", async () => {
+  const sent: Update[] = []
+  let busy = 0, most = 0, refuse = true
+  const adapter = createAdapter({ lookup, retryDelays: [], send: async (item) => {
+    sent.push(item)
+    most = Math.max(most, ++busy)
+    await sleep(1)
+    busy--
+    return refuse && item.session === "lost" ? 503 : 204
+  } })
+  for (let i = 0; i < 60; i++) adapter.event({ type: "permission.asked", data: { sessionID: `s${i}`, id: "a" } })
+  await until(() => sent.length === 60)
+  for (const sessionID of ["done", "lost"]) adapter.event({ type: "session.execution.interrupted", data: { sessionID } })
+  await until(() => sent.length === 62 && busy === 0)
+  await sleep(5)
+  const before = Math.max(...sent.map((item) => item.revision))
+  refuse = false
+  sent.length = most = 0
+  await Promise.all([adapter.close(), adapter.close()])
+  adapter.event({ type: "permission.asked", data: { sessionID: "late", id: "a" } })
+  await sleep(10)
+  assert.deepEqual(sent.map((item) => item.session).sort(),
+    [...Array.from({ length: 60 }, (_, i) => `s${i}`), "lost"].sort())
+  assert.ok(sent.every((item) => item.status === "clear" && item.revision > before && item.project === "demo"))
+  assert.equal(new Set(sent.map((item) => item.revision)).size, sent.length)
+  assert.ok(most <= 8)
+})
+
+test("closing is quick and quiet when the receiver hangs or fails", async () => {
+  for (const reply of [() => new Promise<number>(() => {}), () => { throw new Error("Receiver is closed") }]) {
+    let sent = 0
+    const adapter = createAdapter({ lookup, send: async (item) => {
+      sent++
+      return item.status === "clear" ? reply() : 204
+    } })
+    adapter.event({ type: "permission.asked", data: { sessionID: "s", id: "a" } })
+    await until(() => sent === 1)
+    const start = Date.now()
+    await adapter.close()
+    assert.ok(Date.now() - start < 1000)
+    assert.equal(sent, 2)
+  }
+})
+
 test("sends the token and event directly to loopback with an ambient proxy configured", async (t) => {
   const token = "a".repeat(64)
   const body = JSON.stringify({ session: "s", project: "démonstration", status: "needs_you",

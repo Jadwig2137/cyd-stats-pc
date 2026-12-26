@@ -75,8 +75,14 @@ public sealed partial class PluginPageTests
         Assert.Contains("nothing to back up", Text(prompts[^1]));
         Assert.Contains(token, File.ReadAllText(OpenCodeFile));
         await Press("Disconnect OpenCode");
+        question = Text(prompts[^1]);
+        Assert.Contains("This file is removed", question);
+        Assert.Contains("moved to a backup in the same folder, named index.ts.cydstats-", question);
+        Assert.DoesNotContain("changed", question);
         Assert.False(File.Exists(OpenCodeFile));
-        Assert.Contains(token, File.ReadAllText(Assert.Single(Backups(OpenCodeFolder))));
+        backup = Assert.Single(Backups(OpenCodeFolder));
+        Assert.Contains(token, File.ReadAllText(backup));
+        Assert.Contains($"Removed {OpenCodeFile}. The backup is {backup}.", Result);
 
         string said = Words(Page) + Private<TextBox>("logBox").Text + string.Concat(prompts.Select(Text)) + File.ReadAllText(TokenFile);
         Assert.DoesNotContain(token, said);
@@ -85,6 +91,21 @@ public sealed partial class PluginPageTests
             .Invoke(window, ["Plugins"]);
         Render((System.Windows.FrameworkElement)window.Content, 1080, 1100, "agents");
         Render((System.Windows.FrameworkElement)window.CreatePrompt(prompts[0]).Content, 560, 640, "agents-prompt");
+    });
+
+    [Fact]
+    public void ConnectWithoutClaudeSettingsNamesTheEmptyBackup() => OnAgentPage(AgentStatusTests.FreePort(), async () =>
+    {
+        Directory.CreateDirectory(ClaudeFolder);
+        answer = true;
+        await Press("Connect Claude Code");
+        Assert.DoesNotContain("nothing to back up", Text(prompts[^1]));
+        Assert.Contains("only contains empty settings: {}", Text(prompts[^1]));
+        string backup = Assert.Single(Backups(ClaudeFolder));
+        Assert.Equal("{}", File.ReadAllText(backup).Trim());
+        Assert.Contains(backup, Result);
+        await Press("Disconnect Claude Code");
+        Assert.Equal("{}", File.ReadAllText(ClaudeFile).Trim());
     });
 
     [Fact]

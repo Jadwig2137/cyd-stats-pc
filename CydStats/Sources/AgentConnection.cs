@@ -3,7 +3,7 @@ namespace CydStats;
 public enum AgentLinkState { Missing, Off, Connected, Outdated, Problem }
 public sealed record AgentLinkStatus(AgentLinkState State, string Message);
 
-// A change that was only read so far. Apply writes it and returns the path of the backup, if there was a file to back up.
+// A change that was only read so far. Apply writes it and returns the path of the backup, if it made one.
 internal sealed record AgentEdit(string File, bool HasChanges, Func<string?> Apply);
 
 // One coding tool that can report to CYD Stats. Every call reads the tool's file again.
@@ -15,6 +15,10 @@ internal abstract class AgentConnection(string folder)
     // What Connect adds, for the question. It never contains the key.
     public abstract IReadOnlyList<string> Added(string address);
     public abstract IReadOnlyList<string> Sent { get; }
+    // What Connect says about the backup when the file does not exist yet.
+    public virtual string NoFile => "There is no such file yet, so there is nothing to back up.";
+    // Whether Disconnect removes the whole file instead of editing it.
+    public virtual bool OwnFile => false;
     protected abstract AgentEdit Connect(string address, string token);
     protected abstract AgentEdit Disconnect();
 
@@ -64,6 +68,8 @@ internal sealed class ClaudeConnection(string folder) : AgentConnection(folder)
         ? custom : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
 
     public override string Name => "Claude Code";
+    public override string NoFile =>
+        "There is no such file yet, so the backup in the same folder only contains empty settings: {}";
     string SettingsPath => Path.Combine(Folder, "settings.json");
 
     public override IReadOnlyList<string> Added(string address) =>
@@ -92,6 +98,7 @@ internal sealed class OpenCodeLink(string folder) : AgentConnection(folder)
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"), "opencode");
 
     public override string Name => "OpenCode";
+    public override bool OwnFile => true;
 
     public override IReadOnlyList<string> Added(string address) =>
     [
