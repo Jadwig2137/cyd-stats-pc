@@ -47,7 +47,7 @@ public sealed class PluginRunner : IAsyncDisposable
         this.store = store;
         this.clock = clock ?? TimeProvider.System;
         access = new(store, sources, Find, () => OpenWeb!());
-        engine = new(access, access, access, access) 
+        engine = new(access, access, access, access)
         {
             Launch = () => Launch!(),
             // The scripts start again without their variables, so nobody would end what they showed.

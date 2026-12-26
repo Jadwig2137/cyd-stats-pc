@@ -4,7 +4,7 @@
 
 Verified on Windows, without a board and without starting the app window by hand:
 
-- Full C# suite: **748 passed**. It includes the plugin package tests, the exchange rate sample and the example from the author guide, installed from files and run in the real helper process with a fake web server.
+- Full C# suite: **753 passed**. It includes the plugin package tests, the exchange rate sample and the example from the author guide, installed from files and run in the real helper process with a fake web server.
 - Python host and firmware source tests: **124 passed**.
 - Firmware host tests: **8 of 8 passed** (`alert_banner`, `lyrics_window`, `playback_clock`, `plugin_http`, `plugin_page`, `spectrum_bars`, `text_fit`, `touch_gate`).
 - Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
