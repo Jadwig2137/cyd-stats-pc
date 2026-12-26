@@ -932,7 +932,7 @@ void drawPluginIcon(PluginIcon icon, int x, int y, uint16_t color) {
 void drawPluginRow(const PluginRow &row, const Theme &colors) {
   int y = row.y, x = 8, width = 304;
   uint16_t color = pluginColor(row.color, colors);
-  tft.fillRect(x, y, width, row.height, colors.background);
+  tft.fillRect(x - 1, y, width + 1, row.height, colors.background); // j starts left of its position.
   if (row.icon != PluginIcon::None) {
     drawPluginIcon(row.icon, x, y + (row.height - 14) / 2, color);
     x += 20;
@@ -945,7 +945,7 @@ void drawPluginRow(const PluginRow &row, const Theme &colors) {
       break;
     case PluginRowType::Number:
       drawText(row.label(), x, y + 10, half, FONT_BODY, colors.text);
-      drawText(row.value(), right, y, half, FONT_HERO, color, TR_DATUM);
+      drawText(row.value(), right, y + 1, half, FONT_HERO, color, TR_DATUM); // Accented capitals rise one pixel.
       break;
     case PluginRowType::Progress:
       drawText(row.label(), x, y + 2, half, FONT_BODY, colors.text);
@@ -989,19 +989,19 @@ void drawPluginContent(bool full) {
     PluginPageChanges change = page.changesFrom(drawnPluginPage);
     if (!full && !drawnPluginPage.present) tft.fillRect(8, 96, 304, 20, colors.background);
     if (full || change.heading) {
-      tft.fillRect(8, 28, 304, 24, colors.background);
+      tft.fillRect(7, 28, 305, 24, colors.background);
       drawText(page.title, 8, 32, 240, FONT_BODY, colors.text);
       drawText(String(page.position) + "/" + String(page.count), 311, 32, 64, FONT_BODY, colors.muted, TR_DATUM);
     }
     if (!full && change.clearFrom < PluginPage::kEnd) {
-      tft.fillRect(8, change.clearFrom, 304, PluginPage::kEnd - change.clearFrom, colors.background);
+      tft.fillRect(7, change.clearFrom, 305, PluginPage::kEnd - change.clearFrom, colors.background);
     }
     for (uint8_t i = 0; i < page.rowCount; i++) {
       if (full || (change.rows & (1u << i))) drawPluginRow(page.rows[i], colors);
     }
   } else if (full || drawnPluginPage.present || view != drawnPluginView) {
     if (!full) {
-      if (drawnPluginPage.present) tft.fillRect(8, 28, 304, drawnPluginPage.endY() - 28, colors.background);
+      if (drawnPluginPage.present) tft.fillRect(7, 28, 305, drawnPluginPage.endY() - 28, colors.background);
       else tft.fillRect(8, 96, 304, 20, colors.background);
     }
     drawText(pluginEmptyMessage(view), 160, 96, 304, FONT_BODY, colors.muted, TC_DATUM, colors.background);
