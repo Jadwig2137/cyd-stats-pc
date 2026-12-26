@@ -77,9 +77,8 @@ public class PluginDeliveryTests
             catch (Exception) { Delivery.Failed(); }
             for (int left = 980; left > 0; left -= 50)
             {
-                Delivery.Pump(left);
                 // Wi-Fi replies come from another thread.
-                await Task.Delay(1);
+                if (Delivery.Pump(left) == 50 && Link.Route.StartsWith("Wi-Fi")) await Task.Delay(1);
                 Now += 50;
             }
         }
