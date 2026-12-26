@@ -178,6 +178,8 @@ public sealed partial class PluginStore
                 next.Settings.Add(field.Key, value);
             }
         }
+        // The old hosts were approved for what was stored, the new ones were not.
+        if (newHost) return;
         foreach (var (key, value) in old.Storage) next.Storage.Add(key, value);
     }
 

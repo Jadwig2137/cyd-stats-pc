@@ -72,8 +72,10 @@ internal static class PluginText
     {
         var grants = manifest.Permissions;
         var warnings = new List<string>();
-        if (grants.Hosts.Count > 0 && Data(grants).Count > 0)
-            warnings.Add("This plugin can both read data and use the web. It could send everything it reads to the websites listed here.");
+        bool text = manifest.Settings.Any(field => field.Type == PluginSettingType.Text);
+        if (grants.Hosts.Count > 0 && (text || Data(grants).Count > 0))
+            warnings.Add("This plugin can both read data and use the web. It could send everything it reads" +
+                (text ? ", including what you enter in its settings," : "") + " to the websites listed here.");
         if (manifest.Settings.Any(field => field.Type == PluginSettingType.Secret))
             warnings.Add("It has a setting for a private key. Every website listed here could receive a key you save and " +
                 "could reveal it, also to the plugin.");
@@ -98,6 +100,8 @@ internal static class PluginText
             if (added.Wake) news.Add("Waking the display during scheduled sleep");
             sections.Add(news.Count == 0 ? new("New permissions", ["This update asks for nothing new"])
                 : new("This update asks for more", news));
+            if (added.Hosts.Count > 0)
+                warnings.Add("The data this plugin has stored is deleted, because the plugin can use new websites.");
             if (added.Hosts.Count > 0 && manifest.Settings.Any(field => field.Type == PluginSettingType.Secret))
                 warnings.Add("Saved keys are deleted, because the plugin can use new websites. Enter them again after the update.");
         }

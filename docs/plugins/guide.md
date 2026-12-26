@@ -144,7 +144,7 @@ alert({ key: "disk-1790000000000", level: "slow", title: "Disk is almost full", 
 
 ## Permissions
 
-The app shows every permission before it installs the plugin. An update that asks for more shows what is new.
+The app shows every permission before it installs the plugin. An update that asks for more shows what is new. An update that adds a host also deletes the plugin's storage and saved keys.
 
 ```json
 "permissions": { "readings": true, "wake": true, "hosts": ["api.example.com"] }

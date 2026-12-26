@@ -214,11 +214,14 @@ public class StoreTests : IDisposable
         var same = store.Preview(Package(version: "2.0.0", permissions: Host, settings: fields));
         store.Install(same, confirmUpdate: true);
         Assert.Equal(Key, store.ReadSecret("sample", "token"));
+        Assert.Equal("data", store.GetStorage("sample", "kept"));
         var expand = store.Preview(Package(version: "3.0.0", permissions: expanded, settings: fields));
         Assert.True(expand.RequiresPermissionConsent);
         store.Install(expand, approvePermissions: true, confirmUpdate: true);
         Assert.Null(store.ReadSecret("sample", "token"));
+        Assert.Null(store.GetStorage("sample", "kept"));
         store.SetSecret("sample", "token", Key);
+        store.SetStorage("sample", "kept", "data");
         var shrink = store.Preview(Package(version: "4.0.0", permissions: Host, settings: fields));
         Assert.False(shrink.RequiresPermissionConsent);
         store.Install(shrink, confirmUpdate: true);

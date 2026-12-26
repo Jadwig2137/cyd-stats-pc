@@ -145,6 +145,14 @@ public sealed partial class PluginPageTests : IDisposable
         Assert.Contains("No data from this PC", text);
         Assert.Contains("It cannot wake", text);
         Assert.Empty(prompts[^1].Warnings);
+
+        const string web = """{"hosts":["a.example.com"]}""";
+        await Install("web", permissions: web);
+        Assert.Empty(prompts[^1].Warnings);
+        await Install("form", permissions: web, settings: """[{"key":"city","label":"City","type":"text"}]""");
+        Assert.Contains("including what you enter in its settings", Assert.Single(prompts[^1].Warnings));
+        await Install("offline", settings: """[{"key":"city","label":"City","type":"text"}]""");
+        Assert.Empty(prompts[^1].Warnings);
     });
 
     [Fact]
@@ -163,12 +171,14 @@ public sealed partial class PluginPageTests : IDisposable
         Assert.Contains("Website: new.example.com", text);
         Assert.DoesNotContain("Website: a.example.com", text);
         Assert.Contains("Saved keys are deleted", text);
+        Assert.Contains("The data this plugin has stored is deleted", text);
         answer = true;
         await Install("demo", "1.1.0", more, key);
         Assert.Equal(new Version(1, 1, 0), Status("demo").Manifest.Version);
         Assert.False(Status("demo").Settings.GetProperty("token").GetBoolean());
         await Install("demo", "1.2.0", more, key);
         Assert.Contains("asks for nothing new", Text(prompts[^1]));
+        Assert.DoesNotContain("is deleted", Text(prompts[^1]));
         await Install("demo", "1.2.0", more, key);
         Assert.Equal("An update must have a higher plugin version.", Result);
         Assert.Contains(result(), Words(Page));
