@@ -7,7 +7,7 @@ enum RenderDirty : uint16_t {
   RENDER_HEADER = 1 << 0,
   RENDER_HOME = 1 << 1,
   RENDER_HOME_METRICS = 1 << 2,
-  RENDER_TRENDS = 1 << 3,
+  RENDER_PLUGIN = 1 << 3,
   RENDER_MEDIA_DETAILS = 1 << 4,
   RENDER_MEDIA_ARTWORK = 1 << 5,
   RENDER_MEDIA_PROGRESS = 1 << 6,

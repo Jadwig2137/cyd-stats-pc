@@ -38,7 +38,7 @@ def main():
     expect(status, 200, "status")
     status_payload = status.json()
     capabilities = set(status_payload.get("capabilities") or [])
-    required = {"display_config", "media_artwork", "extended_trends", "animations"}
+    required = {"display_config", "media_artwork", "animations"}
     if not required.issubset(capabilities):
         raise AssertionError(f"missing capabilities: {sorted(required - capabilities)}")
     performance = status_payload.get("performance") or {}
@@ -72,6 +72,10 @@ def main():
     expect(requests.post(root + "/api/v2/media/artwork", data=image_buffer.getvalue(), headers=valid_artwork_headers, timeout=3), 200, "valid artwork")
 
     display = {"version": 2, **settings["display"]}
+    if display.get("trend_seconds") is None:
+        display["trend_seconds"] = status_payload["display"]["trend_seconds"]
+    if display["trend_seconds"] not in (60, 300):
+        raise AssertionError("display trend_seconds must be 60 or 300")
     expect(requests.put(root + "/api/v2/display/config", json=display, headers=auth, timeout=3), 200, "valid display config")
 
     telemetry = {
@@ -94,7 +98,12 @@ def main():
         "weather": {},
     }
     expect(requests.post(root + "/api/v2/telemetry", json=telemetry, headers=auth, timeout=3), 200, "valid telemetry")
-    final_status = requests.get(root + "/status", timeout=3).json()
+    status = requests.get(root + "/status", timeout=3)
+    expect(status, 200, "updated status")
+    final_status = status.json()
+    if final_status["display"]["trend_seconds"] != display["trend_seconds"]:
+        raise AssertionError("status did not report the configured trend_seconds")
+    print("PASS legacy trend_seconds round trip")
     render = final_status["performance"]
     print(f"PASS render diagnostics: {render['full_redraws']} full, {render['partial_redraws']} partial, max {render['max_render_ms']} ms")
     print("API acceptance passed. Continue with the physical display/touch checklist in README.md.")
