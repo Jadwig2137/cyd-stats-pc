@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     Task? sender;
     Sender? runningSender;
     readonly CpuSource temperatures;
+    readonly PluginService plugins = new(Path.Combine(Store.Folder, "plugins"));
     bool busy, closed, quitting, settingsNotBackedUp;
     readonly CancellationTokenSource lifetime = new();
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -105,7 +106,7 @@ public partial class MainWindow : Window
         var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
-        }), Log, () => temperatures.Temperature);
+        }), Log, () => temperatures.Temperature) { RunPlugins = plugins.Run };
         Toggle.Content = "Stop sender";
         Connection.Text = "Connecting";
         Log("Sender started.");

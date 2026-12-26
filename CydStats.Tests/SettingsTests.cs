@@ -22,7 +22,27 @@ public class SettingsTests
         var original = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         var copy = JsonNode.Parse(Wire.Encode(settings))!.AsObject();
         copy["display"]!.AsObject().Remove("trend_seconds");
+        Assert.True(copy.Remove("plugins"));
         Assert.True(JsonNode.DeepEquals(original, copy));
+    }
+
+    [Fact]
+    public void PluginRotationHasADefaultAndLimits()
+    {
+        var settings = Wire.Parse<Settings>("{}");
+        settings.Validate();
+        Assert.Equal(15, settings.Plugins.RotationSeconds);
+        foreach (int seconds in new[] { 5, 300 })
+        {
+            settings.Plugins.RotationSeconds = seconds;
+            settings.Copy().Validate();
+            Assert.Equal(seconds, settings.Copy().Plugins.RotationSeconds);
+        }
+        foreach (int seconds in new[] { 4, 301 })
+        {
+            settings.Plugins.RotationSeconds = seconds;
+            Assert.Throws<InvalidDataException>(settings.Validate);
+        }
     }
 
     [Fact]

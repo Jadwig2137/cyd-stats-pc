@@ -125,7 +125,12 @@ public class StoreTests : IDisposable
         Install(store, Package());
         var folder = Assert.Single(Directory.GetDirectories(Revisions));
         File.WriteAllText(Path.Combine(folder, "manifest.json"), ManifestTests.Minimal[..^1] + ",\"permissions\":{\"wake\":true}}");
-        Assert.Throws<InvalidDataException>(() => store.List());
+        var item = Assert.Single(store.List());
+        Assert.Contains("damaged", item.Error);
+        Assert.Equal("sample", item.Manifest.Id);
+        Assert.True(item.Manifest.Permissions.IsEmpty);
+        Assert.Empty(item.Source);
+        Assert.Throws<InvalidDataException>(() => store.Preview(Package(version: "2.0.0")));
     }
 
     [Fact]

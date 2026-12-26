@@ -5,7 +5,8 @@ namespace CydStats;
 // Pages and alerts are in the configured order. Choosing between them is the sender's job.
 public sealed record PluginSnapshot(IReadOnlyList<PluginPage> Pages, IReadOnlyList<PluginAlert> Alerts);
 
-public enum PluginState { Off, Running, Retrying, Failed }
+// The files of a broken plugin are damaged. It never runs and can only be removed.
+public enum PluginState { Off, Running, Retrying, Failed, Broken }
 
 // Settings holds plain values, and only true or false for a secret.
 public sealed record PluginStatus(PluginManifest Manifest, bool Enabled, PluginState State, string Error,
@@ -171,7 +172,7 @@ public sealed class PluginRunner : IAsyncDisposable
     InstalledPlugin? Find(string id) => installed.FirstOrDefault(plugin => plugin.Manifest.Id == id);
 
     void Refresh() => installed = store.List().Select(plugin => new InstalledPlugin(plugin.Manifest, plugin.Source,
-        plugin.Enabled, JsonSerializer.SerializeToElement(plugin.Settings))).ToArray();
+        plugin.Enabled && plugin.Error == "", JsonSerializer.SerializeToElement(plugin.Settings), plugin.Error)).ToArray();
 
     Task Exclusive(Func<Task> action) => Task.Run(async () =>
     {
@@ -209,6 +210,7 @@ public sealed class PluginRunner : IAsyncDisposable
 
     PluginStatus Describe(InstalledPlugin plugin)
     {
+        if (plugin.Error != "") return new(plugin.Manifest, false, PluginState.Broken, plugin.Error, plugin.Settings);
         var fault = faults.GetValueOrDefault(plugin.Manifest.Id);
         var state = fault == null ? plugin.Enabled ? PluginState.Running : PluginState.Off
             : plugin.Enabled ? PluginState.Retrying : PluginState.Failed;

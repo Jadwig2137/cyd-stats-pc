@@ -81,6 +81,9 @@ public sealed class PluginManifest
         Settings = settings.AsReadOnly();
     }
 
+    // Stands in for a manifest that cannot be read or trusted. It grants nothing.
+    internal static PluginManifest Damaged(string id) => new(id, id, "", new Version(0, 0, 0), new(), []);
+
     public static PluginManifest Parse(ReadOnlyMemory<byte> bytes)
     {
         if (bytes.Length is < 1 or > MaxBytes)

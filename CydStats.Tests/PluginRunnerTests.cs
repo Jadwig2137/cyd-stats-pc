@@ -143,6 +143,74 @@ public sealed class PluginRunnerTests : IPluginSources, IAsyncLifetime
         Assert.Equal(PluginState.Running, Status("demo").State);
     }
 
+    [Theory]
+    [InlineData("main.js", "changed")]
+    [InlineData("manifest.json", "{")]
+    [InlineData("main.js", null)]
+    public async Task DamagedPackageIsListedAndRemovableWhileOthersRun(string file, string? content)
+    {
+        await Install("bad", Page, """{"readings":true}""");
+        await Install("good", Page);
+        await Tick();
+        Assert.Equal(2, runner.Snapshot.Pages.Count);
+        await runner.DisposeAsync();
+        string folder = Directory.GetDirectories(Path.Combine(root, "store", "packages"))
+            .Single(x => File.ReadAllText(Path.Combine(x, "manifest.json")).Contains("\"bad\""));
+        if (content == null) File.Delete(Path.Combine(folder, file));
+        else File.WriteAllText(Path.Combine(folder, file), content);
+
+        runner = Open();
+        Assert.Equal(["bad", "good"], runner.Plugins.Select(x => x.Manifest.Id));
+        Assert.Equal((PluginState.Broken, false), (Status("bad").State, Status("bad").Enabled));
+        Assert.Equal("The files of this plugin are damaged or missing. Remove it and install it again.", Status("bad").Error);
+        Assert.True(Status("bad").Manifest.Permissions.IsEmpty);
+        await runner.ReorderAsync(["good", "bad"]);
+        await runner.SetEnabledAsync("bad", true);
+        await Tick();
+        Assert.Equal("good", Assert.Single(runner.Snapshot.Pages).Id);
+        await runner.RemoveAsync("bad");
+        Assert.Equal(PluginState.Running, Assert.Single(runner.Plugins).State);
+        await Install("bad", Page);
+        await Tick();
+        Assert.Equal(2, runner.Snapshot.Pages.Count);
+    }
+
+    [Fact]
+    public async Task DamagedBuiltInIsReplacedByTheBundledCopy()
+    {
+        var package = PluginPackage.FromBytes("""{"format":1,"id":"slow-pc","name":"Slow","author":"CYD","version":"1.0.0"}"""u8,
+            "onUpdate(()=>{})"u8);
+        await runner.InstallBundledAsync(package);
+        await runner.SetEnabledAsync("slow-pc", false);
+        File.WriteAllText(Path.Combine(Directory.GetDirectories(Path.Combine(root, "store", "packages")).Single(), "main.js"), "x");
+        await runner.InstallBundledAsync(package);
+        Assert.Equal((PluginState.Off, ""), (Status("slow-pc").State, Status("slow-pc").Error));
+    }
+
+    [Fact]
+    public async Task ServiceRunsOneRunnerAtATime()
+    {
+        await runner.DisposeAsync();
+        var service = new PluginService(Path.Combine(root, "store"));
+        for (int i = 0; i < 2; i++)
+        {
+            using var stop = new CancellationTokenSource();
+            var shown = new TaskCompletionSource();
+            var first = service.Run(this, (_, _) => shown.TrySetResult(), stop.Token);
+            await shown.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var current = service.Runner;
+            Assert.NotNull(current);
+            var second = service.Run(this, (_, _) => Assert.Fail("Two runners share the store."), stop.Token);
+            await Task.Delay(50);
+            Assert.Same(current, service.Runner);
+            stop.Cancel();
+            await first.WaitAsync(TimeSpan.FromSeconds(10));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+            Assert.Null(service.Runner);
+        }
+        runner = Open();
+    }
+
     [Fact]
     public async Task ReadsNeedAPermissionAndAreSampledOnlyOnDemand()
     {

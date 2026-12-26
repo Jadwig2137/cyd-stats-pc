@@ -2,7 +2,8 @@ using CydStats.Plugins;
 
 namespace CydStats;
 
-internal sealed record InstalledPlugin(PluginManifest Manifest, string Source, bool Enabled, JsonElement Settings);
+internal sealed record InstalledPlugin(PluginManifest Manifest, string Source, bool Enabled, JsonElement Settings,
+    string Error = "");
 
 // Answers the helper. Every call looks the plugin up again, so it always sees current grants.
 internal sealed class PluginAccess(PluginStore store, IPluginSources sources, Func<string, InstalledPlugin?> find,

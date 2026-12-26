@@ -1,7 +1,8 @@
 namespace CydStats.Plugins;
 
+// With an error the package cannot be used, and only the id in the manifest is real.
 public sealed record PluginInstallation(PluginManifest Manifest, string Source, bool Enabled, int Order,
-    JsonObject Settings);
+    JsonObject Settings, string Error = "");
 
 public sealed class PluginInstallPlan
 {
@@ -37,7 +38,14 @@ public sealed partial class PluginStore
     }
 
     public IReadOnlyList<PluginInstallation> List() => Access(records =>
-        records.Select((record, index) => Installed(record, index)).ToArray());
+        records.Select((record, index) =>
+        {
+            try { return Installed(record, index); }
+            catch (InvalidDataException ex)
+            {
+                return new PluginInstallation(PluginManifest.Damaged(record.Id), "", record.Enabled, index, [], ex.Message);
+            }
+        }).ToArray());
 
     public PluginInstallPlan Preview(PluginPackage package) => Access(records =>
     {
@@ -71,10 +79,12 @@ public sealed partial class PluginStore
         if (!package.Manifest.IsBuiltIn)
             throw new InvalidDataException("This is not a built-in plugin ID.");
         var old = records.Find(record => record.Id == package.Manifest.Id);
-        var current = old == null ? null : ReadPackage(old).Manifest;
-        if (old != null && current!.Version >= package.Manifest.Version)
+        PluginManifest? current = null;
+        try { current = old == null ? null : ReadPackage(old).Manifest; }
+        catch (InvalidDataException) { } // The app has a good copy, so a damaged one is replaced.
+        if (old != null && current?.Version >= package.Manifest.Version)
             return Installed(old, records.IndexOf(old));
-        CheckInstallCapacity(records, package.Manifest, current);
+        if (old == null || current != null) CheckInstallCapacity(records, package.Manifest, current);
         return CommitInstall(records, package, old, current);
     });
 
@@ -129,7 +139,8 @@ public sealed partial class PluginStore
             records.Add(next);
         else
         {
-            CopyPrivateData(old, next, current!, package.Manifest);
+            // Without the old manifest nothing tells what the saved values were approved for.
+            if (current != null) CopyPrivateData(old, next, current, package.Manifest);
             index = records.IndexOf(old);
             records[index] = next;
         }
@@ -196,10 +207,13 @@ public sealed partial class PluginStore
 
     PluginPackage ReadPackage(PluginRecord record)
     {
-        var package = files.ReadPackage(record);
-        if (package.Manifest.Id != record.Id || package.Fingerprint() != record.Fingerprint)
-            throw new InvalidDataException("Installed plugin files have changed.");
-        return package;
+        try
+        {
+            var package = files.ReadPackage(record);
+            if (package.Manifest.Id == record.Id && package.Fingerprint() == record.Fingerprint) return package;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
+        throw new InvalidDataException("The files of this plugin are damaged or missing. Remove it and install it again.");
     }
 
     static PluginSettingField Field(PluginManifest manifest, string key) =>

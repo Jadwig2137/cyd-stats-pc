@@ -175,12 +175,15 @@ public sealed class Pacer(Func<long>? time = null, Func<int, CancellationToken, 
     const int Telemetry = 1000, Frame = 50, Urgent = 340;
     readonly Func<long> clock = time ?? (() => Environment.TickCount64);
     readonly Func<int, CancellationToken, Task> pause = delay ?? Task.Delay;
+    public long Now => clock();
     long next = time?.Invoke() ?? Environment.TickCount64, frame, extra;
     bool early;
 
     // Returns true when telemetry is due and false for an urgent packet, which leaves the regular clock alone.
     // When send returns false it is not asked again before that. The delay may end early.
-    public async Task<bool> Next(Func<bool> send, CancellationToken ct, Func<bool>? urgent = null)
+    // Spare gets the time left before the next scheduled write and returns when it wants to be called again.
+    public async Task<bool> Next(Func<bool> send, CancellationToken ct, Func<bool>? urgent = null,
+        Func<int, int>? spare = null)
     {
         ct.ThrowIfCancellationRequested();
         // After a long call telemetry goes out once and the clock starts again from there.
@@ -205,6 +208,7 @@ public sealed class Pacer(Func<long>? time = null, Func<int, CancellationToken, 
                 if (sending = send()) frame = frame + Frame > now ? frame + Frame : now + Frame;
             }
             if (sending) wake = Math.Min(wake, frame);
+            if (spare != null) wake = Math.Min(wake, spare((int)(wake - clock())) + clock());
             int wait = (int)(wake - clock());
             if (wait > 0) await pause(wait, ct);
         }
@@ -221,6 +225,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     volatile Readings readings = new();
     volatile Track track = new(new());
     volatile JsonObject weather = new();
+    volatile Sample measured = Sample.Empty;
     readonly Media media = new();
     readonly Stopwatch clock = Stopwatch.StartNew();
 
@@ -230,6 +235,12 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     public Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? FindLyrics { get; init; }
     public Func<long, byte[]?>? Levels { get; init; }
     public Pacer? Pace { get; init; }
+
+    // Without it the display gets no plugin messages. PluginService.Run is the real one.
+    public Func<IPluginSources, Action<PluginSnapshot, IReadOnlyList<string>>, CancellationToken, Task>? RunPlugins { get; init; }
+    // Sources for the built-in plugins. Until they are set, scripts see empty lists.
+    public Func<IReadOnlyList<ProgramUsage>>? Programs { get; init; }
+    public AgentStateTracker? Agents { get; init; }
     public Nudge PlayerChanged => media.Changed;
 
     // The song at the moment of sending. Null lines mean that lyrics are disabled.
@@ -383,6 +394,15 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 jobs.Add(Refresh("Weather", async t => weather = await Weather.Get(http, settings.Weather, t),
                     TimeSpan.FromMinutes(settings.Weather.RefreshMinutes), ct));
             var pacer = Pace ?? new Pacer(delay: jump.Wait);
+            PluginDelivery? plugins = null;
+            if (RunPlugins != null)
+            {
+                var feed = new PluginFeed(settings.Plugins.RotationSeconds, jump.Set, () => Agents?.Active() ?? []);
+                plugins = new(feed, link, () => pacer.Now, log);
+                var sources = new SenderSources(() => measured, () => track, () => link.Features?.Limits, Programs, Agents);
+                // Not among the jobs, because stopping must not wait for a stuck script.
+                _ = Background("Plugins", t => RunPlugins(sources, feed.Show, t), log, ct);
+            }
             var sample = Sample.Empty;
             bool regular = true;
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;
@@ -394,7 +414,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 var localCpu = cpuTemperature();
                 if (localCpu == null) confirmedCpuRoute = null;
                 // CPU and network load are averages since the previous poll, which need the whole second.
-                if (regular) sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
+                if (regular) measured = sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
                 var song = track;
                 Volatile.Write(ref shown, song); // Also when sending fails, so that it is not repeated as urgent.
                 string? error = null;
@@ -402,7 +422,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 long latency = 0;
                 try
                 {
-                    await link.Send(Op.Telemetry, () =>
+                    var reply = await link.Send(Op.Telemetry, () =>
                     {
                         // Opening the port may have taken seconds, in which the player may have paused.
                         Volatile.Write(ref shown, song = track);
@@ -411,6 +431,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                             weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort);
                     }, ct);
                     latency = Environment.TickCount64 - start;
+                    plugins?.Accepted(reply);
                     // A restart hidden by the Wi-Fi fallback loses the cover too, so read the cache again.
                     if (route != link.Route) (cached, check) = (null, 0);
                     route = link.Route;
@@ -424,6 +445,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     error = ex.Message;
+                    plugins?.Failed();
                     if (error != lastError) log("Device: " + error);
                     // The board may have restarted and lost its cover, so read its cache again.
                     (cached, check) = (null, 0);
@@ -455,7 +477,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 }
                 lastError = error;
                 update(new(sample, song, weather, link.Route, latency, error));
-                regular = await pacer.Next(SendLevels, ct, Jumped);
+                regular = await pacer.Next(SendLevels, ct, Jumped, plugins == null ? null : plugins.Pump);
             }
         }
         catch (Exception) when (ct.IsCancellationRequested) { }
