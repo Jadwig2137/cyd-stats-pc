@@ -98,7 +98,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("displayed.cpuTemp = approach(", self.source)
 
     def test_plugins_replaces_trends_in_the_four_tab_navigation(self):
-        nav = self.function("void drawNav()")
+        nav = self.function("void drawTabs()")
         self.assertIn('{"HOME", "PLUGINS", "MEDIA", "SETTINGS"}', nav)
         self.assertIn("i < 4", nav)
         self.assertIn('if (currentPage == 1) return "PLUGINS";', self.function("String currentHeaderTitle()"))
@@ -264,7 +264,15 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("constrain(map(rawY, 300, 3800, 0, 319), 0, 319)", self.source)
         self.assertIn("constrain(map(rawX, 300, 3800, 0, 239), 0, 239)", self.source)
         self.assertIn("if (y < 28) return;", self.source)
-        self.assertIn("if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }", self.source)
+        self.assertIn("if (y >= 204) { if (!alertBanner.tap()) setPage(constrain(x / 80, 0, 3)); return; }", self.source)
+
+    def test_banner_shares_every_tab_and_sleep_path(self):
+        self.assertEqual(self.source.count("drawTabs();"), 1)
+        self.assertIn("else drawTabs();", self.function("void drawNav()"))
+        self.assertIn("if (dirty & RENDER_NAV) drawNav();", self.function("void renderFrame(uint16_t dirty)"))
+        self.assertIn("scheduledSleepActive() && !alertBanner.wakes(", self.function("bool sleepDue()"))
+        self.assertEqual(self.source.count("scheduledSleepActive()"), 2)
+        self.assertEqual(self.source.count("sleepDue()"), 4)
 
     def test_device_prompts_point_to_primary_client(self):
         self.assertIn('"Launch CydStats.exe on PC"', self.source)
@@ -419,7 +427,7 @@ class FirmwareSourceTests(unittest.TestCase):
         ):
             self.assertIn("mediaAccent(", self.function(signature))
         for signature in (
-            "void drawMediaSummaryBay(int y)", "void drawNav()", "void drawHeaderContent(const String &title)",
+            "void drawMediaSummaryBay(int y)", "void drawTabs()", "void drawAlertBanner(const PluginAlert &alert)", "void drawHeaderContent(const String &title)",
             "void drawHomeMediaMetrics()", "void drawWeatherBay(int y)",
         ):
             self.assertNotIn("mediaAccent(", self.function(signature))

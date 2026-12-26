@@ -15,6 +15,7 @@
 #include "ui_fonts.h"
 #include "render_scheduler.h"
 #include "touch_gate.h"
+#include "alert_banner.h"
 #include "lyrics_window.h"
 #include "playback_clock.h"
 #include "plugin_page.h"
@@ -157,6 +158,7 @@ PluginPageState plugins;
 PluginPage drawnPluginPage{};
 PluginView drawnPluginView = PluginView::Waiting;
 bool pluginSessionValid = false, pluginTelemetryOverUsb = false;
+AlertBanner alertBanner;
 
 struct Weather {
   float temperature = NAN, apparentTemperature = NAN, windKmh = NAN;
@@ -295,8 +297,7 @@ bool receivePlugin(const char *body, size_t length, bool matchingSender) {
 }
 
 bool autoBacklightExpired() {
-  unsigned long lastActivity = max(lastStatMillis, lastTouchMillis);
-  return lastActivity == 0 ? millis() >= AUTO_BACKLIGHT_OFF_AFTER_MS : millis() - lastActivity >= AUTO_BACKLIGHT_OFF_AFTER_MS;
+  return bothOlderThan(millis(), lastStatMillis, lastTouchMillis, AUTO_BACKLIGHT_OFF_AFTER_MS);
 }
 
 int minutesFromText(const String &value) {
@@ -312,6 +313,11 @@ bool scheduledSleepActive() {
   int now = info.tm_hour * 60 + info.tm_min, start = minutesFromText(displayConfig.sleepStart), end = minutesFromText(displayConfig.sleepEnd);
   if (start < 0 || end < 0 || start == end) return false;
   return start < end ? now >= start && now < end : now >= start || now < end;
+}
+
+// Every sleep and wake decision goes through here, so an urgent alert counts in all of them.
+bool sleepDue() {
+  return scheduledSleepActive() && !alertBanner.wakes(plugins.snapshot().alert, pluginSessionValid && !stale());
 }
 
 void writeBacklightPWM(int value) { ledcWrite(TFT_BRIGHT_CHANNEL, constrain(value, 0, 255)); }
@@ -444,7 +450,7 @@ void drawHeaderDynamic() {
   drawHeaderContent(currentHeaderTitle());
 }
 
-void drawNav() {
+void drawTabs() {
   Theme colors = theme();
   static const char *names[] = {"HOME", "PLUGINS", "MEDIA", "SETTINGS"};
   tft.drawFastHLine(0, 204, 320, colors.grid);
@@ -464,6 +470,28 @@ void drawNav() {
     }
   }
   for (int i = 1; i < 4; i++) tft.drawFastVLine(i * 80, 210, 25, colors.grid);
+}
+
+void drawPluginIcon(PluginIcon icon, int x, int y, uint16_t color);
+void drawAlertBanner(const PluginAlert &alert) {
+  Theme colors = theme();
+  bool finished = alert.level == PluginAlertLevel::Finished, slow = alert.level == PluginAlertLevel::Slow;
+  uint16_t fill = finished ? colors.good : slow ? colors.warning : colors.danger;
+  PluginIcon icon = finished ? PluginIcon::Check : slow ? PluginIcon::Warning : PluginIcon::Agent;
+  tft.fillRect(0, 204, 320, 36, fill);
+  drawPluginIcon(icon, 8, 215, colors.background);
+  // The tallest and lowest glyphs reach y=204 and y=239 here, so neither line can leave the band.
+  drawText(alert.title, 28, alert.detail[0] ? 205 : 210, 284, FONT_VALUE, colors.background, TL_DATUM, fill);
+  if (alert.detail[0]) drawText(alert.detail, 28, 227, 284, FONT_SMALL, colors.background, TL_DATUM, fill);
+}
+
+bool pageHasBanner() { return currentPage != 1; }
+
+// The only way to paint y=204..239 after a clear.
+void drawNav() {
+  const PluginAlert &alert = plugins.snapshot().alert;
+  if (alertBanner.draw(alert, pageHasBanner())) drawAlertBanner(alert);
+  else drawTabs();
 }
 
 void drawWeatherIcon(int x, int y) {
@@ -1210,6 +1238,7 @@ void renderFrame(uint16_t dirty) {
   if (full) redrawFull();
   else {
     if (dirty & RENDER_HEADER) drawHeaderDynamic();
+    if (dirty & RENDER_NAV) drawNav();
     if (currentPage == 0) {
       bool artworkDrawn = false;
       if (dirty & RENDER_HOME) artworkDrawn = redrawDynamicHome();
@@ -1275,12 +1304,12 @@ void checkTouch() {
   uint16_t rawX = readFilteredTouch(0xD0), rawY = readFilteredTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
   touchGate.accept(); lastTouchMillis = millis();
   if (backlightOff) {
-    if (!scheduledSleepActive()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
+    if (!sleepDue()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
     return;
   }
   int x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319), y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239);
   if (y < 28) return;
-  if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }
+  if (y >= 204) { if (!alertBanner.tap()) setPage(constrain(x / 80, 0, 3)); return; }
   if (currentPage == 1) return;
   if (currentPage == 2 && (lyricsView || y < 150)) { setLyricsView(!lyricsView); redrawNow(); return; }
   if (currentPage == 2) {
@@ -1419,7 +1448,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   if ((accentChanged || playingChanged) && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_FRAME);
   if (wasStale || prevUsb != mediaOverUsb) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
   telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
-  if (backlightOff && !scheduledSleepActive()) setBacklight(true);
+  if (backlightOff && !sleepDue()) setBacklight(true);
   return true;
 }
 
@@ -1836,7 +1865,7 @@ void loop() {
   bool wasTimeSynced = timeSynced;
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   if (!wasTimeSynced && timeSynced) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
-  bool shouldSleep = scheduledSleepActive() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
+  bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
     lastAnimationStep = now; advanceAnimations();
     if (currentPage == 0 && lastStatMillis > 0 && !stale()) renderScheduler.request(RENDER_HOME_METRICS);
@@ -1855,6 +1884,7 @@ void loop() {
     if (currentClock != lastRenderedClock || isStale != lastRenderedStale || mediaOverUsb != lastRenderedUsb) renderScheduler.request(RENDER_HEADER);
     if (!isStale && media.playing && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_PROGRESS);
   }
+  if (alertBanner.needsDraw(plugins.snapshot().alert, pageHasBanner())) renderScheduler.request(RENDER_NAV);
   if (lyricsViewActive() && !backlightOff && lyricRowsChanged()) renderScheduler.request(RENDER_MEDIA_LYRICS);
   if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) {
     lastDisplayUpdate = now; renderFrame(renderScheduler.take()); handleSerial();

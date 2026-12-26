@@ -15,6 +15,7 @@ enum RenderDirty : uint16_t {
   RENDER_MEDIA_LYRICS = 1 << 8,
   RENDER_MEDIA_FRAME = 1 << 9,
   RENDER_MEDIA_SPECTRUM = 1 << 10,
+  RENDER_NAV = 1 << 11,
   RENDER_FULL = 1 << 15,
 };
 

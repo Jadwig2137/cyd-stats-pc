@@ -136,6 +136,7 @@ Keep `RenderScheduler` and all `RenderDirty` flags in `src/render_scheduler.h` i
 | `RENDER_MEDIA_LYRICS` | Current line, received lines or empty message change in the lyrics view | Only the changed rows: previous `(7, 91, 305, 18)`, current `(7, 111, 305, 50)`, next `(7, 161, 305, 18)` | Clears each changed row in `colors.background` before text |
 | `RENDER_MEDIA_FRAME` | Play/pause or accent change on Media or Home-Media | `1 px` artwork frame | Redraws the frame only |
 | `RENDER_MEDIA_SPECTRUM` | Accent change in the lyrics view | Visible part of the bars in `(17, 181, 286, 20)` | Recolors the bars. New levels are drawn outside the scheduler, at most every 50 ms |
+| `RENDER_NAV` | Alert banner appears, changes or ends | `(0, 204, 320, 36)` via `drawNav()` | Fills the whole band with the banner or the tabs |
 
 The Media flags keep their triggers in the lyrics view but repaint its own bounds:
 
@@ -177,11 +178,18 @@ The Media flags keep their triggers in the lyrics view but repaint its own bound
 
 #### Bottom Navigation Bar (`y = 204..239`, `36 px` tall)
 - **Surface**: `drawFastHLine(0, 204, 320, colors.grid)` + `fillRect(0, 205, 320, 35, colors.panel)`. Vertical `1 px` `colors.grid` dividers at `x = 80, 160, 240`, `y = 210..234`.
-- **Touch Zones (4x `80x36 px`)**: `if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }`
+- **Touch Zones (4x `80x36 px`)**: `y >= 204` selects page `constrain(x / 80, 0, 3)`, unless the alert banner is on the screen.
 - **Active Item (`i == currentPage`)**:
   - `cyberpunk` / `dark_neon`: `fillRect(i*80 + 1, 205, 78, 35, colors.panelAlt)` + `fillRect(i*80 + 8, 205, 64, 3, colors.primary)` + label at `(i*80 + 40, 214, 72, FONT_BODY, colors.primary, TC_DATUM, colors.panelAlt)`.
   - `monochrome`: Inverted fill `fillRect(i*80 + 2, 206, 76, 32, colors.primary)` + label in `colors.background` (`#F7F7EF`).
 - **Inactive Items**: Label at `(i*80 + 40, 214, 72, FONT_BODY, colors.muted, TC_DATUM, colors.panel)`.
+
+#### Alert Banner (`y = 204..239`, over the tabs)
+- **Where**: Home, Media and Settings. The Plugins page keeps its tabs.
+- **Surface**: Static solid fill `(0, 204, 320, 36)`: `danger` for `needs_you`, `warning` for `slow`, `good` for `finished`. All ink is `colors.background`.
+- **Icon**: `14x14 px` at `(8, 215)`: agent, warning or check. It tells the levels apart in `monochrome`.
+- **Title**: `(x=28, y=205, w=284, FONT_VALUE)`, or `y=210` without a detail. **Detail**: `(x=28, y=227, w=284, FONT_SMALL)`. At these positions every glyph in both fonts stays inside `y = 204..239`.
+- **Touch**: A tap anywhere on the banner hides that alert and restores the tabs. It never changes the page.
 
 ---
 
