@@ -15,8 +15,11 @@
 #include "ui_fonts.h"
 #include "render_scheduler.h"
 #include "touch_gate.h"
+#include "alert_banner.h"
 #include "lyrics_window.h"
 #include "playback_clock.h"
+#include "plugin_page.h"
+#include "plugin_http.h"
 #include "spectrum_bars.h"
 #include "text_fit.h"
 
@@ -70,16 +73,15 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "4.0.0";
+static const char *FIRMWARE_VERSION = "5.0.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
-static const uint16_t HISTORY_SIZE = 300;
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
 static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
-enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12 };
+enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12, SERIAL_PLUGIN = 13 };
 
 WebServer server(80);
 TFT_eSPI tft;
@@ -97,6 +99,7 @@ struct SerialReceiver {
   uint8_t type = 0;
   uint16_t sequence = 0;
   uint32_t expectedCrc = 0;
+  uint32_t discardedCrc = 0;
   unsigned long lastByteAt = 0;
   uint8_t *payload = nullptr;
 } serialReceiver;
@@ -150,17 +153,19 @@ bool lyricsView = false;          // Chosen by touch and kept on the device only
 SpectrumBars spectrum;
 uint8_t drawnSpectrum[SpectrumBars::kBars] = {};  // Bar heights on the screen.
 
+PluginPageState plugins;
+// Several snapshots can arrive between display updates.
+PluginPage drawnPluginPage{};
+PluginView drawnPluginView = PluginView::Waiting;
+bool pluginSessionValid = false, pluginTelemetryOverUsb = false;
+AlertBanner alertBanner;
+
 struct Weather {
   float temperature = NAN, apparentTemperature = NAN, windKmh = NAN;
   String description, units, location;
   int weatherCode = -1;
   bool available = false, isDay = true;
 } weather;
-
-float cpuHistory[HISTORY_SIZE], gpuHistory[HISTORY_SIZE], cpuTempHistory[HISTORY_SIZE], tempHistory[HISTORY_SIZE];
-float memHistory[HISTORY_SIZE], rxHistory[HISTORY_SIZE], txHistory[HISTORY_SIZE];
-float diskReadHistory[HISTORY_SIZE], diskWriteHistory[HISTORY_SIZE];
-uint16_t historyHead = 0, historyCount = 0;
 
 uint8_t *artworkData = nullptr;
 size_t artworkLength = 0;
@@ -173,7 +178,7 @@ uint16_t lastJpegWidth = 0, lastJpegHeight = 0, lastJpegBlocks = 0;
 String mediaCommandHost, mediaCommandPath = "/media/command";
 uint16_t mediaCommandPort = 8765;
 
-unsigned long lastStatMillis = 0, lastHistoryMillis = 0, lastStaleAgeRefresh = 0;
+unsigned long lastStatMillis = 0, lastStaleAgeRefresh = 0;
 unsigned long lastClockUpdate = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
 unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
 TouchGate touchGate;
@@ -185,7 +190,7 @@ bool lastRenderedStale = true, lastRenderedBoot = true, lastRenderedUsb = false;
 enum HomeViewState : uint8_t { HOME_VIEW_NONE, HOME_VIEW_BOOT, HOME_VIEW_STALE, HOME_VIEW_BALANCED, HOME_VIEW_PERFORMANCE, HOME_VIEW_MEDIA };
 HomeViewState lastRenderedHomeState = HOME_VIEW_NONE;
 String lastSender = "-", lastRenderedClock;
-uint8_t currentPage = 0, trendGroup = 0, settingsSection = 0;
+uint8_t currentPage = 0, settingsSection = 0;
 int currentBrightness = 255, lastLdrRaw = 0, lastTargetBrightness = 255;
 FontRole loadedFont = FONT_NONE;
 RenderScheduler renderScheduler;
@@ -271,9 +276,28 @@ String clockText() {
 }
 
 bool stale() { return lastStatMillis == 0 || millis() - lastStatMillis > configuredStaleAfterMs(); }
+
+void invalidatePluginSession() {
+  if (!pluginSessionValid) return;
+  pluginSessionValid = false;
+  plugins.markStale();
+  if (currentPage == 1) renderScheduler.request(RENDER_PLUGIN);
+}
+
+bool receivePlugin(const char *body, size_t length, bool matchingSender) {
+  const bool matchingSession = pluginSessionValid && !stale() && matchingSender;
+  const PluginView previous = plugins.view();
+  if (!plugins.receive(body, length, matchingSession)) return false;
+  const PluginPageChanges change = plugins.changes();
+  if (matchingSession && currentPage == 1 &&
+      (plugins.view() != previous || change.heading || change.rows || change.clearFrom < PluginPage::kEnd)) {
+    renderScheduler.request(RENDER_PLUGIN);
+  }
+  return true;
+}
+
 bool autoBacklightExpired() {
-  unsigned long lastActivity = max(lastStatMillis, lastTouchMillis);
-  return lastActivity == 0 ? millis() >= AUTO_BACKLIGHT_OFF_AFTER_MS : millis() - lastActivity >= AUTO_BACKLIGHT_OFF_AFTER_MS;
+  return bothOlderThan(millis(), lastStatMillis, lastTouchMillis, AUTO_BACKLIGHT_OFF_AFTER_MS);
 }
 
 int minutesFromText(const String &value) {
@@ -289,6 +313,11 @@ bool scheduledSleepActive() {
   int now = info.tm_hour * 60 + info.tm_min, start = minutesFromText(displayConfig.sleepStart), end = minutesFromText(displayConfig.sleepEnd);
   if (start < 0 || end < 0 || start == end) return false;
   return start < end ? now >= start && now < end : now >= start || now < end;
+}
+
+// Every sleep and wake decision goes through here, so an urgent alert counts in all of them.
+bool sleepDue() {
+  return scheduledSleepActive() && !alertBanner.wakes(plugins.snapshot().alert, pluginSessionValid && !stale());
 }
 
 void writeBacklightPWM(int value) { ledcWrite(TFT_BRIGHT_CHANNEL, constrain(value, 0, 255)); }
@@ -376,7 +405,7 @@ void drawBar(int x, int y, int width, int height, int value, uint16_t color, int
 
 String currentHeaderTitle() {
   if (currentPage == 0) return "CYD // HOME";
-  if (currentPage == 1) return "TRENDS // " + String(displayConfig.trendSeconds) + "S";
+  if (currentPage == 1) return "PLUGINS";
   if (currentPage == 2) return lyricsView ? "MEDIA // LYRICS" : "MEDIA // CONTROL";
   return "SETTINGS // " + String(settingsSection == 0 ? "DISPLAY" : settingsSection == 1 ? "ALERTS" : "DEVICE");
 }
@@ -421,9 +450,9 @@ void drawHeaderDynamic() {
   drawHeaderContent(currentHeaderTitle());
 }
 
-void drawNav() {
+void drawTabs() {
   Theme colors = theme();
-  static const char *names[] = {"HOME", "TRENDS", "MEDIA", "SETTINGS"};
+  static const char *names[] = {"HOME", "PLUGINS", "MEDIA", "SETTINGS"};
   tft.drawFastHLine(0, 204, 320, colors.grid);
   tft.fillRect(0, 205, 320, 35, colors.panel);
   for (int i = 0; i < 4; i++) {
@@ -441,6 +470,28 @@ void drawNav() {
     }
   }
   for (int i = 1; i < 4; i++) tft.drawFastVLine(i * 80, 210, 25, colors.grid);
+}
+
+void drawPluginIcon(PluginIcon icon, int x, int y, uint16_t color);
+void drawAlertBanner(const PluginAlert &alert) {
+  Theme colors = theme();
+  bool finished = alert.level == PluginAlertLevel::Finished, slow = alert.level == PluginAlertLevel::Slow;
+  uint16_t fill = finished ? colors.good : slow ? colors.warning : colors.danger;
+  PluginIcon icon = finished ? PluginIcon::Check : slow ? PluginIcon::Warning : PluginIcon::Agent;
+  tft.fillRect(0, 204, 320, 36, fill);
+  drawPluginIcon(icon, 8, 215, colors.background);
+  // The tallest and lowest glyphs reach y=204 and y=239 here, so neither line can leave the band.
+  drawText(alert.title, 28, alert.detail[0] ? 205 : 210, 284, FONT_VALUE, colors.background, TL_DATUM, fill);
+  if (alert.detail[0]) drawText(alert.detail, 28, 227, 284, FONT_SMALL, colors.background, TL_DATUM, fill);
+}
+
+bool pageHasBanner() { return currentPage != 1; }
+
+// The only way to paint y=204..239 after a clear.
+void drawNav() {
+  const PluginAlert &alert = plugins.snapshot().alert;
+  if (alertBanner.draw(alert, pageHasBanner())) drawAlertBanner(alert);
+  else drawTabs();
 }
 
 void drawWeatherIcon(int x, int y) {
@@ -821,129 +872,147 @@ void drawHome() {
   drawNav();
 }
 
-float historyValue(float *values, uint16_t logicalIndex) { return values[(historyHead + HISTORY_SIZE - historyCount + logicalIndex) % HISTORY_SIZE]; }
-float maxHistoryValue(float *values, uint16_t start, uint16_t samples, float floorValue) {
-  float peak = floorValue;
-  for (uint16_t index = 0; index < samples; index++) {
-    float sample = historyValue(values, start + index);
-    if (!isnan(sample) && sample > peak) peak = sample;
-  }
-  return peak;
-}
-
-void drawSegmentedButton(int x, int y, int w, int h, const char *label, bool active) {
-  Theme colors = theme();
-  uint16_t bg = active ? (isMonochrome() ? colors.primary : colors.panelAlt) : colors.panel;
-  uint16_t border = active ? colors.primary : colors.grid;
-  uint16_t fg = active ? (isMonochrome() ? colors.background : colors.primary) : colors.muted;
-  tft.fillRoundRect(x, y, w, h, 2, bg);
-  tft.drawRoundRect(x, y, w, h, 2, border);
-  drawText(label, x + w / 2, y + 6, w - 8, FONT_BODY, fg, TC_DATUM, bg);
-}
-
-void drawTrendsControls() {
-  drawSegmentedButton(8, 32, 92, 26, "COMPUTE", trendGroup == 0);
-  drawSegmentedButton(103, 32, 92, 26, "NET / DISK", trendGroup == 1);
-  drawSegmentedButton(208, 32, 50, 26, "60S", displayConfig.trendSeconds == 60);
-  drawSegmentedButton(262, 32, 50, 26, "300S", displayConfig.trendSeconds == 300);
-}
-
-void drawPlotBox(int y, float scaleMax, float threshold) {
-  Theme colors = theme();
-  const int plotX = 84, plotWidth = 228, plotHeight = 32;
-  tft.fillRect(plotX, y, plotWidth, plotHeight, colors.panel);
-  tft.drawRect(plotX, y, plotWidth, plotHeight, colors.grid);
-  for (int x = plotX + 2; x < plotX + plotWidth - 2; x += 4) tft.drawPixel(x, y + plotHeight / 2, colors.grid);
-  if (!isnan(threshold)) {
-    int thresholdY = y + plotHeight - 2 - constrain((int)(threshold * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
-    for (int x = plotX + 2; x < plotX + plotWidth - 2; x += 6) tft.drawFastHLine(x, thresholdY, min(3, plotX + plotWidth - 2 - x), colors.danger);
+uint16_t pluginColor(PluginColor role, const Theme &colors) {
+  switch (role) {
+    case PluginColor::Good: return colors.good;
+    case PluginColor::Warning: return colors.warning;
+    case PluginColor::Danger: return colors.danger;
+    case PluginColor::Muted: return colors.muted;
+    default: return colors.primary;
   }
 }
 
-void drawGraphFrame(uint16_t color, String label, String valueText, String unit, int y, float scaleMax, float threshold) {
-  Theme colors = theme();
-  tft.fillRect(0, y - 1, 320, 34, colors.background);
-  drawText(label, 8, y + 1, 44, FONT_SMALL, color, TL_DATUM, colors.background);
-  if (!isnan(threshold)) drawText(String((int)round(threshold)) + unit, 78, y + 1, 28, FONT_SMALL, colors.muted, TR_DATUM, colors.background);
-  drawText(valueText, 8, y + 13, 70, FONT_BODY, colors.text, TL_DATUM, colors.background);
-  drawPlotBox(y, scaleMax, threshold);
-}
-
-void drawGraphSeries(float *values, uint16_t color, int y, uint16_t start, uint16_t samples, float scaleMax, bool dashed = false) {
-  if (samples < 2) return;
-  const int plotX = 84, plotWidth = 228, plotHeight = 32;
-  for (uint16_t index = 1; index < samples; index++) {
-    float a = historyValue(values, start + index - 1), b = historyValue(values, start + index);
-    if (isnan(a) || isnan(b)) continue;
-    int x1 = plotX + 2 + (index - 1) * (plotWidth - 4) / (samples - 1);
-    int x2 = plotX + 2 + index * (plotWidth - 4) / (samples - 1);
-    int y1 = y + plotHeight - 2 - constrain((int)(a * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
-    int y2 = y + plotHeight - 2 - constrain((int)(b * (plotHeight - 4) / scaleMax), 0, plotHeight - 4);
-    if (dashed) {
-      int span = max(1, x2 - x1);
-      for (int px = x1; px <= x2; px++) {
-        if (((px - plotX - 2) / 3) % 2 == 0) {
-          int py = y1 + (y2 - y1) * (px - x1) / span;
-          tft.drawPixel(px, py, color);
-        }
+void drawPluginIcon(PluginIcon icon, int x, int y, uint16_t color) {
+  switch (icon) {
+    case PluginIcon::Cpu:
+      tft.drawRect(x + 2, y + 2, 10, 10, color);
+      tft.drawRect(x + 5, y + 5, 4, 4, color);
+      for (int i = 3; i <= 10; i += 3) {
+        tft.drawFastVLine(x + i, y, 2, color);
+        tft.drawFastVLine(x + i, y + 12, 2, color);
       }
-    } else {
-      tft.drawLine(x1, y1, x2, y2, color);
-      tft.drawLine(x1, min(y + plotHeight - 2, y1 + 1), x2, min(y + plotHeight - 2, y2 + 1), color);
+      break;
+    case PluginIcon::Gpu:
+      tft.drawRect(x, y + 2, 14, 10, color);
+      tft.drawCircle(x + 7, y + 6, 3, color);
+      break;
+    case PluginIcon::Memory:
+      tft.drawRect(x, y + 3, 14, 8, color);
+      for (int i = 3; i <= 10; i += 3) tft.drawFastVLine(x + i, y + 5, 4, color);
+      break;
+    case PluginIcon::Agent:
+      tft.drawRoundRect(x, y + 3, 14, 10, 2, color);
+      tft.drawFastVLine(x + 7, y, 3, color);
+      tft.fillCircle(x + 4, y + 7, 1, color);
+      tft.fillCircle(x + 9, y + 7, 1, color);
+      break;
+    case PluginIcon::Check:
+      tft.drawLine(x + 1, y + 7, x + 5, y + 11, color);
+      tft.drawLine(x + 5, y + 11, x + 12, y + 2, color);
+      break;
+    case PluginIcon::Warning:
+      tft.drawTriangle(x, y + 13, x + 13, y + 13, x + 6, y, color);
+      tft.drawFastVLine(x + 6, y + 4, 4, color);
+      tft.drawPixel(x + 6, y + 10, color);
+      break;
+    case PluginIcon::Clock:
+      tft.drawCircle(x + 6, y + 6, 6, color);
+      tft.drawFastVLine(x + 6, y + 3, 4, color);
+      tft.drawFastHLine(x + 6, y + 6, 4, color);
+      break;
+    case PluginIcon::Music:
+      tft.drawFastVLine(x + 6, y + 1, 10, color);
+      tft.drawLine(x + 6, y + 1, x + 11, y + 4, color);
+      tft.fillCircle(x + 4, y + 10, 2, color);
+      break;
+    case PluginIcon::None: break;
+  }
+}
+
+void drawPluginRow(const PluginRow &row, const Theme &colors) {
+  int y = row.y, x = 8, width = 304;
+  uint16_t color = pluginColor(row.color, colors);
+  tft.fillRect(x - 1, y, width + 1, row.height, colors.background); // j starts left of its position.
+  if (row.icon != PluginIcon::None) {
+    drawPluginIcon(row.icon, x, y + (row.height - 14) / 2, color);
+    x += 20;
+    width -= 20;
+  }
+  int right = x + width - 1, half = width / 2 - 3;
+  switch (row.type) {
+    case PluginRowType::Text:
+      drawText(row.text(), x, y + 2, width, FONT_BODY, color);
+      break;
+    case PluginRowType::Number:
+      drawText(row.label(), x, y + 10, half, FONT_BODY, colors.text);
+      drawText(row.value(), right, y + 1, half, FONT_HERO, color, TR_DATUM); // Accented capitals rise one pixel.
+      break;
+    case PluginRowType::Progress:
+      drawText(row.label(), x, y + 2, half, FONT_BODY, colors.text);
+      drawText(String(row.percent) + "%", right, y + 2, half, FONT_BODY, color, TR_DATUM);
+      drawBar(x, y + 20, width, 6, row.percent, color);
+      break;
+    case PluginRowType::Pair:
+      drawText(row.label(), x, y + 2, half, FONT_BODY, colors.text);
+      drawText(row.value(), right, y + 2, half, FONT_BODY, color, TR_DATUM);
+      break;
+    case PluginRowType::Chart: {
+      int lastX = x, lastY = y + 39 - row.sample(0) * 39 / 100;
+      for (uint8_t i = 1; i < row.sampleCount; i++) {
+        int nextX = x + (width - 1) * i / (row.sampleCount - 1);
+        int nextY = y + 39 - row.sample(i) * 39 / 100;
+        tft.drawLine(lastX, lastY, nextX, nextY, color);
+        lastX = nextX; lastY = nextY;
+      }
+      break;
     }
+    case PluginRowType::Divider:
+      tft.drawFastHLine(x, y + 4, width, color);
+      break;
   }
 }
 
-void drawGraph(float *values, uint16_t color, String label, String unit, int y, float maxValue, float threshold = NAN, bool formatAsRate = false) {
-  uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
-  float latest = samples ? historyValue(values, historyCount - 1) : NAN;
-  float scaleMax = formatAsRate ? maxHistoryValue(values, start, samples, maxValue) : maxValue;
-  drawGraphFrame(color, label, formatAsRate ? formatRate(latest) : (number(latest) + unit), unit, y, scaleMax, threshold);
-  drawGraphSeries(values, color, y, start, samples, scaleMax);
+const char *pluginEmptyMessage(PluginView view) {
+  switch (view) {
+    case PluginView::Waiting: return "Waiting for the PC";
+    case PluginView::NeedsApp: return "Use the latest Windows app";
+    case PluginView::Offline: return "Offline";
+    default: return "No plugins installed";
+  }
 }
 
-void drawDualTempGraph(int y) {
+void drawPluginContent(bool full) {
   Theme colors = theme();
-  uint16_t samples = min((uint16_t)displayConfig.trendSeconds, historyCount), start = historyCount - samples;
-  float latestCpu = samples ? historyValue(cpuTempHistory, historyCount - 1) : NAN;
-  float latestGpu = samples ? historyValue(tempHistory, historyCount - 1) : NAN;
-  uint16_t gpuTraceColor = isMonochrome() ? colors.muted : colors.secondary;
-  tft.fillRect(0, y - 1, 320, 34, colors.background);
-  drawText("TEMP", 8, y - 1, 44, FONT_SMALL, colors.muted, TL_DATUM, colors.background);
-  drawText(String(displayConfig.gpuTempAlert) + "C", 78, y - 1, 28, FONT_SMALL, colors.danger, TR_DATUM, colors.background);
-  drawText("C " + number(latestCpu) + "C", 8, y + 10, 70, FONT_SMALL, colors.primary, TL_DATUM, colors.background);
-  drawText("G " + number(latestGpu) + "C", 8, y + 20, 70, FONT_SMALL, gpuTraceColor, TL_DATUM, colors.background);
-  drawPlotBox(y, 110.0f, displayConfig.gpuTempAlert);
-  drawGraphSeries(cpuTempHistory, colors.primary, y, start, samples, 110.0f, false);
-  drawGraphSeries(tempHistory, gpuTraceColor, y, start, samples, 110.0f, isMonochrome());
+  const PluginPage &page = plugins.snapshot().page;
+  PluginView view = plugins.view();
+  if (page.present) {
+    PluginPageChanges change = page.changesFrom(drawnPluginPage);
+    if (!full && !drawnPluginPage.present) tft.fillRect(8, 96, 304, 20, colors.background);
+    if (full || change.heading) {
+      tft.fillRect(7, 28, 305, 24, colors.background);
+      drawText(page.title, 8, 32, 240, FONT_BODY, colors.text);
+      drawText(String(page.position) + "/" + String(page.count), 311, 32, 64, FONT_BODY, colors.muted, TR_DATUM);
+    }
+    if (!full && change.clearFrom < PluginPage::kEnd) {
+      tft.fillRect(7, change.clearFrom, 305, PluginPage::kEnd - change.clearFrom, colors.background);
+    }
+    for (uint8_t i = 0; i < page.rowCount; i++) {
+      if (full || (change.rows & (1u << i))) drawPluginRow(page.rows[i], colors);
+    }
+  } else if (full || drawnPluginPage.present || view != drawnPluginView) {
+    if (!full) {
+      if (drawnPluginPage.present) tft.fillRect(7, 28, 305, drawnPluginPage.endY() - 28, colors.background);
+      else tft.fillRect(8, 96, 304, 20, colors.background);
+    }
+    drawText(pluginEmptyMessage(view), 160, 96, 304, FONT_BODY, colors.muted, TC_DATUM, colors.background);
+  }
+  drawnPluginPage = page;
+  drawnPluginView = view;
 }
 
-void drawTrendsContent() {
-  Theme colors = theme();
-  if (trendGroup == 0) {
-    drawGraph(cpuHistory, colors.primary, "CPU", "%", 63, 100, displayConfig.cpuAlert);
-    drawGraph(gpuHistory, colors.secondary, "GPU", "%", 98, 100, displayConfig.gpuAlert);
-    drawDualTempGraph(133);
-    drawGraph(memHistory, isMonochrome() ? colors.secondary : colors.good, "MEM", "%", 168, 100, displayConfig.memoryAlert);
-  } else {
-    float rateFloor = 1024.0f;
-    drawGraph(rxHistory, colors.primary, "NET RX", "", 63, rateFloor, NAN, true);
-    drawGraph(txHistory, colors.secondary, "NET TX", "", 98, rateFloor, NAN, true);
-    drawGraph(diskReadHistory, colors.tertiary, "DISK R", "", 133, rateFloor, NAN, true);
-    drawGraph(diskWriteHistory, colors.warning, "DISK W", "", 168, rateFloor, NAN, true);
-  }
-  if (historyCount < 2) {
-    tft.fillRoundRect(110, 114, 176, 36, 2, colors.panelAlt);
-    tft.drawRoundRect(110, 114, 176, 36, 2, colors.warning);
-    drawText("COLLECTING SAMPLES", 198, 119, 164, FONT_SMALL, colors.warning, TC_DATUM, colors.panelAlt);
-    drawText(lastStatMillis == 0 ? "Waiting for telemetry" : "Need 2+ live samples", 198, 133, 164, FONT_SMALL, colors.muted, TC_DATUM, colors.panelAlt);
-  }
-}
-
-void drawTrends() {
-  drawHeader("TRENDS // " + String(displayConfig.trendSeconds) + "S");
-  drawTrendsControls();
-  drawTrendsContent();
+void drawPlugins() {
+  drawHeader(currentHeaderTitle());
+  drawPluginContent(true);
   drawNav();
 }
 
@@ -1113,7 +1182,7 @@ void drawSettingsContent() {
   if (settingsSection == 0) {
     rows[0] = {"THEME", themeName(), true}; rows[1] = {"HOME LAYOUT", layoutName(), true};
     rows[2] = {"VALUE SMOOTHING", displayConfig.animations ? "ON" : "OFF", true}; rows[3] = {"REDUCED MOTION", displayConfig.reducedMotion ? "ON" : "OFF", true};
-    rows[4] = {"BRIGHTNESS", displayConfig.autoBrightness ? "AUTO" : ("MANUAL " + String(displayConfig.manualBrightness) + "%"), true}; rows[5] = {"TREND WINDOW", String(displayConfig.trendSeconds) + " SECONDS", true};
+    rows[4] = {"BRIGHTNESS", displayConfig.autoBrightness ? "AUTO" : ("MANUAL " + String(displayConfig.manualBrightness) + "%"), true};
   } else if (settingsSection == 1) {
     rows[0] = {"CPU ALERT", String(displayConfig.cpuAlert) + "%", true}; rows[1] = {"GPU ALERT", String(displayConfig.gpuAlert) + "%", true};
     rows[2] = {"GPU TEMP ALERT", String(displayConfig.gpuTempAlert) + "C", true}; rows[3] = {"MEMORY ALERT", String(displayConfig.memoryAlert) + "%", true};
@@ -1124,11 +1193,12 @@ void drawSettingsContent() {
     String connectionText = mediaOverUsb ? "USB  " + transportMode : (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() + "  " + String(WiFi.RSSI()) + "dBm" : "RECONNECTING  " + transportMode);
     rows[3] = {"CONNECTION", connectionText, false}; rows[4] = {"FIRMWARE", String(FIRMWARE_VERSION), false}; rows[5] = {"MEMORY / UPDATE", heapText(), false};
   }
-  for (int i = 0; i < 6; i++) {
+  int rowCount = settingsSection == 0 ? 5 : 6;
+  for (int i = 0; i < rowCount; i++) {
     int ry = 65 + i * 23;
     uint16_t rowBackground = i % 2 ? colors.panelAlt : colors.panel;
     tft.fillRect(8, ry, 304, 22, rowBackground);
-    if (i < 5) tft.drawFastHLine(8, ry + 22, 304, colors.grid);
+    if (i < rowCount - 1) tft.drawFastHLine(8, ry + 22, 304, colors.grid);
     drawText(rows[i].label, 14, ry + 5, 130, FONT_SMALL, rows[i].editable ? colors.primary : colors.muted, TL_DATUM, rowBackground);
     String displayValue = rows[i].editable ? (rows[i].value + "  >") : rows[i].value;
     drawText(displayValue, 305, ry + 3, 188, FONT_BODY, colors.text, TR_DATUM, rowBackground);
@@ -1143,7 +1213,7 @@ void drawSettings() {
 
 void redrawFull() {
   Theme colors = theme(); tft.fillScreen(colors.background);
-  if (currentPage == 0) drawHome(); else if (currentPage == 1) drawTrends(); else if (currentPage == 2) drawMedia(); else drawSettings();
+  if (currentPage == 0) drawHome(); else if (currentPage == 1) drawPlugins(); else if (currentPage == 2) drawMedia(); else drawSettings();
 }
 
 bool redrawDynamicHome() {
@@ -1168,6 +1238,7 @@ void renderFrame(uint16_t dirty) {
   if (full) redrawFull();
   else {
     if (dirty & RENDER_HEADER) drawHeaderDynamic();
+    if (dirty & RENDER_NAV) drawNav();
     if (currentPage == 0) {
       bool artworkDrawn = false;
       if (dirty & RENDER_HOME) artworkDrawn = redrawDynamicHome();
@@ -1175,7 +1246,7 @@ void renderFrame(uint16_t dirty) {
       else if ((dirty & RENDER_MEDIA_FRAME) && !artworkDrawn && targetHomeViewState() == HOME_VIEW_MEDIA) drawArtworkFrame(8, 34, 112);
       if (!(dirty & RENDER_HOME) && (dirty & RENDER_HOME_METRICS) && lastStatMillis > 0 && !stale()) drawHomeMetrics();
       if (!(dirty & RENDER_HOME) && (dirty & RENDER_MEDIA_PROGRESS) && targetHomeViewState() == HOME_VIEW_MEDIA && media.playing && !stale()) drawHomeMediaProgress();
-    } else if (currentPage == 1 && (dirty & RENDER_TRENDS)) drawTrendsContent();
+    } else if (currentPage == 1 && (dirty & RENDER_PLUGIN)) drawPluginContent(false);
     else if (lyricsViewActive()) {
       if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(8, 32, 56);
       else if (dirty & RENDER_MEDIA_FRAME) drawArtworkFrame(8, 32, 56);
@@ -1233,22 +1304,13 @@ void checkTouch() {
   uint16_t rawX = readFilteredTouch(0xD0), rawY = readFilteredTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
   touchGate.accept(); lastTouchMillis = millis();
   if (backlightOff) {
-    if (!scheduledSleepActive()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
+    if (!sleepDue()) { setBacklight(true); renderScheduler.request(RENDER_FULL); }
     return;
   }
   int x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319), y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239);
   if (y < 28) return;
-  if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }
-  if (currentPage == 1) {
-    if (y <= 61) {
-      if (x < 100) trendGroup = 0;
-      else if (x < 200) trendGroup = 1;
-      else if (x >= 204 && x < 260) { displayConfig.trendSeconds = 60; saveDisplayConfig(); }
-      else if (x >= 260) { displayConfig.trendSeconds = 300; saveDisplayConfig(); }
-      else return;
-    } else trendGroup = 1 - trendGroup;
-    renderScheduler.request(RENDER_FULL); return;
-  }
+  if (y >= 204) { if (!alertBanner.tap()) setPage(constrain(x / 80, 0, 3)); return; }
+  if (currentPage == 1) return;
   if (currentPage == 2 && (lyricsView || y < 150)) { setLyricsView(!lyricsView); redrawNow(); return; }
   if (currentPage == 2) {
     const char *action = x < 108 ? "previous" : (x < 212 ? "play_pause" : "next");
@@ -1270,8 +1332,7 @@ void checkTouch() {
         else if (displayConfig.manualBrightness < 100) displayConfig.manualBrightness = 100;
         else displayConfig.autoBrightness = true;
         updateBacklight(true);
-      }
-      else displayConfig.trendSeconds = displayConfig.trendSeconds == 300 ? 60 : 300;
+      } else return;
     } else if (settingsSection == 1) {
       if (row == 0) displayConfig.cpuAlert = nextPercentThreshold(displayConfig.cpuAlert);
       else if (row == 1) displayConfig.gpuAlert = nextPercentThreshold(displayConfig.gpuAlert);
@@ -1350,6 +1411,12 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   bool wasStale = stale();
   bool wasBoot = lastStatMillis == 0;
   bool prevUsb = mediaOverUsb;
+  if (!pluginSessionValid || wasStale || pluginTelemetryOverUsb != fromUsb || (!fromUsb && lastSender != senderLabel)) {
+    plugins.startSession();
+    pluginSessionValid = true;
+    pluginTelemetryOverUsb = fromUsb;
+    if (currentPage == 1) renderScheduler.request(RENDER_PLUGIN);
+  }
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);
   stats.networkRx = jsonFloat(system["network_rx_bytes_per_sec"]); stats.networkTx = jsonFloat(system["network_tx_bytes_per_sec"]);
@@ -1372,8 +1439,6 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   if (currentPage == 0) {
     renderScheduler.request(RENDER_HOME);
     if (mediaArtworkChanged && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_MEDIA_ARTWORK);
-  } else if (currentPage == 1) {
-    if (wasStale) renderScheduler.request(RENDER_TRENDS);
   } else if (currentPage == 2) {
     renderScheduler.request(RENDER_MEDIA_PROGRESS);
     if (mediaDetailsChanged || wasStale) renderScheduler.request(RENDER_MEDIA_DETAILS);
@@ -1383,7 +1448,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   if ((accentChanged || playingChanged) && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_FRAME);
   if (wasStale || prevUsb != mediaOverUsb) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
   telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
-  if (backlightOff && !scheduledSleepActive()) setBacklight(true);
+  if (backlightOff && !sleepDue()) setBacklight(true);
   return true;
 }
 
@@ -1391,7 +1456,18 @@ void handleTelemetry() {
   if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
   if (error || !applyTelemetry(doc, server.client().remoteIP().toString(), false)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
-  server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() + "}");
+  server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() +
+              (plugins.syncNeeded() ? ",\"plugin_sync\":true}" : "}"));
+}
+
+void handlePlugin() {
+  int status = pluginHttpStatus(server, hasBearerToken(configuredTelemetryToken()), [](const char *body, size_t length) {
+    return receivePlugin(body, length, !pluginTelemetryOverUsb && server.client().remoteIP().toString() == lastSender);
+  });
+  if (status == 200) server.send(200, "application/json", "{\"status\":\"ok\",\"protocol\":2}");
+  else if (status == 401) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
+  else if (status == 413) server.send(413, "application/json", "{\"error\":\"too large\"}");
+  else server.send(400, "application/json", "{\"error\":\"invalid plugin\"}");
 }
 
 bool parseTheme(String value, ThemeId &result) { if (value == "cyberpunk") result = THEME_CYBERPUNK; else if (value == "dark_neon") result = THEME_DARK_NEON; else if (value == "monochrome") result = THEME_MONOCHROME; else return false; return true; }
@@ -1419,7 +1495,7 @@ bool applyDisplayConfig(JsonDocument &doc) {
   }
   if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) return false;
   bool changed = displayConfig.theme != newTheme || displayConfig.layout != newLayout || displayConfig.animations != animations || displayConfig.reducedMotion != reducedMotion || displayConfig.autoBrightness != (brightness == "auto") ||
-      displayConfig.manualBrightness != manualBrightness || displayConfig.trendSeconds != trendSeconds ||
+      displayConfig.manualBrightness != manualBrightness ||
       displayConfig.cpuAlert != cpuAlert || displayConfig.gpuAlert != gpuAlert || displayConfig.gpuTempAlert != tempAlert || displayConfig.memoryAlert != memoryAlert || displayConfig.sleepEnabled != sleepEnabled || displayConfig.sleepStart != sleepStart || displayConfig.sleepEnd != sleepEnd;
   displayConfig.theme = newTheme; displayConfig.layout = newLayout; displayConfig.animations = animations; displayConfig.reducedMotion = reducedMotion; displayConfig.autoBrightness = brightness == "auto";
   displayConfig.manualBrightness = manualBrightness; displayConfig.trendSeconds = trendSeconds;
@@ -1476,9 +1552,15 @@ uint16_t readU16(const uint8_t *data) { return (uint16_t)data[0] | ((uint16_t)da
 uint32_t readU32(const uint8_t *data) { return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24); }
 void writeU16(uint8_t *data, uint16_t value) { data[0] = value & 0xFF; data[1] = value >> 8; }
 void writeU32(uint8_t *data, uint32_t value) { data[0] = value & 0xFF; data[1] = value >> 8; data[2] = value >> 16; data[3] = value >> 24; }
+uint32_t updateSerialCrc(uint32_t crc, uint8_t value) {
+  crc ^= value;
+  for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xEDB88320 & (-(int32_t)(crc & 1)));
+  return crc;
+}
+
 uint32_t serialCrc32(const uint8_t *data, size_t length) {
   uint32_t crc = 0xFFFFFFFF;
-  for (size_t i = 0; i < length; i++) { crc ^= data[i]; for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xEDB88320 & (-(int32_t)(crc & 1))); }
+  for (size_t i = 0; i < length; i++) crc = updateSerialCrc(crc, data[i]);
   return ~crc;
 }
 
@@ -1517,12 +1599,14 @@ void populateStatus(JsonDocument &doc) {
   sleep["enabled"] = displayConfig.sleepEnabled;
   sleep["start"] = displayConfig.sleepStart;
   sleep["end"] = displayConfig.sleepEnd;
-  JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("extended_trends"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
+  JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
   capabilities.add("media_lyrics"); capabilities.add("media_accent"); capabilities.add("audio_spectrum");
+  capabilities.add("plugin_pages");
 }
 
 bool setTransportMode(const String &mode, bool persist) {
   if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") return false;
+  if ((mode == "wifi_only" && pluginTelemetryOverUsb) || (mode == "usb_only" && !pluginTelemetryOverUsb)) invalidatePluginSession();
   transportMode = mode; if (persist) saveTransportMode();
   if (mode == "usb_only") {
     if (serverStarted) { server.stop(); ArduinoOTA.end(); serverStarted = false; }
@@ -1550,14 +1634,28 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
     const char *expectedToken = configuredTelemetryToken();
     String token = doc["token"] | "";
     serialAuthenticated = expectedToken && strlen(expectedToken) && constantTimeEquals(token, expectedToken);
-    if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized"); else sendSerialAck(sequence); return;
+    if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized");
+    else {
+      if (pluginTelemetryOverUsb) invalidatePluginSession();
+      sendSerialAck(sequence);
+    }
+    return;
   }
   if (!serialAuthenticated) { sendSerialNack(sequence, "unauthorized"); return; }
   if (type == SERIAL_STATUS_REQUEST) {
     DynamicJsonDocument doc(3072); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
   }
   if (type == SERIAL_TELEMETRY) {
-    DynamicJsonDocument doc(12288); if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry"); else sendSerialAck(sequence); return;
+    DynamicJsonDocument doc(12288);
+    if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry");
+    else if (plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true,\"plugin_sync\":true}");
+    else sendSerialAck(sequence);
+    return;
+  }
+  if (type == SERIAL_PLUGIN) {
+    if (receivePlugin((const char *)payload, length, pluginTelemetryOverUsb)) sendSerialAck(sequence);
+    else sendSerialNack(sequence, "invalid plugin");
+    return;
   }
   if (type == SERIAL_DISPLAY_CONFIG) {
     DynamicJsonDocument doc(2048); if (deserializeJson(doc, payload, length) || !applyDisplayConfig(doc)) sendSerialNack(sequence, "invalid display config"); else sendSerialAck(sequence); return;
@@ -1613,7 +1711,11 @@ void handleSerial() {
         if (serialReceiver.header[4] != 1) { serialRejectedFrames++; resetSerialReceiver(); continue; }
         serialReceiver.type = serialReceiver.header[5]; serialReceiver.sequence = readU16(serialReceiver.header + 6); serialReceiver.payloadLength = readU32(serialReceiver.header + 8); serialReceiver.expectedCrc = readU32(serialReceiver.header + 12);
         if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { rejectSerialFrame("payload too large"); resetSerialReceiver(); continue; }
-        if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { rejectSerialFrame("out of memory"); resetSerialReceiver(); continue; } }
+        if (serialReceiver.type == SERIAL_PLUGIN && serialReceiver.payloadLength > PluginPageState::kMaxBytes) {
+          // Drain the oversized frame without allocating or treating its contents as a new frame.
+          serialReceiver.discardedCrc = 0xFFFFFFFF;
+        }
+        else if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { rejectSerialFrame("out of memory"); resetSerialReceiver(); continue; } }
         else {
           if (serialReceiver.expectedCrc != serialCrc32(nullptr, 0)) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
           else processSerialFrame(serialReceiver.type, serialReceiver.sequence, nullptr, 0);
@@ -1622,13 +1724,13 @@ void handleSerial() {
       }
       continue;
     }
-    if (serialReceiver.payload && serialReceiver.payloadRead < serialReceiver.payloadLength) {
-      serialReceiver.payload[serialReceiver.payloadRead++] = value;
-      if (serialReceiver.payloadRead == serialReceiver.payloadLength) {
-        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
-        else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
-        resetSerialReceiver();
-      }
+    if (serialReceiver.payload) serialReceiver.payload[serialReceiver.payloadRead] = value;
+    else serialReceiver.discardedCrc = updateSerialCrc(serialReceiver.discardedCrc, value);
+    if (++serialReceiver.payloadRead == serialReceiver.payloadLength) {
+      uint32_t crc = serialReceiver.payload ? serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) : ~serialReceiver.discardedCrc;
+      if (crc != serialReceiver.expectedCrc) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
+      else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
+      resetSerialReceiver();
     }
   }
 }
@@ -1718,9 +1820,10 @@ void setupOTA() {
 void setupServer() {
   if (serverStarted) return;
   if (!handlersRegistered) {
-    static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type"}; server.collectHeaders(headers, 3);
+    static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type", "Content-Length"}; server.collectHeaders(headers, 4);
     server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
     server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
+    server.on("/api/v2/plugin", HTTP_POST, handlePlugin);
     server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
     server.on("/ir/led", HTTP_GET, handleLedIr); server.on("/ir/led", HTTP_POST, handleLedIr);
     server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;
@@ -1756,41 +1859,32 @@ void loop() {
   reconnectWiFi();
   if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS | (lastStatMillis == 0 ? RENDER_HOME : RENDER_NONE)); }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); handleSerial(); }
+  if (stale()) invalidatePluginSession();
   if (otaInProgress) return;
   checkTouch(); updateBacklight(); now = millis();
   bool wasTimeSynced = timeSynced;
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   if (!wasTimeSynced && timeSynced) renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS);
-  bool shouldSleep = scheduledSleepActive() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
+  bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
     lastAnimationStep = now; advanceAnimations();
     if (currentPage == 0 && lastStatMillis > 0 && !stale()) renderScheduler.request(RENDER_HOME_METRICS);
     if (now - telemetryAnimationStarted >= 250) { displayed = stats; telemetryAnimationActive = false; }
   } else if (!telemetryAnimationActive && (!displayConfig.animations || displayConfig.reducedMotion)) displayed = stats;
   bool isStale = stale();
-  if (now - lastHistoryMillis >= 1000) {
-    lastHistoryMillis = now;
-    if (!isStale) {
-      cpuHistory[historyHead] = stats.cpu; gpuHistory[historyHead] = stats.gpu; cpuTempHistory[historyHead] = stats.cpuTemp; tempHistory[historyHead] = stats.gpuTemp; memHistory[historyHead] = stats.memoryPct;
-      rxHistory[historyHead] = stats.networkRx; txHistory[historyHead] = stats.networkTx; diskReadHistory[historyHead] = stats.diskRead; diskWriteHistory[historyHead] = stats.diskWrite;
-      historyHead = (historyHead + 1) % HISTORY_SIZE; if (historyCount < HISTORY_SIZE) historyCount++;
-      if (currentPage == 1) renderScheduler.request(RENDER_TRENDS);
-      else if (media.playing && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_PROGRESS);
-    } else if (currentPage == 0 && lastStatMillis > 0 && now - lastStaleAgeRefresh >= 5000) {
-      renderScheduler.request(RENDER_HOME);
-    }
-  }
+  if (isStale && currentPage == 0 && lastStatMillis > 0 && now - lastStaleAgeRefresh >= 5000) renderScheduler.request(RENDER_HOME);
   if (isStale != lastRenderedStale) {
     renderScheduler.request(RENDER_HEADER);
     if (currentPage == 0) renderScheduler.request(RENDER_HOME);
-    else if (currentPage == 1) renderScheduler.request(RENDER_TRENDS);
     else if (currentPage == 2) renderScheduler.request(RENDER_MEDIA_DETAILS);
     else if (currentPage == 3) renderScheduler.request(RENDER_SETTINGS);
   }
   if (now - lastClockUpdate >= 1000) {
     lastClockUpdate = now; String currentClock = clockText();
     if (currentClock != lastRenderedClock || isStale != lastRenderedStale || mediaOverUsb != lastRenderedUsb) renderScheduler.request(RENDER_HEADER);
+    if (!isStale && media.playing && (currentPage == 2 || (currentPage == 0 && displayConfig.layout == LAYOUT_MEDIA))) renderScheduler.request(RENDER_MEDIA_PROGRESS);
   }
+  if (alertBanner.needsDraw(plugins.snapshot().alert, pageHasBanner())) renderScheduler.request(RENDER_NAV);
   if (lyricsViewActive() && !backlightOff && lyricRowsChanged()) renderScheduler.request(RENDER_MEDIA_LYRICS);
   if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) {
     lastDisplayUpdate = now; renderFrame(renderScheduler.take()); handleSerial();

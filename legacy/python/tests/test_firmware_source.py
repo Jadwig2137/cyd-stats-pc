@@ -56,9 +56,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("void drawHeaderDynamic()", self.source)
         self.assertIn("drawHeaderContent(currentHeaderTitle());", self.source)
         self.assertIn("drawText(title, 8, 7, 124, FONT_BODY, colors.primary, TL_DATUM, colors.panel);", self.source)
-        self.assertIn("void drawTrendsContent()", self.source)
         self.assertIn("void drawMediaProgress()", self.source)
-        self.assertIn("renderScheduler.request(RENDER_TRENDS)", self.source)
         self.assertIn("renderScheduler.request(RENDER_MEDIA_PROGRESS)", self.source)
         self.assertEqual(self.source.count("tft.fillScreen("), 1)
         self.assertNotIn("drawInitScreen", self.source)
@@ -70,7 +68,7 @@ class FirmwareSourceTests(unittest.TestCase):
             "RENDER_HEADER",
             "RENDER_HOME",
             "RENDER_HOME_METRICS",
-            "RENDER_TRENDS",
+            "RENDER_PLUGIN",
             "RENDER_MEDIA_DETAILS",
             "RENDER_MEDIA_ARTWORK",
             "RENDER_MEDIA_PROGRESS",
@@ -88,7 +86,7 @@ class FirmwareSourceTests(unittest.TestCase):
         ):
             self.assertIn(symbol, self.scheduler_source)
 
-    def test_vram_cards_cpu_gpu_temp_and_dual_temp_trends(self):
+    def test_vram_cards_and_cpu_gpu_temperatures(self):
         self.assertIn("String formatMemoryGb(uint64_t bytes)", self.source)
         self.assertIn('drawText("VRAM", x + 7, y1 + 4, 42, FONT_SMALL', self.source)
         self.assertIn('drawText("VRAM", 15, 117, 50, FONT_SMALL', self.source)
@@ -98,25 +96,60 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("tempRightLabel(displayed.cpuTemp)", self.source)
         self.assertIn("tempRightLabel(displayed.gpuTemp)", self.source)
         self.assertIn("displayed.cpuTemp = approach(", self.source)
-        self.assertIn("cpuTempHistory[HISTORY_SIZE]", self.source)
-        self.assertIn("cpuTempHistory[historyHead] = stats.cpuTemp;", self.source)
-        self.assertIn("void drawDualTempGraph(int y)", self.source)
-        self.assertIn("drawDualTempGraph(133);", self.source)
-        self.assertIn('"C " + number(latestCpu) + "C"', self.source)
-        self.assertIn('"G " + number(latestGpu) + "C"', self.source)
+
+    def test_plugins_replaces_trends_in_the_four_tab_navigation(self):
+        nav = self.function("void drawTabs()")
+        self.assertIn('{"HOME", "PLUGINS", "MEDIA", "SETTINGS"}', nav)
+        self.assertIn("i < 4", nav)
+        self.assertIn('if (currentPage == 1) return "PLUGINS";', self.function("String currentHeaderTitle()"))
+        self.assertIn("else if (currentPage == 1) drawPlugins();", self.function("void redrawFull()"))
+        self.assertIn("drawNav();", self.function("void drawPlugins()"))
+        self.assertIn("if (currentPage == 1) return;", self.function("void checkTouch()"))
+        for token in ("HISTORY_SIZE", "trendGroup", '"TREND WINDOW"', "drawTrends", "extended_trends"):
+            self.assertNotIn(token, self.source)
+
+    def test_plugins_partial_render_uses_the_last_drawn_page(self):
+        content = self.function("void drawPluginContent(bool full)")
+        self.assertIn("page.changesFrom(drawnPluginPage)", content)
+        self.assertIn("if (full || (change.rows & (1u << i))) drawPluginRow", content)
+        self.assertIn("drawnPluginPage = page;", content)
+        frame = self.function("void renderFrame(uint16_t dirty)")
+        self.assertIn("currentPage == 1 && (dirty & RENDER_PLUGIN)) drawPluginContent(false);", frame)
+
+    def test_plugin_session_and_sync_follow_accepted_telemetry(self):
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        self.assertLess(apply.index("if (!validTelemetry(doc)) return false;"), apply.index("plugins.startSession();"))
+        self.assertIn("!pluginSessionValid || wasStale || pluginTelemetryOverUsb != fromUsb || (!fromUsb && lastSender != senderLabel)", apply)
+        self.assertIn("if (stale()) invalidatePluginSession();", self.function("void loop()"))
+        self.assertIn("plugins.markStale();", self.function("void invalidatePluginSession()"))
+        self.assertIn("pluginSessionValid && !stale() && matchingSender", self.function("bool receivePlugin(const char *body, size_t length, bool matchingSender)"))
+        wifi = self.function("void handleTelemetry()")
+        self.assertIn('plugins.syncNeeded() ? ",\\"plugin_sync\\":true}"', wifi)
+        usb = self.function("void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length)")
+        self.assertIn('else if (plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\\"ok\\":true,\\"plugin_sync\\":true}");', usb)
+        self.assertIn('capabilities.add("plugin_pages");', self.function("void populateStatus(JsonDocument &doc)"))
+
+    def test_legacy_trend_seconds_still_validates_persists_and_reports(self):
+        apply = self.function("bool applyDisplayConfig(JsonDocument &doc)")
+        self.assertIn("uint16_t trendSeconds = displayConfig.trendSeconds;", apply)
+        self.assertIn('if (!doc["trend_seconds"].is<int>()) return false;', apply)
+        self.assertIn("if (ts != 60 && ts != 300) return false;", apply)
+        self.assertIn("displayConfig.trendSeconds = trendSeconds;", apply)
+        self.assertIn("saveDisplayConfig();", apply)
+        self.assertIn('displayConfig.trendSeconds = preferences.getUShort("trend", 300);', self.source)
+        self.assertIn('preferences.putUShort("trend", displayConfig.trendSeconds);', self.source)
+        self.assertIn('display["trend_seconds"] = displayConfig.trendSeconds;', self.source)
 
     def test_manual_brightness_dynamic_play_pause_ota_off_and_status_display(self):
         self.assertIn("uint8_t manualBrightness = 70;", self.source)
         self.assertIn('"manualBright"', self.source)
         self.assertIn('doc["manual_brightness"]', self.source)
-        self.assertIn('doc["trend_seconds"]', self.source)
         self.assertIn('"MANUAL " + String(displayConfig.manualBrightness) + "%"', self.source)
         self.assertIn('media.playing ? "PAUSE" : "PLAY"', self.source)
         self.assertIn("{ drawMediaDetails(); drawMediaControls(); }", self.source)
         self.assertIn('" KB // OTA OFF" : " KB // OTA READY"', self.source)
         self.assertIn('doc.createNestedObject("display")', self.source)
         self.assertIn('display["manual_brightness"] = displayConfig.manualBrightness;', self.source)
-        self.assertIn('display["trend_seconds"] = displayConfig.trendSeconds;', self.source)
         self.assertIn("DynamicJsonDocument doc(3072);", self.source)
 
     def test_ota_off_is_shown_without_a_telemetry_token(self):
@@ -139,7 +172,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "4.0.0"', self.source)
+        self.assertIn('FIRMWARE_VERSION = "5.0.0"', self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
@@ -147,7 +180,6 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("tft.fillRect(0, 0, 320, 27, colors.panel);", self.source)
         self.assertIn("tft.fillRect(0, 28, 320, 176, colors.background);", self.source)
         self.assertIn("tft.fillRect(133, 117, 172, 24, colors.panel);", self.source)
-        self.assertIn("tft.fillRect(0, y - 1, 320, 34, colors.background);", self.source)
 
     def test_jpeg_rendering_has_byte_swap_diagnostics_and_fallback(self):
         self.assertIn("TJpgDec.setSwapBytes(true);", self.source)
@@ -232,7 +264,15 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("constrain(map(rawY, 300, 3800, 0, 319), 0, 319)", self.source)
         self.assertIn("constrain(map(rawX, 300, 3800, 0, 239), 0, 239)", self.source)
         self.assertIn("if (y < 28) return;", self.source)
-        self.assertIn("if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }", self.source)
+        self.assertIn("if (y >= 204) { if (!alertBanner.tap()) setPage(constrain(x / 80, 0, 3)); return; }", self.source)
+
+    def test_banner_shares_every_tab_and_sleep_path(self):
+        self.assertEqual(self.source.count("drawTabs();"), 1)
+        self.assertIn("else drawTabs();", self.function("void drawNav()"))
+        self.assertIn("if (dirty & RENDER_NAV) drawNav();", self.function("void renderFrame(uint16_t dirty)"))
+        self.assertIn("scheduledSleepActive() && !alertBanner.wakes(", self.function("bool sleepDue()"))
+        self.assertEqual(self.source.count("scheduledSleepActive()"), 2)
+        self.assertEqual(self.source.count("sleepDue()"), 4)
 
     def test_device_prompts_point_to_primary_client(self):
         self.assertIn('"Launch CydStats.exe on PC"', self.source)
@@ -243,13 +283,13 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_boot_wait_offline_stale_and_freeze_states(self):
         for token in (
             '"BOOT WAIT"', '"WAITING FOR TELEMETRY"', '"Link Ready"',
-            '"COLLECTING SAMPLES"', '"! OFFLINE"', '"! TELEMETRY STALE ("',
+            '"! OFFLINE"', '"! TELEMETRY STALE ("',
             '"Check CYD Stats or USB/Wi-Fi link"', '"LAST CPU"', '"LAST SENDER"',
             '"WEATHER // OFF"', '"MEDIA // IDLE"', '"NO ART"', '"No active track"',
         ):
             self.assertIn(token, self.source)
         self.assertIn("if (lastStatMillis == 0 || stale()) return;", self.source)
-        self.assertIn("if (!isStale) {", self.source)
+        self.assertIn("if (!isStale && media.playing &&", self.function("void loop()"))
         self.assertIn("!stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs()", self.source)
         self.assertIn("if (isStale != lastRenderedStale)", self.source)
 
@@ -387,7 +427,7 @@ class FirmwareSourceTests(unittest.TestCase):
         ):
             self.assertIn("mediaAccent(", self.function(signature))
         for signature in (
-            "void drawMediaSummaryBay(int y)", "void drawNav()", "void drawHeaderContent(const String &title)",
+            "void drawMediaSummaryBay(int y)", "void drawTabs()", "void drawAlertBanner(const PluginAlert &alert)", "void drawHeaderContent(const String &title)",
             "void drawHomeMediaMetrics()", "void drawWeatherBay(int y)",
         ):
             self.assertNotIn("mediaAccent(", self.function(signature))

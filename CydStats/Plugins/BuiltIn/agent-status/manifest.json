@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "agent-status",
+  "name": "Agent status",
+  "author": "CYD Stats",
+  "version": "1.0.0",
+  "permissions": { "agents": true, "wake": true }
+}

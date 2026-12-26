@@ -33,6 +33,7 @@ public sealed class Settings
     public Music Music { get; set; } = new();
     public Tokens Security { get; set; } = new();
     public Protocol Protocol { get; set; } = new();
+    public PluginOptions Plugins { get; set; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CommandEndpoint? Media { get; set; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -41,12 +42,14 @@ public sealed class Settings
     public void Validate()
     {
         if (Wifi is null || Time is null || Esp32 is null || Connection is null || Weather is null ||
-            Sensors is null || Display is null || Music is null || Security is null || Protocol is null)
+            Sensors is null || Display is null || Music is null || Security is null || Protocol is null || Plugins is null)
             throw new InvalidDataException("A settings section is missing.");
         Connection.Validate(Esp32.Ip);
         Display.Validate();
         if (Music.LyricsOffsetMs is < -5000 or > 5000)
             throw new InvalidDataException("The lyrics offset must be between -5000 and 5000 ms.");
+        if (Plugins.RotationSeconds is < 5 or > 300)
+            throw new InvalidDataException("The plugin rotation time must be between 5 and 300 seconds.");
         if (Protocol.Version != 2 || Protocol.StaleAfterMs <= 0)
             throw new InvalidDataException("Use protocol 2 with a positive timeout.");
         if (Media != null && (Media.CommandPort is < 1 or > 65535 ||
@@ -129,6 +132,7 @@ public sealed class Protocol
     public int Version { get; set; } = 2;
     public int StaleAfterMs { get; set; } = 5000;
 }
+public sealed class PluginOptions { public int RotationSeconds { get; set; } = 15; }
 public sealed class Display
 {
     public string Theme { get; set; } = "cyberpunk";

@@ -1,4 +1,4 @@
-# CYD PC Stats v4: Precision Telemetry Instrument Design Specification
+# CYD PC Stats v5: Precision Telemetry Instrument Design Specification
 
 ## 1. Design Direction & Dial Profile (R-37)
 
@@ -35,10 +35,11 @@ Keep `src/ui_fonts.h` unchanged. All four embedded VLW smooth fonts originate fr
 ### 2.3 Preserved Protocol v2 Contracts
 - **Theme API IDs**: `"cyberpunk"`, `"dark_neon"`, `"monochrome"`
 - **Home Layout API IDs**: `"balanced"`, `"performance"`, `"media"`
-- **Pages**: 4 touch pages (`0`: Home, `1`: Trends, `2`: Media, `3`: Settings with Display / Alerts / Device tabs)
+- **Pages**: 4 touch pages (`0`: Home, `1`: Plugins, `2`: Media, `3`: Settings with Display / Alerts / Device tabs)
 - **Artwork**: Native `112x112` JPEG decoded via `TJpgDec` at scale 1, or at scale 2 for the `56x56` cover in the lyrics view (`MAX_ARTWORK_BYTES = 24 KB`, `X-Artwork-ID`, USB `SERIAL_ARTWORK`)
 - **All Telemetry, Weather, Media & Settings Fields**: CPU `%` and temp, GPU `%` and temp (`gpuFan` / `gpuPower` preserved in struct), VRAM `used / total`, Memory `%` and `used / total`, Net `RX / TX`, Disk `R / W`, Weather (`temperature`, `units`, `description`, `weather_code`, `is_day`, `available`), Media (`title`, `artist`, `album`, `source`, `state`, `position_s`, `duration_s`, `artwork_id`), Media actions (`previous`, `play_pause`, `next`), Display settings (`animations`, `reduced_motion`, `brightness_mode`, `manual_brightness`, `trend_seconds`, `alert_thresholds`, `sleep`), Device diagnostics (`transportMode`, `mediaOverUsb`, `WiFi.localIP()`, `WiFi.RSSI()`, `FIRMWARE_VERSION`, `ESP.getFreeHeap()`, OTA status), and all HTTP/USB/NVS keys.
 - **v4 Additions (still protocol 2)**: `media.lyrics` (up to 6 `{t, text}` lines), `media.accent` (RGB565 or `null`), and USB frame `SPECTRUM = 12` (32 levels, never answered). Field rules are in `docs/device.md`.
+- **v5 Additions (still protocol 2)**: USB frame `PLUGIN = 13` and `POST /api/v2/plugin` with one page and one alert. The contract is in `docs/plugins/format.md`. `trend_seconds` is still accepted and reported for older apps, but nothing on the display uses it.
 
 ---
 
@@ -128,7 +129,7 @@ Keep `RenderScheduler` and all `RenderDirty` flags in `src/render_scheduler.h` i
 | `RENDER_HEADER` | Clock minute change, `stale()` transition, boot-to-live, Wi-Fi/USB change | `(0, 0, 320, 27)` via `drawHeaderDynamic()` | `fillRect(0, 0, 320, 27, colors.panel)` (`y=27` hairline untouched) |
 | `RENDER_HOME` | Telemetry packet on Home, or stale/boot state change on Home | `(8, 32, 304, 169)` excluding Home-Media artwork | Repaints each Home panel (`colors.panel`) or status banner |
 | `RENDER_HOME_METRICS` | 250 ms numeric smoothing tick (`approach()`) on Home | Layout-specific compute bays only (no Weather/Media/I/O repaint) | Fills inside metric bay `colors.panel` before text |
-| `RENDER_TRENDS` | 1 Hz sample append while on Trends (`currentPage == 1`) | Plot deck `(8, 63, 304, 137)` | Clears each `32 px` row band `(0, y0, 320, 32)` in `colors.background` |
+| `RENDER_PLUGIN` | New page, or a change between waiting, empty, live and offline, while on Plugins (`currentPage == 1`) | Heading `(8, 28, 304, 24)`, changed rows in `(8, 52, 304, 152)` | Clears only the changed heading or rows in `colors.background`, and the space below a shorter page |
 | `RENDER_MEDIA_ARTWORK` | `media.artworkId` / JPEG cache updated on Media or Home-Media | `(8, 34, 112, 112)` | Fills `(8, 34, 112, 112)` before `TJpgDec` or placeholder |
 | `RENDER_MEDIA_DETAILS` | `title` / `artist` / `album` / `source` / `state` change on Media | Right card `(126, 34, 186, 112)` + transport `(8, 154, 304, 44)` | Repaints card `colors.panel` + `drawMediaControls()` |
 | `RENDER_MEDIA_PROGRESS` | 1 Hz playback timeline tick while `media.playing && !stale()` | Progress sub-band inside card `(133, 117, 172, 24)` | `fillRect(133, 117, 172, 24, colors.panel)` before bar + timers |
@@ -136,6 +137,7 @@ Keep `RenderScheduler` and all `RenderDirty` flags in `src/render_scheduler.h` i
 | `RENDER_MEDIA_LYRICS` | Current line, received lines or empty message change in the lyrics view | Only the changed rows: previous `(7, 91, 305, 18)`, current `(7, 111, 305, 50)`, next `(7, 161, 305, 18)` | Clears each changed row in `colors.background` before text |
 | `RENDER_MEDIA_FRAME` | Play/pause or accent change on Media or Home-Media | `1 px` artwork frame | Redraws the frame only |
 | `RENDER_MEDIA_SPECTRUM` | Accent change in the lyrics view | Visible part of the bars in `(17, 181, 286, 20)` | Recolors the bars. New levels are drawn outside the scheduler, at most every 50 ms |
+| `RENDER_NAV` | Alert banner appears, changes or ends | `(0, 204, 320, 36)` via `drawNav()` | Fills the whole band with the banner or the tabs |
 
 The Media flags keep their triggers in the lyrics view but repaint its own bounds:
 
@@ -151,10 +153,9 @@ The Media flags keep their triggers in the lyrics view but repaint its own bound
 1. **Endless 500 ms Alert Blink Loop Removed**: Replace `lastBlinkMillis` 500 ms `blinkState` toggle in `loop()` with steady semantic alert presentation (`!` tag + alert border + `danger` bar and `gpuTemp` highlight when `gpuTemp >= gpuTempAlert`) conforming to MOTION 1 and `reducedMotion`.
 2. **Header Overlap & Dynamic Height Parity**: `drawHeaderDynamic()` fills `(0, 0, 320, 27)` and `drawHeader()` draws `y = 27` hairline once; title width caps at `128 px` (`x = 8..135`), leaving `8 px` clearance before centered clock (`x = 137..183`).
 3. **Partial `RENDER_SETTINGS` Double-Header Fix**: Split `drawSettings()` (`drawHeader()` + `drawSettingsContent()` + `drawNav()`) from `drawSettingsContent()`, and request `RENDER_SETTINGS` inside `applyTelemetry()` when `wasStale` or `mediaOverUsb` changes so Device connection rows never stick on `RECONNECTING`.
-4. **Elapsed Timer & History Freeze on Stale Link**: `drawMediaProgress()` freezes `livePosition` extrapolation when `stale()` is true, and `loop()` skips pushing duplicate flat/NaN samples into `history` while `stale()`.
+4. **Elapsed Timer Freeze on Stale Link**: `drawMediaProgress()` freezes `livePosition` extrapolation when `stale()` is true.
 5. **Monochrome Danger Differentiation**: Previously `monochrome` drew `OFFLINE` and active alerts in white on black (`TFT_WHITE`), identical to nominal text. The new daylight `monochrome` palette uses solid `#101010` inverted fill with `#F7F7EF` text + `!` prefix.
-6. **Dual Temp Legend & Threshold Values**: Trends `TEMP` row now shows distinct `C <val>C` and `G <val>C` readouts matching the dual trace colors plus explicit threshold label (`75C`).
-7. **Settings Value Width & Sleep Time-Sync Hint**: Value column widens from `160 px` to `188 px` so `"RECONNECTING  usb_preferred"` (174 px) never truncates; `SCHEDULED SLEEP` displays `"ON (WAIT TIME)"` when `sleepEnabled && !timeSynced`.
+6. **Settings Value Width & Sleep Time-Sync Hint**: Value column widens from `160 px` to `188 px` so `"RECONNECTING  usb_preferred"` (174 px) never truncates; `SCHEDULED SLEEP` displays `"ON (WAIT TIME)"` when `sleepEnabled && !timeSynced`.
 
 ---
 
@@ -166,7 +167,7 @@ The Media flags keep their triggers in the lyrics view but repaint its own bound
 - **Surface**: `fillRect(0, 0, 320, 27, colors.panel)` + `drawFastHLine(0, 27, 320, colors.grid)`.
 - **Page Title**: `(x=8, y=7, w=128, FONT_BODY, colors.primary, TL_DATUM, colors.panel)`
   - Home: `"CYD // HOME"`
-  - Trends: `"TRENDS // 60S"` or `"TRENDS // 300S"`
+  - Plugins: `"PLUGINS"`
   - Media: `"MEDIA // CONTROL"` or `"MEDIA // LYRICS"`
   - Settings: `"SETTINGS // DISPLAY"`, `"SETTINGS // ALERTS"`, `"SETTINGS // DEVICE"`
 - **Clock**: `(x=160, y=3, w=56, FONT_VALUE, colors.text, TC_DATUM, colors.panel)` (`"HH:MM"`, max width 45 px -> `x=137..183`, leaving `8 px` clearance from title).
@@ -177,11 +178,18 @@ The Media flags keep their triggers in the lyrics view but repaint its own bound
 
 #### Bottom Navigation Bar (`y = 204..239`, `36 px` tall)
 - **Surface**: `drawFastHLine(0, 204, 320, colors.grid)` + `fillRect(0, 205, 320, 35, colors.panel)`. Vertical `1 px` `colors.grid` dividers at `x = 80, 160, 240`, `y = 210..234`.
-- **Touch Zones (4x `80x36 px`)**: `if (y >= 204) { setPage(constrain(x / 80, 0, 3)); return; }`
+- **Touch Zones (4x `80x36 px`)**: `y >= 204` selects page `constrain(x / 80, 0, 3)`, unless the alert banner is on the screen.
 - **Active Item (`i == currentPage`)**:
   - `cyberpunk` / `dark_neon`: `fillRect(i*80 + 1, 205, 78, 35, colors.panelAlt)` + `fillRect(i*80 + 8, 205, 64, 3, colors.primary)` + label at `(i*80 + 40, 214, 72, FONT_BODY, colors.primary, TC_DATUM, colors.panelAlt)`.
   - `monochrome`: Inverted fill `fillRect(i*80 + 2, 206, 76, 32, colors.primary)` + label in `colors.background` (`#F7F7EF`).
 - **Inactive Items**: Label at `(i*80 + 40, 214, 72, FONT_BODY, colors.muted, TC_DATUM, colors.panel)`.
+
+#### Alert Banner (`y = 204..239`, over the tabs)
+- **Where**: Home, Media and Settings. The Plugins page keeps its tabs.
+- **Surface**: Static solid fill `(0, 204, 320, 36)`: `danger` for `needs_you`, `warning` for `slow`, `good` for `finished`. All ink is `colors.background`.
+- **Icon**: `14x14 px` at `(8, 215)`: agent, warning or check. It tells the levels apart in `monochrome`.
+- **Title**: `(x=28, y=205, w=284, FONT_VALUE)`, or `y=210` without a detail. **Detail**: `(x=28, y=227, w=284, FONT_SMALL)`. At these positions every glyph in both fonts stays inside `y = 204..239`.
+- **Touch**: A tap anywhere on the banner hides that alert and restores the tabs. It never changes the page.
 
 ---
 
@@ -238,16 +246,27 @@ Three-tier vertical hierarchy (`30 px` -> `20 px` -> `14 px`):
 
 ---
 
-### 6.3 Trends Page (`currentPage == 1`)
+### 6.3 Plugins Page (`currentPage == 1`)
 
-- **Top Segmented Control Band (`y=32..57`, touch zone `y=28..61`, height `34 px`)**:
-  - Group Selector: `"COMPUTE"` (`x=8, y=32, w=92, h=26`) and `"NET / DISK"` (`x=103, y=32, w=92, h=26`). Active button uses `panelAlt` fill, `primary` border and text (inverted `primary`/`background` in `monochrome`). Touch `28 <= y <= 61 && x < 200` selects corresponding group directly (`x < 100` -> group 0, `100 <= x < 200` -> group 1). Tapping the chart deck (`62 <= y < 204`) also toggles `trendGroup`. Header hits (`y < 28`) never trigger Trends controls.
-  - Time Window Selector: `"60S"` (`x=208, y=32, w=50, h=26`) and `"300S"` (`x=262, y=32, w=50, h=26`). Touch `28 <= y <= 61 && x >= 204` (`x < 260` -> `60`, `x >= 260` -> `300`) sets `displayConfig.trendSeconds` directly and calls `saveDisplayConfig()`.
-- **4 Chart Rows (`y0 = 63, 98, 133, 168`, each `32 px` high, `3 px` vertical gap)**:
-  - Left Readout Column (`x=8..78`, `70 px` wide):
-    - Standard rows (`CPU`, `GPU`, `MEM`, or `NET RX`, `NET TX`, `DISK R`, `DISK W`): label (`x=8, y=y0+1, FONT_SMALL`), threshold limit (`x=78, y=y0+1, FONT_SMALL, muted`, e.g. `"90%"`), current value (`x=8, y=y0+13, FONT_BODY, text`).
-    - Dual Temperature row (`TEMP`, `y0=133`): `"TEMP"` (`x=8, y=y0-1, FONT_SMALL, muted`), threshold (`"75C"`, `x=78, y=y0-1, FONT_SMALL, danger`), CPU legend (`"C " + number(cpuTemp) + "C"`, `x=8, y=y0+10, FONT_SMALL, primary`), GPU legend (`"G " + number(gpuTemp) + "C"`, `x=8, y=y0+20, FONT_SMALL, secondary`).
-  - Right Plot Frame (`x=84, y=y0, w=228, h=32`): `panel` fill, `1 px` `grid` border, dotted `grid` horizontal midline (`y0 + 16`), dashed `danger` threshold rule (`3 px` dash / `3 px` gap) when threshold applies, and `2 px`-thick trace (`drawLine` + `1 px` Y-offset). On `monochrome`, `cpuTemp` renders `2 px` solid `#101010` and `gpuTemp` renders `1 px` dashed `#4A4942`.
+The PC chooses the page. The display draws it and handles no touch between the header and the tabs. Text sits directly on `colors.background`.
+
+- **Heading (`y=28..51`)**: Page title (`x=8, y=32, w=240, FONT_BODY, text`) and place in the rotation, such as `2/4` (`x=311, y=32, w=64, FONT_BODY, muted, TR_DATUM`).
+- **Rows (`y=52..203`)**: 1 to 8 rows stacked without gaps, `304 px` wide and at most `152 px` tall together.
+
+| Row | Height | Layout |
+| :--- | :--- | :--- |
+| `text` | `20 px` | `FONT_BODY` in the row color |
+| `number` | `36 px` | Label `FONT_BODY` left, value `FONT_HERO` right |
+| `progress` | `28 px` | Label and percent in `FONT_BODY` above a `6 px` bar |
+| `pair` | `20 px` | Label left, value right, both `FONT_BODY` |
+| `chart` | `40 px` | `1 px` line through 2 to 24 samples, fixed scale from 0 to 100 |
+| `divider` | `8 px` | Centered `1 px` rule |
+
+- **Color**: `primary` (default), `good`, `warning`, `danger` or `muted`. It applies to the text, value, bar, line or rule and to the icon. Labels stay in `text`.
+- **Icon**: Optional `14x14 px` drawing in a `20 px` column on the left. The rest of the row gets `284 px`.
+- **Empty messages** (`x=160, y=96, FONT_BODY, muted, TC_DATUM`): `Waiting for the PC` before the first telemetry, `Use the latest Windows app` when telemetry arrives without plugin messages, `No plugins installed` when no plugin has a page, and `Offline` when the link is lost with no page to keep.
+- **Stale link**: The last page stays and the header shows `! OFFLINE`. The alert is cleared.
+- **Rotation**: The PC changes the page every 15 seconds by default. An alert keeps its plugin's page in front.
 
 ---
 
@@ -307,12 +326,12 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
   - `"DISPLAY"` (`x=8, w=98`), `"ALERTS"` (`x=110, w=100`), `"DEVICE"` (`x=214, w=98`).
   - Touch mapping: `settingsSection = constrain(x / 106, 0, 2)`.
   - Active tab uses `panelAlt` fill, `primary` border, `2 px` top `primary` accent strip, and `primary` text (`inverted` in `monochrome`).
-- **6 Settings Rows (`y = 65 + i * 23`, row height `22 px`, `1 px` `grid` hairline between rows `0..4`, full width `x=8..311` = `304 px`)**:
+- **Settings Rows, 5 on Display and 6 on the other tabs (`y = 65 + i * 23`, row height `22 px`, `1 px` `grid` hairline between rows, full width `x=8..311` = `304 px`)**:
   - Touch band: `y >= 63 && y <= 203`, `row = constrain((y - 63) / 23, 0, 5)`.
   - Alternating matte surface (`i % 2 ? panelAlt : panel`).
   - Left label (`x=14, y=ry+5, w=130, FONT_SMALL`): `primary` for editable rows, `muted` for read-only rows.
   - Right value (`x=305, y=ry+3, w=188, FONT_BODY, TR_DATUM`): `text` (`colors.text`), with trailing `"  >"` chevron on editable rows to separate interactive controls from read-only telemetry.
-  - **Tab 0 (`DISPLAY`)**: `THEME`, `HOME LAYOUT`, `VALUE SMOOTHING`, `REDUCED MOTION`, `BRIGHTNESS`, `TREND WINDOW`.
+  - **Tab 0 (`DISPLAY`)**: `THEME`, `HOME LAYOUT`, `VALUE SMOOTHING`, `REDUCED MOTION`, `BRIGHTNESS`.
   - **Tab 1 (`ALERTS`)**: `CPU ALERT`, `GPU ALERT`, `GPU TEMP ALERT`, `MEMORY ALERT`, `ALERT STYLE` (`"STEADY + TAG"`, read-only), `RESET THRESHOLDS` (`"TAP TO RESET"`).
   - **Tab 2 (`DEVICE`)**: `SCHEDULED SLEEP` (`"ON"` / `"OFF"` / `"ON (WAIT TIME)"` when `!timeSynced`), `SLEEP START`, `SLEEP END`, `CONNECTION` (read-only), `FIRMWARE` (read-only), `MEMORY / UPDATE` (read-only).
 
@@ -322,14 +341,16 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 
 | State | Trigger | Header Tag | Visual Presentation | Cause & Next Action Shown |
 | :--- | :--- | :--- | :--- | :--- |
-| **Loading / Booting** | `lastStatMillis == 0` | `"BOOT WAIT"` (`warning` outline) | Home replaces blank cards with `(8, 32, 304, 108)` readiness card (`Link Ready` in `FONT_HERO`), plus live Wi-Fi IP / USB listener state. Trends shows `"COLLECTING SAMPLES"` inside plot deck. | States active link (`Wi-Fi IP` or `USB: Listening`) and `"Launch CydStats.exe on PC"`. |
+| **Loading / Booting** | `lastStatMillis == 0` | `"BOOT WAIT"` (`warning` outline) | Home replaces blank cards with `(8, 32, 304, 108)` readiness card (`Link Ready` in `FONT_HERO`), plus live Wi-Fi IP / USB listener state. Plugins shows `"Waiting for the PC"`. | States active link (`Wi-Fi IP` or `USB: Listening`) and `"Launch CydStats.exe on PC"`. |
 | **Empty Weather** | `!weather.available` | Unchanged | Weather bay shows crossed-circle emblem, `"WEATHER // OFF"`, `"--"`. | `"Enable in Sources"` inside Weather bay. |
 | **Empty Media / Art** | `!media.title.length()` or `!artworkReady()` | Unchanged | Media bay shows `"MEDIA // IDLE"`, `"No active track"`. `112x112` box draws disc emblem + `"NO ART"`. | `"Play audio on PC to sync"` inside Media card. |
 | **Lyrics Off** | Lyrics view, `media.lyrics` missing or `null` | Unchanged | Lyrics band shows the message instead of lines. Cover, title, progress, and spectrum still work. | `"Enable lyrics in Sources"`. |
 | **No Lyrics** | Lyrics view, `media.lyrics == []` | Unchanged | Same layout as Lyrics Off. | `"No synced lyrics"`. |
 | **Missing Sensor** | `isnan(cpuTemp)` / `isnan(gpu)` / `gpuMemoryTotal == 0` | Unchanged | Numeric readout renders `"--"` or `"--C"`, bar at `0%` (never fake `0%` or `0C`). | Clear `"--"` token matches protocol missing-sensor contract. |
-| **Offline / Stale** | `lastStatMillis > 0 && stale()` | Solid `"! OFFLINE"` (`danger` fill) | Home shows `38 px` inverted banner at `(8, 32, 304, 38)` above muted last-known compute values (`LAST CPU`, `GPU`, `VRAM`, `MEM`) and `LAST SENDER` + `TIMEOUT > 5.0s`. Media freezes elapsed position and the current lyric line. | `"! TELEMETRY STALE (<age>S AGO)"` + `"Check CYD Stats or USB/Wi-Fi link"`. |
+| **Offline / Stale** | `lastStatMillis > 0 && stale()` | Solid `"! OFFLINE"` (`danger` fill) | Home shows `38 px` inverted banner at `(8, 32, 304, 38)` above muted last-known compute values (`LAST CPU`, `GPU`, `VRAM`, `MEM`) and `LAST SENDER` + `TIMEOUT > 5.0s`. Media freezes elapsed position and the current lyric line. Plugins keeps the last page and the alert banner goes away. | `"! TELEMETRY STALE (<age>S AGO)"` + `"Check CYD Stats or USB/Wi-Fi link"`. |
 | **Active Alert** | `cpuAlertActive()` / `gpuAlertActive()` / `memAlertActive()` | Live tag preserved | **Steady non-blinking state**: `1 px` `danger` card border, `2 px` `danger` left edge stripe, inverted `! CPU ALERT` / `! GPU ALERT` / `! MEM ALERT` tag, and `danger` value/bar exceeding threshold tick. | Exact breached metric + `!` badge + threshold tick on bar (never color-only, no 500 ms loop). |
+| **No Plugin Page** | Plugins page, live link, no page received | Unchanged | One centered line, see Section 6.3. | `"Use the latest Windows app"` or `"No plugins installed"`. |
+| **Plugin Alert** | Alert in the last plugin message, not hidden by a tap | Live tag preserved | Solid banner over the tabs on Home, Media and Settings, see Section 6.1. It wakes the display from scheduled sleep when the PC asks for it. | Title and detail from the plugin. Tap to hide. |
 
 ---
 
@@ -344,11 +365,14 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 7. **36 px bottom nav & 44 px media buttons**: Prevents resistive-touch mis-taps on primary page navigation and playback controls within the 240 px height budget.
 8. **Steady semantic alert tags (no 500 ms blink loop)**: Complies with MOTION 1 and `reducedMotion` while ensuring alerts stay visible to color-blind users and in Monochrome.
 9. **Separate Boot-Wait vs Offline-Stale screens**: Prevents fresh power-on boots from falsely reading as connection failures and preserves last-known values after link loss.
-10. **Threshold tick mark on progress bars & explicit `C` / `G` dual-temp legend**: Turns bars and multi-trace plots into self-explanatory instrument scales with explicit threshold targets.
+10. **Threshold tick mark on progress bars**: Turns bars into self-explanatory instrument scales with explicit threshold targets.
 11. **Two Media views instead of a fifth page**: Keeps four `80 px` nav targets and uses the area above the transport buttons, which had no touch action.
 12. **20 px current line between 14 px `muted` neighbours**: Makes the current line readable from a distance while the previous and next lines give context.
 13. **Cover accent limited to media elements**: Ties the page to the track without recoloring navigation, status, or alerts.
 14. **Spectrum as the only continuous motion**: Shows live data, stays in one `20 px` band, and has an off state (`reducedMotion`).
+15. **Plugins instead of Trends**: Keeps four `80 px` nav targets and gives the space to content the user chooses.
+16. **Fixed plugin rows with theme roles**: Every plugin stays readable in all three themes and cannot change the look of the display.
+17. **Alert banner over the tabs**: An alert is visible without hiding the readings or the track, and one tap brings the tabs back.
 
 ---
 
@@ -358,20 +382,19 @@ Text sits directly on `colors.background` between `x = 8` and `x = 311`, with no
 - **R-02 PASS**: Zero em dashes (U+2014) anywhere in `DESIGN.md` or UI copy.
 - **R-03 / Touch Ergonomics PASS**: Zero horizontal overflow or clipped labels across 320x240 layouts; 36 px nav bar, 44 px media buttons, 28 px tabs, and 304x23 px full-width settings rows verified on 2x renders.
 - **R-17 / R-38 PASS**: All telemetry metrics, thresholds, and network/build labels map strictly to real protocol fields or explicit `"--"` / `"NO ART"` / `"No active track"` placeholders.
-- **R-24 / R-26 PASS**: Every nav tab, Settings row chevron, Trends segmented control, and Media transport button maps to an implemented firmware handler; read-only Device/Alert rows omit interactive chevrons.
+- **R-24 / R-26 PASS**: Every nav tab, Settings row chevron, and Media transport button maps to an implemented firmware handler; read-only Device/Alert rows omit interactive chevrons.
 - **R-25 PASS**: All text and non-text UI boundaries verified via `contrast-check.py` against exact RGB565-quantized hex values across all 3 themes (`>= 5.54:1` text, `>= 3.13:1` boundaries). The cover accent changes per track, so it is not in this matrix. The app enforces its `>= 4.5:1` limit (Section 3.4).
 - **R-27 PASS**: Complete Booting/Loading, Empty (Weather/Media/Art/Sensor), Offline/Stale (with cause + next action), and Steady Active Alert states specified.
 - **R-29 / R-01 PASS**: Each theme uses neutrals + 1 deliberate accent + <= 3 semantic colors. The cover accent colors only the media elements in Section 3.4. Zero blue-purple gradient or glow slop.
 - **R-19 / Dial Compliance PASS**: ENERGY 2 / RHYTHM 2 / MOTION 1 enforced; endless 500 ms blink loop removed in favor of steady semantic alert markers. The spectrum is the documented exception (Section 6.4).
 - **R-31 PASS**: One-line visual reasons documented in Section 8 for every major layout, color, type, spacing, and state decision.
-- **R-35 PASS (Static Spec + Mockups)**: All 8 2x-scaled (640x480) mockups rendered from exact RGB565 colors and `RobotoCondensed-wght.ttf` metrics and visually inspected for alignment, spacing, and clipping. They predate v4, so the lyrics view has no mockup.
+- **R-35 PASS (Static Spec + Mockups)**: The 2x-scaled (640x480) mockups below were rendered from exact RGB565 colors and `RobotoCondensed-wght.ttf` metrics and visually inspected for alignment, spacing, and clipping. They predate v4, so the lyrics view, Plugins page and alert banner have no mockup.
 
 ### 9.2 Verified 2x (640x480) Mockup Previews
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_balanced_cyberpunk.png | Home Balanced layout in Cyberpunk theme with focal CPU readout
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_performance_dark_neon.png | Home Performance layout in Dark Neon with active GPU alert
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_home_media_monochrome.png | Home Media layout in Monochrome paper theme with 112x112 art
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_media_control_cyberpunk.png | Media Control page in Cyberpunk with 44px transport buttons
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_trends_cyberpunk.png | Trends page in Cyberpunk with dual temperature trace legend
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_settings_dark_neon.png | Settings Display tab in Dark Neon with 28px tabs
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_loading_boot_cyberpunk.png | Booting link-ready state with empty weather and idle media
-Screenshot: C:\Users\jadwig\.gemini\antigravity\brain\7cacb6f7-6621-4924-9938-479e97333e99\mockup_offline_stale_monochrome.png | Offline stale state in Monochrome showing cause and last readings
+Screenshot: mockup_balanced_cyberpunk.png | Home Balanced layout in Cyberpunk theme with focal CPU readout
+Screenshot: mockup_performance_dark_neon.png | Home Performance layout in Dark Neon with active GPU alert
+Screenshot: mockup_home_media_monochrome.png | Home Media layout in Monochrome paper theme with 112x112 art
+Screenshot: mockup_media_control_cyberpunk.png | Media Control page in Cyberpunk with 44px transport buttons
+Screenshot: mockup_settings_dark_neon.png | Settings Display tab in Dark Neon with 28px tabs
+Screenshot: mockup_loading_boot_cyberpunk.png | Booting link-ready state with empty weather and idle media
+Screenshot: mockup_offline_stale_monochrome.png | Offline stale state in Monochrome showing cause and last readings

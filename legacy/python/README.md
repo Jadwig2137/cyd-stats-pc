@@ -2,19 +2,18 @@
 
 The [primary Windows app](../../README.md) is now the .NET version. Run the following PowerShell commands from the **repository root**. The Python client uses the shared config and firmware folders. Stop the .NET sender before running Python.
 
-CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, temperatures, VRAM usage, network and disk activity, weather, current media, album artwork, and historical trends.
+CYD PC Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 touch dashboard for a Windows PC. It shows live hardware usage, temperatures, VRAM usage, network and disk activity, weather, current media, and album artwork.
 
 The firmware and Windows sender use protocol v2. Newer features are capability-gated, so older v2 firmware can ignore optional media and display fields.
 
 ## Main features
 
-- Four touch pages: Home, Trends, Media, and Settings
+- Four touch pages: Home, Plugins, Media, and Settings. Plugins need the Windows app, so with this client that page only shows `Use the latest Windows app`.
 - Roboto Condensed smooth fonts embedded in firmware flash
 - Cyberpunk, Dark Neon, and Monochrome themes
 - Balanced, Performance, and Media home layouts
 - CPU (+ CPU temperature), GPU (+ GPU temperature), VRAM (`used / total`), memory, network, and disk telemetry
 - Optional LibreHardwareMonitor / OpenHardwareMonitor integration (HTTP `data.json` or WMI) for CPU temperature and NVIDIA/AMD/Intel GPU metrics
-- 60- or 300-second graphs with alert threshold markers, including a dual-trace CPU/GPU temperature graph
 - Windows SMTC media information, dynamic `PLAY`/`PAUSE` controls, progress, and 112×112 artwork
 - Automatic Japanese media-title romanization to Latin letters
 - Optional Open-Meteo weather data
@@ -26,7 +25,7 @@ The firmware and Windows sender use protocol v2. Newer features are capability-g
 
 Page navigation is immediate; there is no slide transition. The animation option controls short telemetry-value smoothing and alert pulses. Reduced Motion disables those effects.
 
-Version 3 keeps the established interface while replacing routine full-screen refreshes with dirty-region rendering. Telemetry, graphs, media progress, clock, connection state, and alert pulses repaint only the affected screen regions. Full-screen redraws are reserved for boot and deliberate page, theme, layout, or Settings-section changes.
+Version 3 keeps the established interface while replacing routine full-screen refreshes with dirty-region rendering. Telemetry, media progress, clock, connection state, and alert pulses repaint only the affected screen regions. Full-screen redraws are reserved for boot and deliberate page, theme, layout, or Settings-section changes.
 
 ## Hardware
 
@@ -40,7 +39,7 @@ The interface is designed for landscape orientation. This board's touch wiring i
 
 ## On-device interface
 
-The bottom bar always provides large Home, Trends, Media, and Settings touch targets.
+The bottom bar always provides large Home, Plugins, Media, and Settings touch targets.
 
 ### Home
 
@@ -50,9 +49,9 @@ Shows the most important PC readings at a glance. Choose one of three layouts:
 - **Performance** gives the four main hardware readings (CPU, GPU, VRAM, Memory) more space.
 - **Media** prioritizes the current track and artwork while retaining compact CPU, GPU, VRAM, and Memory cards.
 
-### Trends
+### Plugins
 
-Tap the upper part of the page to switch between 60- and 300-second windows. Tap the graph area to switch between hardware graphs (CPU %, GPU %, dual CPU/GPU temperature, Memory %) and network/disk graphs.
+Shows pages from plugins of the [Windows app](../../README.md#plugins). This client has no plugins.
 
 ### Media
 
@@ -64,7 +63,7 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** theme, home layout, value smoothing, reduced motion, brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`), and trend window (`60`/`300` seconds)
+- **Display:** theme, home layout, value smoothing, reduced motion, and brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode or when no telemetry token is configured)
 
@@ -244,7 +243,7 @@ A successful source build does not prove physical display behavior. With the sen
 .\.venv\Scripts\python.exe legacy\python\scripts\device_acceptance.py
 ```
 
-Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls (`PLAY`/`PAUSE`), both trend windows, stepped manual brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
+Then manually check the four pages, all themes and layouts, long Polish and Japanese media titles, artwork changes, media controls (`PLAY`/`PAUSE`), stepped manual brightness, scheduled sleep/wake, Wi-Fi recovery, and OTA. Touch should stay responsive and the screen should not show full-screen flicker.
 
 For USB hardware acceptance, first select a USB-capable mode and save it in `pc_app.py`, then run:
 

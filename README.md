@@ -1,8 +1,15 @@
-# CYD Stats v4
+# CYD Stats v5
 
-CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows PC dashboard. The .NET 10 WPF app sends hardware readings, media, album artwork, synced lyrics and weather over USB or Wi-Fi using protocol 2.
+CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows PC dashboard. The .NET 10 WPF app sends hardware readings, media, album artwork, synced lyrics, weather and plugin pages over USB or Wi-Fi using protocol 2.
 
-## What changed in v4
+## What changed in v5
+
+- **Plugins.** Small programs on the PC add [pages and alerts](#plugins) to the display. You can write your own.
+- **Two built-in plugins.** One shows what your coding agents are doing, the other names the program that is slowing the PC.
+- **Alert banner.** Plugin alerts show a banner over the tabs on the other pages. Urgent ones can wake a sleeping display.
+- **Trends is gone.** The Plugins page takes its place, and the **Trend window** setting was removed.
+
+Added in v4:
 
 - **Synced lyrics.** The Media page on the display has a second view with the previous, current and next line. [Lyrics](#lyrics) are off by default because they come from an online service.
 - **Audio spectrum.** The lyrics view shows 32 frequency bands of the sound Windows is playing. The [spectrum](#audio-spectrum) works over USB only.
@@ -31,23 +38,25 @@ The script runs the tests, publishes the dashboard and optional CPU service, the
 | Previous client | What to do |
 | --- | --- |
 | Python | Disable the [old startup shortcut](#start-in-the-tray-at-windows-sign-in). Leave `config/settings.json` in the repository root for the first launch, or select **Preferences → Import settings**. |
-| v3 | Exit v3 from the tray, then launch the new `publish\CydStats.exe`. If v3 is still running, opening v4 only restores the v3 window. |
+| v3 or v4 | Exit the old version from the tray, then launch the new `publish\CydStats.exe`. If the old version is still running, opening v5 only restores its window. |
 | v3 under `v3-c#\` | As above, but launch `publish\CydStats.exe` from the new location. If you use Windows startup, confirm **Preferences → Start minimized with Windows** is checked and click **Save settings** to register the new path. |
 
-V4 replaces v3 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
+V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
 
-The new screen features need the 4.0.0 firmware. [Flash it](#storage-and-firmware) from the v4 app, because the v3 app does not stage the new source files. Mixed versions still work without the new features:
+The Plugins page needs the 5.0.0 firmware. [Flash it](#storage-and-firmware) from the v5 app, because older apps do not stage the new source files. Mixed versions still work without the new features:
 
 | App | Firmware | Result |
 | --- | --- | --- |
-| 4.0.0 | 3.0.1 | Works like 3.0.1. The display has no lyrics view, spectrum or cover colour. |
-| 3.0.1 | 4.0.0 | Works like 3.0.1. The lyrics view opens but only shows `Enable lyrics in Sources`, with no spectrum or cover colour. |
+| 5.0.0 | 4.0.0 | Works like 4.0.0. Plugins run on the PC, but the display never shows them. |
+| 5.0.0 | 3.0.1 | As above, and the display has no lyrics view, spectrum or cover colour. |
+| 4.0.0 | 5.0.0 | Works like 4.0.0. The Plugins page only shows `Use the latest Windows app`. |
+| 3.0.1 | 5.0.0 | As above. The lyrics view opens but only shows `Enable lyrics in Sources`, with no spectrum or cover colour. |
 
 ## First launch
 
 1. In **Connection**, review the imported settings or enter the device details. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
 2. Select **USB preferred**, **USB only** or **Wi-Fi** to match your setup.
-3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0.
+3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0 and [plugins](#plugins) need 5.0.0.
 4. Choose **Check device** to inspect protocol, firmware, heap, Wi-Fi signal and screen status. Wi-Fi status is public. A successful status request alone does not verify the telemetry token.
 5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
 6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
@@ -60,7 +69,7 @@ Choose **Preferences → Start minimized with Windows** and **Save settings**. A
 
 The sign-in command belongs to the current Windows user. It is stored as **CYD Stats v3** in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the executable, open it from its new folder and save Preferences again. The CPU service operates separately and does not launch the sender.
 
-When migrating from Python, move any `send_stats.exe.lnk` shortcut out of the user's Startup folder (`shell:startup`) before enabling startup in v4. A convenient backup location is `%LOCALAPPDATA%\CydStats\v3\DisabledStartup`. To switch back, clear **Start minimized with Windows**, save, exit the app and restore the old shortcut. Keep only one sender enabled to avoid competing for the serial port.
+When migrating from Python, move any `send_stats.exe.lnk` shortcut out of the user's Startup folder (`shell:startup`) before enabling startup in v5. A convenient backup location is `%LOCALAPPDATA%\CydStats\v3\DisabledStartup`. To switch back, clear **Start minimized with Windows**, save, exit the app and restore the old shortcut. Keep only one sender enabled to avoid competing for the serial port.
 
 To test without signing out, exit the app, then run `& '.\publish\CydStats.exe' --tray` from this directory. The dashboard should remain hidden. Restore it from the tray and verify the active transport and **Stop sender** button. On Wi-Fi-enabled boards, check that `/status` reports `stale: false` and the expected `active_transport`.
 
@@ -85,6 +94,55 @@ Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the 
 ### Cover colour
 
 The app picks the dominant saturated colour of the cover and lightens it until it is readable on the dark themes. The Media page uses it for the progress bar, cover frame, play/pause button, current lyric line and spectrum. The **Media** layout on Home uses it for the progress bar and cover frame. A colourless cover keeps the theme colours, and the `monochrome` theme ignores the cover colour.
+
+## Plugins
+
+A plugin is a small JavaScript program that runs on the PC and describes what the display should draw. Open **Plugins** in the app to manage them:
+
+- **Install from file** takes a `.cydplugin` file. **Install from folder** takes a folder with `manifest.json` and `main.js`. Before installing, the app shows what the plugin may read, which websites it may use and whether it may wake the display.
+- Each plugin has a switch, **Move up** and **Move down** for its place in the rotation, and **Details** with its permissions and settings.
+- **Remove** deletes the plugin with its settings, keys and stored data. The built-in plugins can only be turned off.
+- **Rotation** sets how long each page stays, from 5 to 300 seconds. The default is 15.
+
+On the display, plugins take turns on the **Plugins** page. Plugins with nothing to show are skipped. An urgent plugin keeps its page in front until its alert ends.
+
+### Alerts
+
+On Home, Media and Settings an alert appears as a banner over the bottom tabs. Tap it to hide it and get the tabs back. The Plugins page keeps its tabs. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes.
+
+Urgent alerts can wake the display during scheduled sleep. The built-in plugins may do this. Other plugins need a permission that you see before installing. Finished alerts never wake it.
+
+### Built-in plugins
+
+- **Agent status** shows the projects in which Claude Code or OpenCode is working, waits for you or has ended. The plugin gets only the project folder name, the status and the time. What the tools send to the app is described below.
+- **What is slowing the PC** shows the programs that use the most CPU, GPU and memory. After more than 30 seconds over an alert limit of the display it raises an alert and names the likely program if one stands out. Then it stays quiet for 10 minutes.
+
+### Connecting Claude Code and OpenCode
+
+Under **Plugins → Agent status**, choose **Connect** for each tool you use. The app shows the exact file first and changes nothing until you agree.
+
+| Tool | File | Change |
+| --- | --- | --- |
+| Claude Code | `settings.json` in `%USERPROFILE%\.claude`, or in the folder set in `CLAUDE_CONFIG_DIR` | Adds HTTP hooks for 9 events. Your other settings and hooks stay. |
+| OpenCode | `plugins\cyd-stats\index.ts` in `%USERPROFILE%\.config\opencode`, or in the `opencode` folder under `XDG_CONFIG_HOME` | Adds this one file. Your settings and other plugins stay. |
+
+If the file already exists, the app first copies it to a backup in the same folder, named `settings.json.cydstats-<random>.bak` or `index.ts.cydstats-<random>.bak`. Without an earlier `settings.json` the backup contains only `{}`. To undo the change, choose **Disconnect**. It removes only what CYD Stats added. For OpenCode that is the whole file, which is moved to a backup. To go back to the exact earlier file, close the tool and put the backup in its place. If that file already had a connection to CYD Stats, choose **Connect** again. Old backups are not deleted. The app refuses to change a file or folder that is a symbolic link or junction.
+
+The file and its backups contain a private key for this PC. Do not share them or add them to a repository. Once neither tool is connected after a **Disconnect**, the app makes a new key and the one in old backups stops working.
+
+The tools report to `127.0.0.1:8766`, which other computers cannot reach. Claude Code sends whole events, which can include prompts and tool contents. CYD Stats keeps the session and subagent numbers, folder name, status and time, and drops the rest at once. OpenCode sends only the folder name, session number, status and time. CYD Stats never answers permission requests for you. Both tools continue when nothing answers at this address. The app receives updates only while **Agent status** is on.
+
+While CYD Stats is closed or **Agent status** is off, another program on this PC could use this address instead. It would receive what the tools send, including the key and, from Claude Code, whole events. Claude Code can also [act on the answer](https://code.claude.com/docs/en/hooks#http-response-handling), for example allow or deny a permission request. The OpenCode plugin ignores the content of answers. Choose **Disconnect** when you do not use this, and do not connect Claude Code on a PC you share with others.
+
+### What plugins can and cannot do
+
+A plugin can show a page, raise alerts, keep a little data of its own and use what you approved: PC readings, program names and usage, agent status, the current track, and listed websites over HTTPS.
+
+It cannot open files, start programs, use Windows directly or see your Wi-Fi password and tokens. It cannot reach addresses in your home network, control music or react to touch. A plugin that fails is stopped and tried again after 30 seconds. After 3 failures in a row it stays off until you turn it on.
+
+**Install only plugins you trust.** Plugins run in a separate process with limits on time and memory, but the sandbox is meant for plugins you chose to trust, not for hostile code. It has not had an independent security review. A plugin that can read data and use a website can send that data there. The app does not check who wrote a plugin, and there is no plugin store or review.
+
+To write your own, follow the [author guide](docs/plugins/guide.md) or start from the [exchange rate sample](examples/plugins/exchange-rate/).
 
 ## Device and data sources
 
@@ -121,7 +179,7 @@ The HTTP/WMI checkbox controls only external sensors. A valid built-in reading t
 
 ## Storage and firmware
 
-Settings live in `%LOCALAPPDATA%\CydStats\v3\settings.json`. Wi-Fi credentials and tokens are stored in plaintext. Keep settings, staged firmware and binaries containing these values private. If the app cannot load `settings.json`, it keeps a copy next to it as `settings.invalid-*.json`; these copies also contain the passwords and tokens. Build firmware with the app version from the same release, because an older app does not stage newer firmware files.
+Settings live in `%LOCALAPPDATA%\CydStats\v3\settings.json`. Wi-Fi credentials and tokens are stored in plaintext. Keep settings, staged firmware and binaries containing these values private. Plugins and their data are in the `plugins` folder next to it. Keys you save for plugins and the key for coding agents are encrypted for your Windows account. If the app cannot load `settings.json`, it keeps a copy next to it as `settings.invalid-*.json`; these copies also contain the passwords and tokens. Build firmware with the app version from the same release, because an older app does not stage newer firmware files.
 
 Firmware actions require PlatformIO. The app checks the repository’s `.venv\Scripts`, then `%LOCALAPPDATA%\CydStatsDev\platformio\Scripts`, then PATH. A standalone executable outside the repository prompts for the folder containing `platformio.ini`. The initial build downloads toolchain packages into `%USERPROFILE%\.pio-cyd3`.
 
@@ -129,7 +187,7 @@ The app copies current firmware sources into `%LOCALAPPDATA%\CydStats\v3\firmwar
 
 ## Development
 
-Open [CydStats.slnx](CydStats.slnx) to work on the [desktop app](CydStats/), [CPU service](CpuService/) and [tests](CydStats.Tests/). The [ESP32 firmware](src/) uses [PlatformIO](platformio.ini). See the [pin map](PINS.md) and [display design](DESIGN.md).
+Open [CydStats.slnx](CydStats.slnx) to work on the [desktop app](CydStats/), [CPU service](CpuService/), [tests](CydStats.Tests/) and [sample plugin](examples/plugins/). The [ESP32 firmware](src/) uses [PlatformIO](platformio.ini). See the [pin map](PINS.md), [display design](DESIGN.md) and [plugin format](docs/plugins/format.md).
 
 To run the tests and launch the dashboard from source, exit the tray app and run
 
@@ -159,7 +217,7 @@ General:
 - Check a live status and telemetry update on each transport, then switch between USB and Wi-Fi.
 - Unplug and reconnect a separately powered board.
 - Check the playback buttons and cover changes.
-- Check brightness, alert thresholds, sleep schedules and both trend windows.
+- Check brightness, alert thresholds and sleep schedules.
 - Confirm that syncing preserves unrelated draft fields.
 - Check OTA separately on a bench unit before relying on wireless upgrades.
 
@@ -177,6 +235,10 @@ Music view:
 - Pause the music for a minute and run `powercfg /requests` as administrator. CYD Stats must not hold an audio stream open.
 - Play for 30 minutes over USB. In `/status`, `min_free_heap` stays stable and `serial_crc_errors` does not rise.
 
+Plugins and coding agents:
+
+- Go through the pending 5.0.0 list in the [verification snapshot](docs/verification.md).
+
 Compatibility:
 
-- Run the 4.0.0 app with the 3.0.1 firmware, then the 3.0.1 app with the 4.0.0 firmware.
+- Run the 5.0.0 app with the 4.0.0 firmware, then the 4.0.0 app with the 5.0.0 firmware. Repeat with 3.0.1.

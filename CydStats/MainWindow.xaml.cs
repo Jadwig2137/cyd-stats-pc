@@ -12,6 +12,9 @@ public partial class MainWindow : Window
     Task? sender;
     Sender? runningSender;
     readonly CpuSource temperatures;
+    readonly PluginService plugins;
+    readonly ProgramSource programs = new();
+    readonly string settingsFile;
     bool busy, closed, quitting, settingsNotBackedUp;
     readonly CancellationTokenSource lifetime = new();
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -20,9 +23,13 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(false) { }
 
-    public MainWindow(bool previewOnly)
+    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null)
     {
+        this.agents = agents ?? (plugins == null ? CreateAgents() : null);
+        this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker, Programs = programs.Read };
+        this.settingsFile = settingsFile ?? Store.FileName;
         temperatures = new CpuSource(Log);
+        Ask = ShowPrompt;
         InitializeComponent();
         CreatePages();
         if (previewOnly)
@@ -52,6 +59,8 @@ public partial class MainWindow : Window
             Log("Settings unavailable: " + ex.Message + (copy == null ? "" : $" A copy was kept as {Path.GetFileName(copy)}."));
         }
         Fill(saved);
+        this.plugins.RotationSeconds = saved.Plugins.RotationSeconds;
+        _ = OpenPlugins();
         _ = Task.Run(() => temperatures.Monitor(lifetime.Token));
         _ = Task.Run(() => MonitorLocal(lifetime.Token));
     }
@@ -105,7 +114,7 @@ public partial class MainWindow : Window
         var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
-        }), Log, () => temperatures.Temperature);
+        }), Log, () => temperatures.Temperature) { Plugins = plugins };
         Toggle.Content = "Stop sender";
         Connection.Text = "Connecting";
         Log("Sender started.");
@@ -129,7 +138,7 @@ public partial class MainWindow : Window
         Connection.Text = "Sender off";
         Toggle.Content = "Start sender";
         Dot.Fill = Muted;
-        Tray.ToolTipText = "CYD Stats v4";
+        Tray.ToolTipText = "CYD Stats v5";
     }
     async Task Stop()
     {
@@ -167,12 +176,13 @@ public partial class MainWindow : Window
         }
     }
 
-    void Persist(Settings next)
+    internal void Persist(Settings next)
     {
-        if (settingsNotBackedUp) Store.SaveAfterFailedLoad(next, Store.FileName);
-        else Store.Save(next, Store.FileName);
+        if (settingsNotBackedUp) Store.SaveAfterFailedLoad(next, settingsFile);
+        else Store.Save(next, settingsFile);
         settingsNotBackedUp = false;
         saved = next;
+        plugins.RotationSeconds = next.Plugins.RotationSeconds;
     }
     async void ToggleSender(object? sender, RoutedEventArgs e)
     {
@@ -218,7 +228,7 @@ public partial class MainWindow : Window
         var s = DeviceSettings();
         Log("Checking device…");
         var status = await Query(s, ct);
-        Select(5);
+        Open("Activity");
         Log(status.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         Log($"Connected to {status["model"]}   ·   Firmware {status["firmware"]}   ·   {status["free_heap"]} bytes free");
     }, keepConnection: true);
@@ -285,7 +295,7 @@ public partial class MainWindow : Window
         await Operation(async ct =>
         {
             var s = Read();
-            Select(5);
+            Open("Activity");
             await Task.Run(() => Firmware.Run(s, repo, action, Log, ct), ct);
             if (action != "build") Persist(s);
             Log("PlatformIO completed.");
@@ -355,6 +365,10 @@ public partial class MainWindow : Window
         lifetime.Cancel();
         if (busy) return;
         await Stop();
+        // Lets a change in progress finish, but a stuck script must not hold up closing. The helper ends with the app.
+        var ending = Task.WhenAll(plugins.DisposeAsync().AsTask(), agents?.DisposeAsync().AsTask() ?? Task.CompletedTask);
+        programs.Dispose();
+        await Task.WhenAny(ending, Task.Delay(2000));
         closed = true;
         Tray.Dispose();
         _ = Dispatcher.InvokeAsync(Close);

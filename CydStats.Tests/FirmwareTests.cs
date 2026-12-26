@@ -41,6 +41,9 @@ public class FirmwareTests
             var staged = Directory.GetFiles(Path.Combine(folder.FullName, "src")).Select(x => Path.GetFileName(x)!);
             var expected = SketchFiles(repo);
             Assert.Contains("touch_gate.h", expected);
+            Assert.Contains("alert_banner.h", expected);
+            Assert.Contains("plugin_page.h", expected);
+            Assert.Contains("plugin_http.h", expected);
             Assert.Equal(expected, staged.Order(StringComparer.Ordinal));
         }
         finally { folder.Delete(true); }
