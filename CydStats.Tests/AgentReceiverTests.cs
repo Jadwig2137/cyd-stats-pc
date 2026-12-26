@@ -106,6 +106,34 @@ public sealed class AgentReceiverTests
     }
 
     [Fact]
+    public async Task ClearDuringShutdownGetsRetryableResponse()
+    {
+        await using var f = await Fixture.Start();
+        Assert.Equal(204, await f.OpenCode("session", "needs_you", f.Now));
+        using var socket = new TcpClient(AddressFamily.InterNetwork);
+        await socket.ConnectAsync(IPAddress.Loopback, f.Address.Port);
+        await using var stream = socket.GetStream();
+        using var reader = new StreamReader(stream);
+        var body = JsonSerializer.Serialize(new { session = "session", project = "Demo", status = "clear",
+            revision = f.Now + 1 });
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("POST /agent HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            $"Authorization: Bearer {f.Token}\r\nContent-Type: application/json\r\n" +
+            $"Content-Length: {body.Length}\r\nExpect: 100-continue\r\n\r\n"));
+        Assert.Equal("HTTP/1.1 100 Continue", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("", await reader.ReadLineAsync());
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(body[..1]));
+        var stopping = f.Receiver.StopAsync();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(body[1..]));
+        Assert.StartsWith("HTTP/1.1 503", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        await stopping;
+        Assert.Equal("needs_you", Assert.Single(f.Tracker.Active()).Status);
+
+        var address = await f.Receiver.StartAsync();
+        Assert.Equal(204, await f.Post(body, path: address.AbsoluteUri));
+        Assert.Empty(f.Tracker.Active());
+    }
+
+    [Fact]
     public async Task DelayedUpdatesAndRetriesCannotUndoClear()
     {
         await using var f = await Fixture.Start();

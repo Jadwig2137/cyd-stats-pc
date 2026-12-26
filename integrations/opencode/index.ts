@@ -1,7 +1,7 @@
 // Managed by CYD Stats: OpenCode V2 agent status.
+import { Agent, request } from "node:http"
 import { Plugin } from "@opencode/plugin"
 
-const endpoint = "http://127.0.0.1:8766/agent"
 const token = "__CYD_STATS_AGENT_TOKEN__"
 const capacity = 64
 const expiry = 86_400_000
@@ -29,6 +29,32 @@ type Options = {
 }
 
 const utf8 = new TextEncoder()
+const directAgent = new Agent()
+
+export function postAgentUpdate(body: string, credential: string, signal: AbortSignal, port = 8766) {
+  return new Promise<number>((resolve, reject) => {
+    // Use a dedicated direct agent so runtime proxy settings cannot see the token.
+    const post = request({
+      hostname: "127.0.0.1",
+      port,
+      path: "/agent",
+      method: "POST",
+      agent: directAgent,
+      signal,
+      headers: {
+        Authorization: `Bearer ${credential}`,
+        "Content-Type": "application/json",
+        "Content-Length": utf8.encode(body).length,
+      },
+    }, (response) => {
+      resolve(response.statusCode!)
+      response.destroy()
+    })
+    post.on("error", reject)
+    post.end(body)
+  })
+}
+
 function valid(value: unknown, length: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= length &&
     !/[\x00-\x1f\x7f]/.test(value) && utf8.encode(value).length <= length
@@ -195,16 +221,8 @@ export default Plugin.define({
           return { project, subagent: Boolean(data.parentID) }
         }
       },
-      async send(event, signal) {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          redirect: "error",
-          signal,
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify(event),
-        })
-        void response.body?.cancel().catch(() => {})
-        return response.status
+      send(event, signal) {
+        return postAgentUpdate(JSON.stringify(event), token, signal)
       },
     })
     const close = () => {

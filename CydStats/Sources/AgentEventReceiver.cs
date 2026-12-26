@@ -73,19 +73,22 @@ public sealed class AgentEventReceiver : IAsyncDisposable
             });
             var host = builder.Build();
             var gate = new object();
-            bool accepting = true;
-            host.Lifetime.ApplicationStopping.Register(() =>
+            var stopping = host.Lifetime.ApplicationStopping;
+            stopping.Register(() =>
+            {
+                lock (gate)
+                    tracker.DropNativeNeedsYou();
+            });
+            host.Run(context => Receive(context, stopping, input =>
             {
                 lock (gate)
                 {
-                    accepting = false;
-                    tracker.DropNativeNeedsYou();
+                    // A connector must be able to retry an update that did not reach the tracker.
+                    if (stopping.IsCancellationRequested)
+                        return 503;
+                    return tracker.Accept(input.Session, input.Project, input.Status, input.Subagent, input.Revision)
+                        ? 204 : 400;
                 }
-            });
-            host.Run(context => Receive(context, input =>
-            {
-                lock (gate)
-                    return !accepting || tracker.Accept(input.Session, input.Project, input.Status, input.Subagent, input.Revision);
             }));
 
             try
@@ -135,7 +138,7 @@ public sealed class AgentEventReceiver : IAsyncDisposable
         finally { lifecycle.Release(); }
     }
 
-    async Task Receive(HttpContext context, Func<AgentEventInput, bool> accept)
+    async Task Receive(HttpContext context, CancellationToken stopping, Func<AgentEventInput, int> accept)
     {
         var request = context.Request;
         if (context.Features.Get<IHttpRequestFeature>()?.RawTarget != "/agent")
@@ -153,8 +156,8 @@ public sealed class AgentEventReceiver : IAsyncDisposable
             !type.MediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase))
             context.Response.StatusCode = 400;
         else
-            context.Response.StatusCode = await ReadEvent(request, accept);
-        if (context.Response.StatusCode is 413 or 408)
+            context.Response.StatusCode = await ReadEvent(request, stopping, accept);
+        if (context.Response.StatusCode is 413 or 408 or 503)
             context.Response.Headers.Connection = "close";
     }
 
@@ -172,13 +175,13 @@ public sealed class AgentEventReceiver : IAsyncDisposable
         return CryptographicOperations.FixedTimeEquals(supplied, authorization);
     }
 
-    static async Task<int> ReadEvent(HttpRequest request, Func<AgentEventInput, bool> accept)
+    static async Task<int> ReadEvent(HttpRequest request, CancellationToken stopping, Func<AgentEventInput, int> accept)
     {
         // The application limit counts decoded body bytes, excluding chunk framing.
         if (request.ContentLength is null &&
             request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
             size.MaxRequestBodySize = null;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(request.HttpContext.RequestAborted);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(request.HttpContext.RequestAborted, stopping);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
         byte[] buffer = ArrayPool<byte>.Shared.Rent(MaxBody);
         try
@@ -192,12 +195,13 @@ public sealed class AgentEventReceiver : IAsyncDisposable
             }
             if (length == MaxBody && await request.Body.ReadAsync(new byte[1], timeout.Token) != 0)
                 return 413;
+            stopping.ThrowIfCancellationRequested();
             var input = AgentEventInput.Parse(buffer.AsMemory(0, length));
-            return input is null || accept(input) ? 204 : 400;
+            return input is null ? 204 : accept(input);
         }
         catch (Microsoft.AspNetCore.Http.BadHttpRequestException error) { return error.StatusCode; }
-        catch (OperationCanceledException) { return 408; }
-        catch (IOException) { return 400; }
+        catch (OperationCanceledException) { return stopping.IsCancellationRequested ? 503 : 408; }
+        catch (IOException) { return stopping.IsCancellationRequested ? 503 : 400; }
         catch (System.Text.Json.JsonException) { return 400; }
         catch (DecoderFallbackException) { return 400; }
         catch (InvalidOperationException) { return 400; }

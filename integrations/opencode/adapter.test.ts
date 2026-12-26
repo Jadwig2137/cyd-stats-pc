@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
+import { once } from "node:events"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
 import { test } from "node:test"
-import { createAdapter } from "./index.ts"
+import { createAdapter, postAgentUpdate } from "./index.ts"
 
 const lookup = async () => ({ project: "demo", subagent: true })
 type Send = Parameters<typeof createAdapter>[0]["send"]
@@ -109,4 +112,44 @@ test("keeps at most 64 queued sessions and ignores replies for evicted pairs", a
   await until(() => sent.length === 64)
   assert.ok(sent.every((item) => item.session !== "s0"))
   assert.equal(sent.find((item) => item.session === "s64")?.status, "working")
+})
+
+test("sends the token and event directly to loopback with an ambient proxy configured", async (t) => {
+  const token = "a".repeat(64)
+  const body = JSON.stringify({ session: "s", project: "démonstration", status: "needs_you",
+    subagent: false, revision: 1790000000000 })
+  const received: unknown[] = []
+  let proxied = 0
+  const receiver = createServer((request, response) => {
+    let payload = ""
+    request.setEncoding("utf8")
+    request.on("data", (chunk: string) => { payload += chunk })
+    request.on("end", () => {
+      received.push({ url: request.url, authorization: request.headers.authorization, payload })
+      response.writeHead(204).end()
+    })
+  })
+  const proxy = createServer((request, response) => {
+    proxied++
+    request.resume()
+    response.writeHead(502).end()
+  })
+  receiver.listen(0, "127.0.0.1")
+  proxy.listen(0, "127.0.0.1")
+  t.after(() => { receiver.close(); proxy.close() })
+  await Promise.all([once(receiver, "listening"), once(proxy, "listening")])
+  const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+  const env = { HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, NO_PROXY: "", no_proxy: "" }
+  const previous = Object.entries(env).map(([key]) => [key, process.env[key]] as const)
+  Object.assign(process.env, env)
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  const status = await postAgentUpdate(body, token, AbortSignal.timeout(2000), (receiver.address() as AddressInfo).port)
+  assert.equal(proxied, 0)
+  assert.equal(status, 204)
+  assert.deepEqual(received, [{ url: "/agent", authorization: `Bearer ${token}`, payload: body }])
 })
