@@ -15,7 +15,8 @@
     ]
   },
   "alert": {
-    "id": "sample:event1",
+    "id": "0123456789abcdef0123456789abcdef",
+    "slot": 0,
     "level": "needs_you",
     "title": "Needs you",
     "detail": "Review the request",
