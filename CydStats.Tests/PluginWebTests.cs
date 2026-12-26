@@ -36,7 +36,7 @@ public class PluginWebTests
     };
 
     static Task<PluginWebResult?> Get(PluginHttp http, string? secret = null) =>
-        http.Get(new Uri(Url), [.. Hosts], secret, CancellationToken.None);
+        http.Get(new Uri(Url), [.. Hosts], secret, () => { }, CancellationToken.None);
 
     [Theory]
     [InlineData("https://api.example.other/", "denied")]
@@ -147,6 +147,43 @@ public class PluginWebTests
         Assert.Null(broker.Fetch(Url, null, Hosts, Secret).Value);
         await broker.Pending;
         Assert.Null(broker.Fetch(Url, null, Hosts, Secret).Value);
+    }
+
+    [Fact]
+    public async Task ExpiredRedirectDoesNotResolveOrSendAgain()
+    {
+        var clock = new Clock();
+        int requests = 0, lookups = 0;
+        var broker = new PluginWebBroker(Fake(_ =>
+        {
+            requests++;
+            clock.Seconds = 6;
+            return Redirect("/next");
+        }, _ => { lookups++; return [Public]; }), clock);
+        broker.Fetch(Url, null, Hosts, Secret);
+        await broker.Pending;
+        Assert.Equal(1, requests);
+        Assert.Equal(1, lookups);
+    }
+
+    [Fact]
+    public async Task ExpiryDuringRedirectLookupPreventsSend()
+    {
+        var clock = new Clock();
+        int requests = 0, lookups = 0;
+        var broker = new PluginWebBroker(Fake(_ =>
+        {
+            requests++;
+            return Redirect("/next");
+        }, _ =>
+        {
+            if (++lookups == 2) clock.Seconds = 5;
+            return [Public];
+        }), clock);
+        broker.Fetch(Url, null, Hosts, Secret);
+        await broker.Pending;
+        Assert.Equal(2, lookups);
+        Assert.Equal(1, requests);
     }
 
     [Fact]

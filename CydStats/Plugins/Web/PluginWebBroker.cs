@@ -61,10 +61,15 @@ sealed class PluginWebBroker
             var start = clock.GetTimestamp();
             started = start;
             var source = active = new CancellationTokenSource(Timeout, clock);
+            void CheckDeadline()
+            {
+                source.Token.ThrowIfCancellationRequested();
+                if (clock.GetElapsedTime(start) >= Timeout) throw new TimeoutException();
+            }
             pending = Task.Run(async () =>
             {
                 PluginWebResult? result = null;
-                try { result = await http.Get(uri, allowed, secret, source.Token); }
+                try { result = await http.Get(uri, allowed, secret, CheckDeadline, source.Token); }
                 catch { /* Network failures are misses. Never forward diagnostics. */ }
                 lock (gate)
                 {

@@ -31,7 +31,7 @@ sealed class PluginHttp
                authority.Equals(uri.Host + ":443", StringComparison.OrdinalIgnoreCase) ? uri : null;
     }
 
-    SocketsHttpHandler Handler(IPAddress[] addresses, CancellationToken deadline) => new()
+    SocketsHttpHandler Handler(IPAddress[] addresses, Action checkDeadline, CancellationToken deadline) => new()
     {
         AllowAutoRedirect = false,
         UseProxy = false,
@@ -45,25 +45,28 @@ sealed class PluginHttp
         ConnectCallback = async (_, token) =>
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline, token);
+            checkDeadline();
             return await Connect(addresses, linked.Token);
         }
     };
 
     public async Task<PluginWebResult?> Get(Uri uri, HashSet<string> allowed, string? secret,
-        CancellationToken token)
+        Action checkDeadline, CancellationToken token)
     {
         for (int hop = 0; hop <= 3; hop++)
         {
-            token.ThrowIfCancellationRequested();
+            checkDeadline();
             if (!allowed.Contains(uri.Host)) return null;
             var addresses = await Resolve(uri.Host, token);
             if (addresses.Length == 0 || !addresses.All(PluginNetwork.IsPublic)) return null;
 
-            using var client = new HttpClient(TestHandler?.Invoke() ?? Handler(addresses, token));
+            using var client = new HttpClient(TestHandler?.Invoke() ?? Handler(addresses, checkDeadline, token));
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             if (secret != null && !request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + secret))
                 return null;
+            checkDeadline();
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            checkDeadline();
             int status = (int)response.StatusCode;
             if (status is 300 or 301 or 302 or 303 or 307 or 308 && response.Headers.Contains("Location"))
             {
@@ -80,7 +83,14 @@ sealed class PluginHttp
                 response.Content.Headers.ContentEncoding.Count != 0) return null;
             using var stream = await response.Content.ReadAsStreamAsync(token);
             var bytes = new byte[MaxBody + 1];
-            int count = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, token);
+            int count = 0;
+            while (count < bytes.Length)
+            {
+                checkDeadline();
+                int read = await stream.ReadAsync(bytes.AsMemory(count), token);
+                if (read == 0) break;
+                count += read;
+            }
             if (count > MaxBody) return null;
             var body = Utf8.GetString(bytes, 0, count);
             return secret != null && body.Contains(secret, StringComparison.Ordinal) ? null : new(status, body);
