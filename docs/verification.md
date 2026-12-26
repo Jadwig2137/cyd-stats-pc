@@ -10,12 +10,11 @@ Verified on Windows, without a board and without starting the app window by hand
 - Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
   - RAM: 64,512 / 327,680 bytes (19.7%).
   - Application flash: 1,372,837 / 1,966,080 bytes (69.8%).
-  - `firmware.bin`: 1,379,408 bytes; SHA-256 `1ABDE6994B1D85C34DDA9A0FD41E0A23946E98B6DCAB6FEFB04E8E4EF6B45E06`.
+  - `firmware.bin`: 1,379,408 bytes; SHA-256 `06CE344CE8E906E97026C603F10D66B0A50D119D21793E6D998C4316119EC595`.
 - Author guide: its steps were followed once through the plugin code, without the app window. The folder and the `.cydplugin` file made with its PowerShell commands both installed and ran.
 - Exchange rate sample against the live Frankfurter service: it showed the current rate and a chart of 24 values.
 - OpenCode adapter tests: **8 passed** with Node 24 and with Bun.
-
-Not run: `publish.ps1` with its self-test.
+- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `6B86D5C270AD6194D6EA9CC2876C7199FB48BA8F89DD71402A62536DAD27E5E7`.
 
 **PENDING** on a real board. None of these has a result yet:
 
