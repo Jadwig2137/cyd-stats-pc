@@ -1,0 +1,139 @@
+param(
+    [string]$Dotnet = "$env:LOCALAPPDATA/CydStatsDev/dotnet/dotnet.exe",
+    [string]$ArtifactsPath = "$env:LOCALAPPDATA/Temp/opencode/claude-hooks"
+)
+
+$ErrorActionPreference = 'Stop'
+$directory = Join-Path $ArtifactsPath ("hook-tests-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $directory -Force | Out-Null
+try {
+    Copy-Item (Join-Path $PSScriptRoot 'ClaudeHooks.cs') $directory
+    @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ClaudeHooks.cs;Program.cs" />
+  </ItemGroup>
+</Project>
+'@ | Set-Content (Join-Path $directory 'ClaudeHooksTests.csproj') -Encoding UTF8
+    @'
+using System.Text;
+using System.Text.Json.Nodes;
+using CydStats;
+
+const string address = "http://127.0.0.1:8766/agent";
+var token = new string('a', 64);
+var events = new[]
+{
+    "PermissionRequest", "Notification", "UserPromptSubmit", "Stop", "StopFailure",
+    "PostToolUse", "PostToolUseFailure", "Interrupt", "SessionEnd"
+};
+var path = Path.Combine(args[0], "settings.json");
+var initial = """
+    {"env":{"TEST_SETTING":"keep"},"hooks":{
+        "Stop":[{"hooks":[{"type":"http","url":"http://127.0.0.1:8766/agent","timeout":8}]}],
+        "PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"example"}]}],
+        "SessionStart":[{"hooks":[{"type":"command","command":"example"}]}]}}
+    """;
+File.WriteAllText(path, initial, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+var before = File.ReadAllBytes(path);
+var first = ClaudeHooks.PreviewConnect(path, address, token, events.Append("Stop"));
+Check(first.HasChanges && first.Summary.Contains(address) && first.Summary.Contains("PermissionRequest") &&
+    !first.Summary.Contains(token), "preview describes the edit without displaying the token");
+Check(before.SequenceEqual(File.ReadAllBytes(path)) && !Directory.GetFiles(args[0], "*.bak").Any(),
+    "preview does not write");
+
+var firstBackup = first.Apply()!;
+Check(before.SequenceEqual(File.ReadAllBytes(firstBackup)), "connect backs up exact bytes, including BOM");
+var settings = Load();
+var original = JsonNode.Parse(initial)!;
+Check(JsonNode.DeepEquals(original["env"], settings["env"]) &&
+    JsonNode.DeepEquals(original["hooks"]!["SessionStart"], settings["hooks"]!["SessionStart"]),
+    "unrelated settings and events are preserved");
+foreach (var name in events)
+{
+    var groups = settings["hooks"]![name]!.AsArray();
+    var hook = groups.Last()!["hooks"]![0]!;
+    Check(hook["type"]!.GetValue<string>() == "http" && hook["url"]!.GetValue<string>() == address &&
+        hook["headers"]!["Authorization"]!.GetValue<string>() == $"Bearer {token}" &&
+        hook["timeout"]!.GetValue<int>() == 2 && hook["onFailure"]!.GetValue<string>() == "continue" &&
+        groups.Last()!["matcher"] is null, $"valid fail-open HTTP hook for {name}");
+}
+Check(!ClaudeHooks.PreviewConnect(path, address, token, events).HasChanges, "connect is idempotent");
+
+var freshToken = new string('b', 64);
+var rotate = ClaudeHooks.PreviewConnect(path, address, freshToken, events);
+Check(rotate.Apply() != firstBackup && File.Exists(firstBackup), "rotation keeps the earlier backup");
+settings = Load();
+var stop = settings["hooks"]!["Stop"]!.AsArray();
+Check(stop.Count == 2 && stop[1]!["hooks"]![0]!["headers"]!["Authorization"]!.GetValue<string>()
+    == $"Bearer {freshToken}", "new token replaces the owned hook only");
+var stale = ClaudeHooks.PreviewDisconnect(path, events);
+stop[1]!["hooks"]!.AsArray().Add(JsonNode.Parse("""{"type":"command","command":"example new"}"""));
+settings["keep"] = true;
+File.WriteAllText(path, settings.ToJsonString());
+before = File.ReadAllBytes(path);
+Reject<IOException>(() => stale.Apply());
+Check(before.SequenceEqual(File.ReadAllBytes(path)) && !Directory.GetFiles(args[0], "*.tmp").Any(),
+    "stale preview cannot overwrite later edits or leave temporary files");
+
+var disconnect = ClaudeHooks.PreviewDisconnect(path, events);
+var disconnectBackup = disconnect.Apply()!;
+settings = Load();
+stop = settings["hooks"]!["Stop"]!.AsArray();
+Check(before.SequenceEqual(File.ReadAllBytes(disconnectBackup)) && settings["keep"]!.GetValue<bool>() &&
+    stop.Count == 2 && JsonNode.DeepEquals(stop[0], original["hooks"]!["Stop"]![0]) &&
+    stop[1]!["hooks"]!.AsArray().Count == 1 && stop[1]!["hooks"]![0]!["command"]!.GetValue<string>() == "example new" &&
+    JsonNode.DeepEquals(settings["hooks"]!["PostToolUse"], original["hooks"]!["PostToolUse"]),
+    "disconnect backs up and preserves unrelated hooks, even in a mixed group");
+Check(ClaudeHooks.PreviewDisconnect(path, events).Apply() is null, "disconnect is idempotent");
+
+var backups = Directory.GetFiles(args[0], "*.bak").Length;
+foreach (var malformed in new[]
+{
+    "", "{", "[]", """{"hooks":null}""", """{"hooks":{"Stop":[{}]}}""",
+    """{"hooks":{"Stop":[{"hooks":[0]}]}}""", """{"env":{"DUP":"a","DUP":"b"}}"""
+})
+{
+    File.WriteAllText(path, malformed);
+    Reject<InvalidDataException>(() => ClaudeHooks.PreviewConnect(path, address, token, events));
+    Reject<InvalidDataException>(() => ClaudeHooks.PreviewDisconnect(path, events));
+    Check(File.ReadAllText(path) == malformed && Directory.GetFiles(args[0], "*.bak").Length == backups,
+        "malformed settings are untouched");
+}
+
+path = Path.Combine(args[0], "new", "settings.json");
+Reject<ArgumentException>(() => ClaudeHooks.PreviewConnect(path, "http://example.test/agent", token, events));
+Reject<ArgumentException>(() => ClaudeHooks.PreviewConnect(path, address + "?token=bad", token, events));
+Reject<ArgumentException>(() => ClaudeHooks.PreviewConnect(path, address, "short", events));
+Reject<ArgumentException>(() => ClaudeHooks.PreviewConnect(path, address, token, ["SessionStart"]));
+first = ClaudeHooks.PreviewConnect(path, address, token, events);
+Check(!Directory.Exists(Path.GetDirectoryName(path)), "preview does not create missing settings directory");
+Check(File.ReadAllText(first.Apply()!).Trim() == "{}" && Load()["hooks"]!["Stop"] is not null,
+    "connect creates new settings and leaves a backup with default settings");
+Console.WriteLine("Claude Code hook behavior checks passed.");
+
+JsonObject Load() => JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+static void Check(bool success, string scenario)
+{
+    if (!success) throw new Exception(scenario);
+}
+static void Reject<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new Exception($"Expected {typeof(T).Name}.");
+}
+'@ | Set-Content (Join-Path $directory 'Program.cs') -Encoding UTF8
+
+    & $Dotnet run --project (Join-Path $directory 'ClaudeHooksTests.csproj') --artifacts-path $ArtifactsPath -- $directory
+    if ($LASTEXITCODE -ne 0) { throw "Claude Code hook tests failed with exit code $LASTEXITCODE." }
+} finally {
+    Remove-Item -LiteralPath $directory -Recurse -Force
+}
