@@ -29,6 +29,7 @@ internal sealed class WindowsProgramProbe : IProgramProbe
 
     public ProgramSample Read(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var engines = gpu?.Read();
         ct.ThrowIfCancellationRequested();
         long enumeratingAt = DateTime.UtcNow.ToFileTimeUtc();

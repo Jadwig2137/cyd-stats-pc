@@ -60,7 +60,9 @@ public sealed class ProgramSampler : IProgramSampler
             var totals = new ProgramTotals(time.TimestampFrequency, processorCount);
             do
             {
+                run.Token.ThrowIfCancellationRequested();
                 var sample = probe.Read(run.Token);
+                run.Token.ThrowIfCancellationRequested();
                 var result = totals.Combine(sample, time.GetTimestamp());
                 lock (gate)
                 {
