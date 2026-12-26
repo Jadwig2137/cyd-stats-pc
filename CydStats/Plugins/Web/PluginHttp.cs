@@ -65,7 +65,7 @@ sealed class PluginHttp
                 return null;
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             int status = (int)response.StatusCode;
-            if (status is 300 or 301 or 302 or 303 or 307 or 308)
+            if (status is 300 or 301 or 302 or 303 or 307 or 308 && response.Headers.Contains("Location"))
             {
                 var location = response.Headers.Location?.OriginalString;
                 if (location == null || !ValidText(location) || !Uri.TryCreate(uri, location, out var next))

@@ -126,6 +126,30 @@ public class PluginWebTests
     }
 
     [Fact]
+    public async Task MultipleChoicesWithoutLocationCachesBody()
+    {
+        var broker = new PluginWebBroker(Fake(_ => new(HttpStatusCode.MultipleChoices)
+            { Content = new StringContent("Choose an option") }), new Clock());
+        Assert.Null(broker.Fetch(Url, null, Hosts, Secret).Value);
+        await broker.Pending;
+        Assert.Equal(new PluginWebResult(300, "Choose an option"), broker.Fetch(Url, null, Hosts, Secret).Value);
+    }
+
+    [Fact]
+    public async Task LateResponseIsDiscardedEvenBeforeTimerFires()
+    {
+        var clock = new Clock();
+        var broker = new PluginWebBroker(Fake(_ =>
+        {
+            clock.Seconds = 6;
+            return new(HttpStatusCode.OK);
+        }), clock);
+        Assert.Null(broker.Fetch(Url, null, Hosts, Secret).Value);
+        await broker.Pending;
+        Assert.Null(broker.Fetch(Url, null, Hosts, Secret).Value);
+    }
+
+    [Fact]
     public async Task ThreeRedirectsMaximum()
     {
         int requests = 0;

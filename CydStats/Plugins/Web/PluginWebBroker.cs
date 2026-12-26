@@ -58,7 +58,8 @@ sealed class PluginWebBroker
             if (active != null || started is long last && clock.GetElapsedTime(last) < Interval)
                 return default;
 
-            started = clock.GetTimestamp();
+            var start = clock.GetTimestamp();
+            started = start;
             var source = active = new CancellationTokenSource(Timeout, clock);
             pending = Task.Run(async () =>
             {
@@ -67,8 +68,10 @@ sealed class PluginWebBroker
                 catch { /* Network failures are misses. Never forward diagnostics. */ }
                 lock (gate)
                 {
-                    if (result != null && !source.IsCancellationRequested)
-                        cache = new(url, secretKey, result, clock.GetTimestamp());
+                    var completed = clock.GetTimestamp();
+                    if (result != null && !source.IsCancellationRequested &&
+                        clock.GetElapsedTime(start, completed) < Timeout)
+                        cache = new(url, secretKey, result, completed);
                     active = null;
                     source.Dispose();
                 }
