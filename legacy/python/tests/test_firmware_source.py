@@ -108,13 +108,26 @@ class FirmwareSourceTests(unittest.TestCase):
         for token in ("HISTORY_SIZE", "trendGroup", '"TREND WINDOW"', "drawTrends", "extended_trends"):
             self.assertNotIn(token, self.source)
 
-    def test_plugins_empty_state_updates_on_first_telemetry(self):
-        content = self.function("void drawPluginContent()")
-        self.assertIn('lastStatMillis == 0 ? "Waiting for telemetry" : "Use the Windows app for plugins"', content)
-        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
-        self.assertIn("if (wasBoot) renderScheduler.request(RENDER_PLUGIN);", apply)
+    def test_plugins_partial_render_uses_the_last_drawn_page(self):
+        content = self.function("void drawPluginContent(bool full)")
+        self.assertIn("page.changesFrom(drawnPluginPage)", content)
+        self.assertIn("if (full || (change.rows & (1u << i))) drawPluginRow", content)
+        self.assertIn("drawnPluginPage = page;", content)
         frame = self.function("void renderFrame(uint16_t dirty)")
-        self.assertIn("currentPage == 1 && (dirty & RENDER_PLUGIN)) drawPluginContent();", frame)
+        self.assertIn("currentPage == 1 && (dirty & RENDER_PLUGIN)) drawPluginContent(false);", frame)
+
+    def test_plugin_session_and_sync_follow_accepted_telemetry(self):
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        self.assertLess(apply.index("if (!validTelemetry(doc)) return false;"), apply.index("plugins.startSession();"))
+        self.assertIn("!pluginSessionValid || wasStale || pluginTelemetryOverUsb != fromUsb || (!fromUsb && lastSender != senderLabel)", apply)
+        self.assertIn("if (stale()) invalidatePluginSession();", self.function("void loop()"))
+        self.assertIn("plugins.markStale();", self.function("void invalidatePluginSession()"))
+        self.assertIn("pluginSessionValid && !stale() && matchingSender", self.function("bool receivePlugin(const char *body, size_t length, bool matchingSender)"))
+        wifi = self.function("void handleTelemetry()")
+        self.assertIn('plugins.syncNeeded() ? ",\\"plugin_sync\\":true}"', wifi)
+        usb = self.function("void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length)")
+        self.assertIn('else if (plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\\"ok\\":true,\\"plugin_sync\\":true}");', usb)
+        self.assertIn('capabilities.add("plugin_pages");', self.function("void populateStatus(JsonDocument &doc)"))
 
     def test_legacy_trend_seconds_still_validates_persists_and_reports(self):
         apply = self.function("bool applyDisplayConfig(JsonDocument &doc)")

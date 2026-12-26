@@ -17,6 +17,8 @@
 #include "touch_gate.h"
 #include "lyrics_window.h"
 #include "playback_clock.h"
+#include "plugin_page.h"
+#include "plugin_http.h"
 #include "spectrum_bars.h"
 #include "text_fit.h"
 
@@ -78,7 +80,7 @@ static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics 
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
 static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
-enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12 };
+enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12, SERIAL_PLUGIN = 13 };
 
 WebServer server(80);
 TFT_eSPI tft;
@@ -96,6 +98,7 @@ struct SerialReceiver {
   uint8_t type = 0;
   uint16_t sequence = 0;
   uint32_t expectedCrc = 0;
+  uint32_t discardedCrc = 0;
   unsigned long lastByteAt = 0;
   uint8_t *payload = nullptr;
 } serialReceiver;
@@ -148,6 +151,12 @@ uint32_t drawnLyricKeys[3] = {};  // Rows on the screen, 0 = nothing drawn yet.
 bool lyricsView = false;          // Chosen by touch and kept on the device only.
 SpectrumBars spectrum;
 uint8_t drawnSpectrum[SpectrumBars::kBars] = {};  // Bar heights on the screen.
+
+PluginPageState plugins;
+// Several snapshots can arrive between display updates.
+PluginPage drawnPluginPage{};
+PluginView drawnPluginView = PluginView::Waiting;
+bool pluginSessionValid = false, pluginTelemetryOverUsb = false;
 
 struct Weather {
   float temperature = NAN, apparentTemperature = NAN, windKmh = NAN;
@@ -265,6 +274,26 @@ String clockText() {
 }
 
 bool stale() { return lastStatMillis == 0 || millis() - lastStatMillis > configuredStaleAfterMs(); }
+
+void invalidatePluginSession() {
+  if (!pluginSessionValid) return;
+  pluginSessionValid = false;
+  plugins.markStale();
+  if (currentPage == 1) renderScheduler.request(RENDER_PLUGIN);
+}
+
+bool receivePlugin(const char *body, size_t length, bool matchingSender) {
+  const bool matchingSession = pluginSessionValid && !stale() && matchingSender;
+  const PluginView previous = plugins.view();
+  if (!plugins.receive(body, length, matchingSession)) return false;
+  const PluginPageChanges change = plugins.changes();
+  if (matchingSession && currentPage == 1 &&
+      (plugins.view() != previous || change.heading || change.rows || change.clearFrom < PluginPage::kEnd)) {
+    renderScheduler.request(RENDER_PLUGIN);
+  }
+  return true;
+}
+
 bool autoBacklightExpired() {
   unsigned long lastActivity = max(lastStatMillis, lastTouchMillis);
   return lastActivity == 0 ? millis() >= AUTO_BACKLIGHT_OFF_AFTER_MS : millis() - lastActivity >= AUTO_BACKLIGHT_OFF_AFTER_MS;
@@ -815,16 +844,147 @@ void drawHome() {
   drawNav();
 }
 
-void drawPluginContent() {
+uint16_t pluginColor(PluginColor role, const Theme &colors) {
+  switch (role) {
+    case PluginColor::Good: return colors.good;
+    case PluginColor::Warning: return colors.warning;
+    case PluginColor::Danger: return colors.danger;
+    case PluginColor::Muted: return colors.muted;
+    default: return colors.primary;
+  }
+}
+
+void drawPluginIcon(PluginIcon icon, int x, int y, uint16_t color) {
+  switch (icon) {
+    case PluginIcon::Cpu:
+      tft.drawRect(x + 2, y + 2, 10, 10, color);
+      tft.drawRect(x + 5, y + 5, 4, 4, color);
+      for (int i = 3; i <= 10; i += 3) {
+        tft.drawFastVLine(x + i, y, 2, color);
+        tft.drawFastVLine(x + i, y + 12, 2, color);
+      }
+      break;
+    case PluginIcon::Gpu:
+      tft.drawRect(x, y + 2, 14, 10, color);
+      tft.drawCircle(x + 7, y + 6, 3, color);
+      break;
+    case PluginIcon::Memory:
+      tft.drawRect(x, y + 3, 14, 8, color);
+      for (int i = 3; i <= 10; i += 3) tft.drawFastVLine(x + i, y + 5, 4, color);
+      break;
+    case PluginIcon::Agent:
+      tft.drawRoundRect(x, y + 3, 14, 10, 2, color);
+      tft.drawFastVLine(x + 7, y, 3, color);
+      tft.fillCircle(x + 4, y + 7, 1, color);
+      tft.fillCircle(x + 9, y + 7, 1, color);
+      break;
+    case PluginIcon::Check:
+      tft.drawLine(x + 1, y + 7, x + 5, y + 11, color);
+      tft.drawLine(x + 5, y + 11, x + 12, y + 2, color);
+      break;
+    case PluginIcon::Warning:
+      tft.drawTriangle(x, y + 13, x + 13, y + 13, x + 6, y, color);
+      tft.drawFastVLine(x + 6, y + 4, 4, color);
+      tft.drawPixel(x + 6, y + 10, color);
+      break;
+    case PluginIcon::Clock:
+      tft.drawCircle(x + 6, y + 6, 6, color);
+      tft.drawFastVLine(x + 6, y + 3, 4, color);
+      tft.drawFastHLine(x + 6, y + 6, 4, color);
+      break;
+    case PluginIcon::Music:
+      tft.drawFastVLine(x + 6, y + 1, 10, color);
+      tft.drawLine(x + 6, y + 1, x + 11, y + 4, color);
+      tft.fillCircle(x + 4, y + 10, 2, color);
+      break;
+    case PluginIcon::None: break;
+  }
+}
+
+void drawPluginRow(const PluginRow &row, const Theme &colors) {
+  int y = row.y, x = 8, width = 304;
+  uint16_t color = pluginColor(row.color, colors);
+  tft.fillRect(x, y, width, row.height, colors.background);
+  if (row.icon != PluginIcon::None) {
+    drawPluginIcon(row.icon, x, y + (row.height - 14) / 2, color);
+    x += 20;
+    width -= 20;
+  }
+  int right = x + width - 1, half = width / 2 - 3;
+  switch (row.type) {
+    case PluginRowType::Text:
+      drawText(row.text(), x, y + 2, width, FONT_BODY, color);
+      break;
+    case PluginRowType::Number:
+      drawText(row.label(), x, y + 10, half, FONT_BODY, colors.text);
+      drawText(row.value(), right, y, half, FONT_HERO, color, TR_DATUM);
+      break;
+    case PluginRowType::Progress:
+      drawText(row.label(), x, y + 2, half, FONT_BODY, colors.text);
+      drawText(String(row.percent) + "%", right, y + 2, half, FONT_BODY, color, TR_DATUM);
+      drawBar(x, y + 20, width, 6, row.percent, color);
+      break;
+    case PluginRowType::Pair:
+      drawText(row.label(), x, y + 2, half, FONT_BODY, colors.text);
+      drawText(row.value(), right, y + 2, half, FONT_BODY, color, TR_DATUM);
+      break;
+    case PluginRowType::Chart: {
+      int lastX = x, lastY = y + 39 - row.sample(0) * 39 / 100;
+      for (uint8_t i = 1; i < row.sampleCount; i++) {
+        int nextX = x + (width - 1) * i / (row.sampleCount - 1);
+        int nextY = y + 39 - row.sample(i) * 39 / 100;
+        tft.drawLine(lastX, lastY, nextX, nextY, color);
+        lastX = nextX; lastY = nextY;
+      }
+      break;
+    }
+    case PluginRowType::Divider:
+      tft.drawFastHLine(x, y + 4, width, color);
+      break;
+  }
+}
+
+const char *pluginEmptyMessage(PluginView view) {
+  switch (view) {
+    case PluginView::Waiting: return "Waiting for the PC";
+    case PluginView::NeedsApp: return "Use the latest Windows app";
+    case PluginView::Offline: return "Offline";
+    default: return "No plugins installed";
+  }
+}
+
+void drawPluginContent(bool full) {
   Theme colors = theme();
-  tft.fillRect(8, 96, 304, 20, colors.background);
-  const char *message = lastStatMillis == 0 ? "Waiting for telemetry" : "Use the Windows app for plugins";
-  drawText(message, 160, 96, 304, FONT_BODY, colors.muted, TC_DATUM, colors.background);
+  const PluginPage &page = plugins.snapshot().page;
+  PluginView view = plugins.view();
+  if (page.present) {
+    PluginPageChanges change = page.changesFrom(drawnPluginPage);
+    if (!full && !drawnPluginPage.present) tft.fillRect(8, 96, 304, 20, colors.background);
+    if (full || change.heading) {
+      tft.fillRect(8, 28, 304, 24, colors.background);
+      drawText(page.title, 8, 32, 240, FONT_BODY, colors.text);
+      drawText(String(page.position) + "/" + String(page.count), 311, 32, 64, FONT_BODY, colors.muted, TR_DATUM);
+    }
+    if (!full && change.clearFrom < PluginPage::kEnd) {
+      tft.fillRect(8, change.clearFrom, 304, PluginPage::kEnd - change.clearFrom, colors.background);
+    }
+    for (uint8_t i = 0; i < page.rowCount; i++) {
+      if (full || (change.rows & (1u << i))) drawPluginRow(page.rows[i], colors);
+    }
+  } else if (full || drawnPluginPage.present || view != drawnPluginView) {
+    if (!full) {
+      if (drawnPluginPage.present) tft.fillRect(8, 28, 304, drawnPluginPage.endY() - 28, colors.background);
+      else tft.fillRect(8, 96, 304, 20, colors.background);
+    }
+    drawText(pluginEmptyMessage(view), 160, 96, 304, FONT_BODY, colors.muted, TC_DATUM, colors.background);
+  }
+  drawnPluginPage = page;
+  drawnPluginView = view;
 }
 
 void drawPlugins() {
   drawHeader(currentHeaderTitle());
-  drawPluginContent();
+  drawPluginContent(true);
   drawNav();
 }
 
@@ -1057,7 +1217,7 @@ void renderFrame(uint16_t dirty) {
       else if ((dirty & RENDER_MEDIA_FRAME) && !artworkDrawn && targetHomeViewState() == HOME_VIEW_MEDIA) drawArtworkFrame(8, 34, 112);
       if (!(dirty & RENDER_HOME) && (dirty & RENDER_HOME_METRICS) && lastStatMillis > 0 && !stale()) drawHomeMetrics();
       if (!(dirty & RENDER_HOME) && (dirty & RENDER_MEDIA_PROGRESS) && targetHomeViewState() == HOME_VIEW_MEDIA && media.playing && !stale()) drawHomeMediaProgress();
-    } else if (currentPage == 1 && (dirty & RENDER_PLUGIN)) drawPluginContent();
+    } else if (currentPage == 1 && (dirty & RENDER_PLUGIN)) drawPluginContent(false);
     else if (lyricsViewActive()) {
       if (dirty & RENDER_MEDIA_ARTWORK) drawArtwork(8, 32, 56);
       else if (dirty & RENDER_MEDIA_FRAME) drawArtworkFrame(8, 32, 56);
@@ -1222,6 +1382,12 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   bool wasStale = stale();
   bool wasBoot = lastStatMillis == 0;
   bool prevUsb = mediaOverUsb;
+  if (!pluginSessionValid || wasStale || pluginTelemetryOverUsb != fromUsb || (!fromUsb && lastSender != senderLabel)) {
+    plugins.startSession();
+    pluginSessionValid = true;
+    pluginTelemetryOverUsb = fromUsb;
+    if (currentPage == 1) renderScheduler.request(RENDER_PLUGIN);
+  }
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);
   stats.networkRx = jsonFloat(system["network_rx_bytes_per_sec"]); stats.networkTx = jsonFloat(system["network_tx_bytes_per_sec"]);
@@ -1244,8 +1410,6 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   if (currentPage == 0) {
     renderScheduler.request(RENDER_HOME);
     if (mediaArtworkChanged && displayConfig.layout == LAYOUT_MEDIA) renderScheduler.request(RENDER_MEDIA_ARTWORK);
-  } else if (currentPage == 1) {
-    if (wasBoot) renderScheduler.request(RENDER_PLUGIN);
   } else if (currentPage == 2) {
     renderScheduler.request(RENDER_MEDIA_PROGRESS);
     if (mediaDetailsChanged || wasStale) renderScheduler.request(RENDER_MEDIA_DETAILS);
@@ -1263,7 +1427,18 @@ void handleTelemetry() {
   if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
   if (error || !applyTelemetry(doc, server.client().remoteIP().toString(), false)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
-  server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() + "}");
+  server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() +
+              (plugins.syncNeeded() ? ",\"plugin_sync\":true}" : "}"));
+}
+
+void handlePlugin() {
+  int status = pluginHttpStatus(server, hasBearerToken(configuredTelemetryToken()), [](const char *body, size_t length) {
+    return receivePlugin(body, length, !pluginTelemetryOverUsb && server.client().remoteIP().toString() == lastSender);
+  });
+  if (status == 200) server.send(200, "application/json", "{\"status\":\"ok\",\"protocol\":2}");
+  else if (status == 401) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
+  else if (status == 413) server.send(413, "application/json", "{\"error\":\"too large\"}");
+  else server.send(400, "application/json", "{\"error\":\"invalid plugin\"}");
 }
 
 bool parseTheme(String value, ThemeId &result) { if (value == "cyberpunk") result = THEME_CYBERPUNK; else if (value == "dark_neon") result = THEME_DARK_NEON; else if (value == "monochrome") result = THEME_MONOCHROME; else return false; return true; }
@@ -1348,9 +1523,15 @@ uint16_t readU16(const uint8_t *data) { return (uint16_t)data[0] | ((uint16_t)da
 uint32_t readU32(const uint8_t *data) { return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24); }
 void writeU16(uint8_t *data, uint16_t value) { data[0] = value & 0xFF; data[1] = value >> 8; }
 void writeU32(uint8_t *data, uint32_t value) { data[0] = value & 0xFF; data[1] = value >> 8; data[2] = value >> 16; data[3] = value >> 24; }
+uint32_t updateSerialCrc(uint32_t crc, uint8_t value) {
+  crc ^= value;
+  for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xEDB88320 & (-(int32_t)(crc & 1)));
+  return crc;
+}
+
 uint32_t serialCrc32(const uint8_t *data, size_t length) {
   uint32_t crc = 0xFFFFFFFF;
-  for (size_t i = 0; i < length; i++) { crc ^= data[i]; for (uint8_t bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xEDB88320 & (-(int32_t)(crc & 1))); }
+  for (size_t i = 0; i < length; i++) crc = updateSerialCrc(crc, data[i]);
   return ~crc;
 }
 
@@ -1391,10 +1572,12 @@ void populateStatus(JsonDocument &doc) {
   sleep["end"] = displayConfig.sleepEnd;
   JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
   capabilities.add("media_lyrics"); capabilities.add("media_accent"); capabilities.add("audio_spectrum");
+  capabilities.add("plugin_pages");
 }
 
 bool setTransportMode(const String &mode, bool persist) {
   if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") return false;
+  if ((mode == "wifi_only" && pluginTelemetryOverUsb) || (mode == "usb_only" && !pluginTelemetryOverUsb)) invalidatePluginSession();
   transportMode = mode; if (persist) saveTransportMode();
   if (mode == "usb_only") {
     if (serverStarted) { server.stop(); ArduinoOTA.end(); serverStarted = false; }
@@ -1422,14 +1605,28 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
     const char *expectedToken = configuredTelemetryToken();
     String token = doc["token"] | "";
     serialAuthenticated = expectedToken && strlen(expectedToken) && constantTimeEquals(token, expectedToken);
-    if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized"); else sendSerialAck(sequence); return;
+    if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized");
+    else {
+      if (pluginTelemetryOverUsb) invalidatePluginSession();
+      sendSerialAck(sequence);
+    }
+    return;
   }
   if (!serialAuthenticated) { sendSerialNack(sequence, "unauthorized"); return; }
   if (type == SERIAL_STATUS_REQUEST) {
     DynamicJsonDocument doc(3072); populateStatus(doc); String output; serializeJson(doc, output); sendSerialText(SERIAL_STATUS, sequence, output); return;
   }
   if (type == SERIAL_TELEMETRY) {
-    DynamicJsonDocument doc(12288); if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry"); else sendSerialAck(sequence); return;
+    DynamicJsonDocument doc(12288);
+    if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry");
+    else if (plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true,\"plugin_sync\":true}");
+    else sendSerialAck(sequence);
+    return;
+  }
+  if (type == SERIAL_PLUGIN) {
+    if (receivePlugin((const char *)payload, length, pluginTelemetryOverUsb)) sendSerialAck(sequence);
+    else sendSerialNack(sequence, "invalid plugin");
+    return;
   }
   if (type == SERIAL_DISPLAY_CONFIG) {
     DynamicJsonDocument doc(2048); if (deserializeJson(doc, payload, length) || !applyDisplayConfig(doc)) sendSerialNack(sequence, "invalid display config"); else sendSerialAck(sequence); return;
@@ -1485,7 +1682,11 @@ void handleSerial() {
         if (serialReceiver.header[4] != 1) { serialRejectedFrames++; resetSerialReceiver(); continue; }
         serialReceiver.type = serialReceiver.header[5]; serialReceiver.sequence = readU16(serialReceiver.header + 6); serialReceiver.payloadLength = readU32(serialReceiver.header + 8); serialReceiver.expectedCrc = readU32(serialReceiver.header + 12);
         if (serialReceiver.payloadLength > SERIAL_MAX_PAYLOAD) { rejectSerialFrame("payload too large"); resetSerialReceiver(); continue; }
-        if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { rejectSerialFrame("out of memory"); resetSerialReceiver(); continue; } }
+        if (serialReceiver.type == SERIAL_PLUGIN && serialReceiver.payloadLength > PluginPageState::kMaxBytes) {
+          // Drain the oversized frame without allocating or treating its contents as a new frame.
+          serialReceiver.discardedCrc = 0xFFFFFFFF;
+        }
+        else if (serialReceiver.payloadLength) { serialReceiver.payload = (uint8_t *)malloc(serialReceiver.payloadLength); if (!serialReceiver.payload) { rejectSerialFrame("out of memory"); resetSerialReceiver(); continue; } }
         else {
           if (serialReceiver.expectedCrc != serialCrc32(nullptr, 0)) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
           else processSerialFrame(serialReceiver.type, serialReceiver.sequence, nullptr, 0);
@@ -1494,13 +1695,13 @@ void handleSerial() {
       }
       continue;
     }
-    if (serialReceiver.payload && serialReceiver.payloadRead < serialReceiver.payloadLength) {
-      serialReceiver.payload[serialReceiver.payloadRead++] = value;
-      if (serialReceiver.payloadRead == serialReceiver.payloadLength) {
-        if (serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) != serialReceiver.expectedCrc) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
-        else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
-        resetSerialReceiver();
-      }
+    if (serialReceiver.payload) serialReceiver.payload[serialReceiver.payloadRead] = value;
+    else serialReceiver.discardedCrc = updateSerialCrc(serialReceiver.discardedCrc, value);
+    if (++serialReceiver.payloadRead == serialReceiver.payloadLength) {
+      uint32_t crc = serialReceiver.payload ? serialCrc32(serialReceiver.payload, serialReceiver.payloadLength) : ~serialReceiver.discardedCrc;
+      if (crc != serialReceiver.expectedCrc) { serialCrcErrors++; rejectSerialFrame("CRC mismatch"); }
+      else processSerialFrame(serialReceiver.type, serialReceiver.sequence, serialReceiver.payload, serialReceiver.payloadLength);
+      resetSerialReceiver();
     }
   }
 }
@@ -1590,9 +1791,10 @@ void setupOTA() {
 void setupServer() {
   if (serverStarted) return;
   if (!handlersRegistered) {
-    static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type"}; server.collectHeaders(headers, 3);
+    static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type", "Content-Length"}; server.collectHeaders(headers, 4);
     server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
     server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
+    server.on("/api/v2/plugin", HTTP_POST, handlePlugin);
     server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
     server.on("/ir/led", HTTP_GET, handleLedIr); server.on("/ir/led", HTTP_POST, handleLedIr);
     server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;
@@ -1628,6 +1830,7 @@ void loop() {
   reconnectWiFi();
   if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); renderScheduler.request(RENDER_HEADER | RENDER_SETTINGS | (lastStatMillis == 0 ? RENDER_HOME : RENDER_NONE)); }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); handleSerial(); }
+  if (stale()) invalidatePluginSession();
   if (otaInProgress) return;
   checkTouch(); updateBacklight(); now = millis();
   bool wasTimeSynced = timeSynced;

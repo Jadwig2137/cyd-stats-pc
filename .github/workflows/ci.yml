@@ -24,16 +24,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "pillow==12.0.0" pykakasi
+      - run: pip install "pillow==12.0.0" pykakasi "requests>=2.31.0"
       - run: python -m unittest discover -s tests -p "test_*.py" -v
         working-directory: legacy/python
         env:
           PYTHONPATH: ../..
       - run: |
           mkdir -p build
-          for name in touch_gate lyrics_window playback_clock spectrum_bars text_fit; do
-            g++ -std=c++17 -Wall -Werror -Isrc "tests/firmware/${name}_test.cpp" -o "build/${name}_test"
-            "./build/${name}_test"
+          for test in tests/firmware/*_test.cpp; do
+            name="$(basename "$test" .cpp)"
+            g++ -std=c++17 -Wall -Werror -Isrc "$test" -o "build/$name"
+            "./build/$name"
           done
 
   firmware:
