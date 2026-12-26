@@ -37,11 +37,14 @@ var events = new[]
 var path = Path.Combine(args[0], "settings.json");
 var initial = """
     {"env":{"TEST_SETTING":"keep"},"hooks":{
-        "Stop":[{"hooks":[{"type":"http","url":"http://127.0.0.1:8766/agent","timeout":8}]}],
+        "Stop":[{"hooks":[{"type":"http","url":"http://127.0.0.1:8766/agent","timeout":8,
+            "headers":{"X_Example-Token":"Bearer ${TEST_TOKEN}","Example":"first\tsecond"},
+            "allowedEnvVars":["TEST_TOKEN"]}]}],
         "PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"example"}]}],
         "SessionStart":[{"hooks":[{"type":"command","command":"example","args":[""]},
             {"type":"mcp_tool","server":"example","tool":"test","input":{"key":9}}]}],
-        "PreToolUse":[{"hooks":[{"type":"prompt","prompt":"example"},{"type":"agent","prompt":"example"}]}]}}
+        "PreToolUse":[{"hooks":[{"type":"prompt","prompt":"example","continueOnBlock":false},
+            {"type":"agent","prompt":"example"}]}]}}
     """;
 File.WriteAllText(path, initial, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 var before = File.ReadAllBytes(path);
@@ -134,11 +137,16 @@ foreach (var malformed in new[]
     SettingsWith("""{"type":"http","url":"not a URL"}"""),
     SettingsWith("""{"type":"http","url":"https://example.test","headers":[]}"""),
     SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Authorization":42}}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Bad Header":"value"}}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Example":"first\nsecond"}}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Example":"first\rsecond"}}"""),
+    SettingsWith("""{"type":"http","url":"https://example.test","headers":{"Example":"first\u0000second"}}"""),
     SettingsWith("""{"type":"http","url":"https://example.test","allowedEnvVars":[false]}"""),
     SettingsWith("""{"type":"http","url":"https://example.test","timeout":"2"}"""),
     SettingsWith("""{"type":"http","url":"https://example.test","onFailure":"invalid"}"""),
     SettingsWith("""{"type":"command","args":[]}"""), SettingsWith("""{"type":"mcp_tool","server":"example"}"""),
     SettingsWith("""{"type":"agent"}"""), SettingsWith("""{"type":"prompt","prompt":42}"""),
+    SettingsWith("""{"type":"prompt","prompt":"example","continueOnBlock":"false"}"""),
     SettingsWith("""{"type":"unknown"}""")
 })
 {

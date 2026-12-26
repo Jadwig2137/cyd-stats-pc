@@ -159,7 +159,7 @@ public static class ClaudeHooks
             "http" => Uri.TryCreate(Text(hook["url"]), UriKind.Absolute, out var url) &&
                 url.Scheme is "http" or "https" &&
                 (!hook.ContainsKey("headers") || hook["headers"] is JsonObject headers &&
-                    headers.All(h => h.Key.Length > 0 && Text(h.Value) is not null)) &&
+                    headers.All(h => ValidHeader(h.Key, Text(h.Value)))) &&
                 OptionalStrings(hook, "allowedEnvVars") && ValidFailureMode(hook),
             "command" => !string.IsNullOrWhiteSpace(Text(hook["command"])) &&
                 OptionalStrings(hook, "args") && OptionalBoolean(hook, "async") &&
@@ -169,10 +169,15 @@ public static class ClaudeHooks
                 !string.IsNullOrWhiteSpace(Text(hook["tool"])) &&
                 (!hook.ContainsKey("input") || hook["input"] is JsonObject) && ValidFailureMode(hook),
             "prompt" or "agent" => Text(hook["prompt"]) is not null &&
-                (!hook.ContainsKey("model") || Text(hook["model"]) is not null),
+                (!hook.ContainsKey("model") || Text(hook["model"]) is not null) &&
+                (Text(hook["type"]) != "prompt" || OptionalBoolean(hook, "continueOnBlock")),
             _ => false
         };
     }
+
+    static bool ValidHeader(string name, string? value) =>
+        name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c)) &&
+        value is not null && value.All(c => c is '\t' or (>= ' ' and <= '~') or (>= '\u0080' and <= '\u00ff'));
 
     static bool OptionalStrings(JsonObject hook, string name) =>
         !hook.ContainsKey(name) || hook[name] is JsonArray values && values.All(v => Text(v) is not null);
