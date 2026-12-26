@@ -18,9 +18,18 @@ Keep protocol **2**. Add `plugin_pages` to the `capabilities` string array in US
 
 The sender allows one outstanding plugin request and sends headers and body in one write. Use Content-Length, no chunked encoding or redirects. WebServer handles one connection at a time in accept order. Apply snapshots synchronously in that order. After a timeout queue the **latest** snapshot again, so it follows any abandoned earlier request. Keep plugin I/O off the PC telemetry pacing loop.
 
-Use raw reception. Check authentication, JSON content type and declared length **before storing any body bytes**. Reject missing or invalid length with 400 and excess length with 413. Check each chunk before copying, cap storage at 4096 bytes and apply only a complete body matching the declaration. Discard partial data on abort. Check the USB length before allocation too. Test lengths 4096 and 4097, split overflow, interrupted reception and a timed-out alert followed by a clear.
+Register an ordinary handler like `handleTelemetry`, without a raw callback. Add `Content-Length` to `collectHeaders`. Before parsing or applying, check in order:
 
-Known limit: a stalled body can block the display loop until the WebServer read timeout, as on the existing telemetry and artwork routes on the same LAN with the same token.
+1. Valid bearer token (otherwise 401).
+2. JSON content type (400 for other types, including form and multipart).
+3. Present, valid decimal `Content-Length` (400).
+4. Declared length ≤4096 bytes (413).
+5. `plain` present and `server.arg("plain").length()` equal to the declaration (400, including truncation at an embedded NUL).
+6. Parse and validate the snapshot (400 on failure). Apply only a complete valid snapshot.
+
+Known limits: WebServer buffers the body before handler checks, as for telemetry. A stalled body can block the display loop until the read timeout. Requests dropped by the library, including incomplete bodies, get no reply. USB still checks length before allocation.
+
+Arduino-ESP32 2.0.17's ordinary `readBytesWithTimeout` reads up to the declared length. Test that the complete 38-byte empty snapshot below (no newline) gets 200 in under 1500 ms without waiting for more bytes. This check is pending on the real board. Also test lengths 4096 and 4097, interrupted reception and a timed-out alert followed by a clear.
 
 ### Snapshot
 
@@ -78,7 +87,9 @@ Only a fresh, undismissed alert with `wake:true` overrides scheduled sleep, on e
 
 ArduinoJson 6 on 32-bit ESP32 uses 16-byte variant slots. With a writable, length-bounded USB payload or HTTP body, zero-copy parsing needs at most 128 × 16 = 2048 bytes for slots. With read-only input allow 6144 bytes total for the pool: decoded strings including terminators fit within the 4096 source bytes (each string loses two quotes). Bound nesting at 5. Check full consumption, strict syntax, lengths and embedded NULs; ArduinoJson alone accepts some non-JSON input. Never retain pointers into a discarded buffer.
 
-One fixed snapshot fits in 1536 bytes: eight 112-byte row records (two terminated strings totaling at most 98 bytes or 24 chart samples, plus tags), 96 bytes for page metadata, 224 for alert and 320 spare. Validate first and copy once. Dismissals take 80 × 33 = 2640 bytes as terminated strings, or 1280 bytes plus 10 validity bytes in binary. Mutable input + pool + snapshot + binary dismissals = 8970 bytes plus WebServer overhead and bookkeeping, below the 9 × 300 × 4 = 10800 bytes of removed history before overhead. Use heap or static storage for large buffers, avoid HTTP body copies and fail cleanly on allocation errors. Measure actual heap with the firmware.
+One fixed snapshot fits in 1536 bytes: eight 112-byte row records (two terminated strings totaling at most 98 bytes or 24 chart samples, plus tags), 96 bytes for page metadata, 224 for alert and 320 spare. Validate first and copy once. Dismissals take 80 × 33 = 2640 bytes as terminated strings, or 1280 bytes plus 10 validity bytes in binary. Mutable USB input + pool + snapshot + binary dismissals = 8970 bytes before overhead, below the 10800 bytes of removed history.
+
+On Wi-Fi allow for WebServer's temporary receive buffer, stored `plain` and the copy returned by `server.arg("plain")`. Each full-size copy needs 4097 bytes including its terminator. Two simultaneous copies plus a 6144-byte read-only pool, snapshot and binary dismissals total 17164 bytes before allocator and server overhead. The 4096-byte acceptance limit cannot bound pre-handler allocation for oversized requests. Use heap or static storage for large buffers, avoid further copies and fail cleanly on allocation errors. Measure actual heap with the firmware.
 
 ## Package and consent
 
@@ -165,7 +176,7 @@ Separate receiver: `POST http://127.0.0.1:8766/agent`, loopback IPv4 only, JSON,
 
 OpenCode adapter sends `{"session":"s1","project":"demo","status":"working","subagent":false,"revision":1790000000000}`. `session` is an opaque string ≤128 bytes, `project` a folder basename ≤96 bytes without slash, backslash, `.` or `..` path components. `subagent` defaults false. `status` is `working`, `needs_you`, `finished`, `failed` or `clear`.
 
-`revision` is required: integer UTC Unix ms (0..9007199254740991). For each new update use the larger of now and the adapter's previous revision plus 1 across all sessions. Retries keep the original revision. Return 400 for missing or invalid revision or more than 60000 ms ahead of receiver time. Atomically compare and commit per session: ignore revisions ≤ the last committed with empty 204. Retain the last revision for active sessions and the 64 most recently removed OpenCode sessions, including clears, oldest removed evicted first. Test late A after newer B, including B clearing the session, duplicate retries and future timestamps.
+`revision` is required: integer UTC Unix ms (0..9007199254740991). For each new update use the larger of now and the adapter's previous revision plus 1 across all sessions. Retries keep the original revision. Return 400 for missing or invalid revision or more than 60000 ms ahead of receiver time. Atomically compare and commit per session: ignore revisions ≤ the last committed with empty 204. Retain the last revision for active sessions and a history of 64 inactive OpenCode sessions, evicting the oldest entry first. Every accepted `clear` records its revision in that history even for a previously unseen or already inactive session. Test late `needs_you` A after newer clear B for both active and unseen sessions: return 204 without restoring the alert. Also test duplicate retries and future timestamps.
 
 Aggregate inside the OpenCode adapter before posting, in event order per session. In memory only, track up to 64 sessions and 128 outstanding `(kind, request id)` pairs per session (kind permission or form, opaque id 1..256 bytes). Add on `permission.asked` or `form.created`, remove only the matching pair on `permission.replied`, `form.replied` or `form.cancelled`. Ignore duplicates and unmatched replies. Emit `needs_you` while any remain, even on execution start or resume, and `working` when the last is answered. On pair overflow keep needs_you until session termination or expiry. Evict oldest session at capacity, expire after 24 hours. Known `session.execution.*` start/resume events otherwise mean working. Completion, failure and interruption clear pending pairs and emit finished, failed and clear respectively. Ignore unknown events. Never transmit request ids. Test concurrent permission A and form B: answering A leaves needs_you until B is answered or cancelled.
 
