@@ -44,6 +44,7 @@ public class FirmwareTests
             Assert.Contains("alert_banner.h", expected);
             Assert.Contains("plugin_page.h", expected);
             Assert.Contains("plugin_http.h", expected);
+            Assert.Contains("look_levels.h", expected);
             Assert.Equal(expected, staged.Order(StringComparer.Ordinal));
         }
         finally { folder.Delete(true); }

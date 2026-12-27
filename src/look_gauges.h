@@ -1,0 +1,323 @@
+#pragma once
+
+#include "ui_state.h"
+
+// Dark green instrument panel: ring gauges, rounded cards, icon tabs.
+class GaugesLook {
+ public:
+  static constexpr int kNavTop = 204, kSettingsTop = 40;
+
+  static void draw(Canvas &c, const UiState &s) {
+    c.rect(0, 0, 320, 240, kGround);
+    if (s.screen == Screen::Home) home(c, s);
+    else if (s.screen == Screen::Plugins) plugins(c, s);
+    else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
+    else settings(c, s);
+    s.banner ? banner(c, *s.banner) : nav(c, s.screen);
+  }
+
+  static int settingHeight(int count) { return 160 / count; }
+
+ private:
+  static constexpr uint16_t kGround = rgb(0x0F2421), kCard = rgb(0x1B3A35), kTrack = rgb(0x2A514A);
+  static constexpr uint16_t kCream = rgb(0xFBF3DF), kMuted = rgb(0xA9C4BB), kMint = rgb(0x7FE3B4), kApricot = rgb(0xFFB37A);
+  static constexpr uint16_t kCoral = rgb(0xFF8F7F), kAlarm = rgb(0x4A2622), kAlarmTrack = rgb(0x70403A);
+
+  static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kApricot; }
+
+  static void nav(Canvas &c, Screen active) {
+    static const Icon icons[] = {Icon::Home, Icon::Plugins, Icon::Media, Icon::Settings};
+    for (int i = 0; i < 4; i++) {
+      const bool on = i == (int)active;
+      if (on) c.roundRect(i * 80 + 8, 208, 64, 28, 14, kCream);
+      c.icon(icons[i], i * 80 + 30, 212, 20, on ? kGround : kMuted);
+    }
+  }
+
+  static void banner(Canvas &c, const PluginAlert &alert) {
+    const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kMint : alert.level == PluginAlertLevel::Slow ? kApricot : kCoral;
+    c.roundRect(4, 203, 312, 35, 14, fill);
+    c.icon(alertIcon(alert.level), 14, 210, 20, kGround);
+    c.text(42, alert.detail[0] ? 206 : 213, 264, kRubik15, kGround, alert.title);
+    if (alert.detail[0]) c.text(42, 222, 264, kRubik13, kGround, alert.detail);
+  }
+
+  static void head(Canvas &c, const UiState &s) {
+    c.text(12, 7, 60, kRubik17, kCream, s.clock);
+    if (s.weather) {
+      const Text degrees = weatherTemperature(s, true);
+      c.icon(weatherIcon(s), 112, 6, 20, kMuted);
+      c.text(136, 9, 70, kRubik13, kMuted, degrees);
+    }
+    c.text(230, 9, 78, kRubik13, s.link == Link::Live ? kMint : kCoral, s.linkText(), Align::Right);
+  }
+
+  // A gauge open at the bottom. The name sits in the opening.
+  static void gauge(Canvas &c, const UiState &s, int cx, int cy, int radius, const char *name, float value, const char *detail, uint16_t color, bool warning) {
+    const bool small = radius < 30, medium = !small && radius < 44;
+    const int thickness = small ? 6 : 10;
+    if (warning && !small) c.roundRect(cx - radius - 8, cy - radius - 8, 2 * radius + 16, 2 * radius + 17, 14, kAlarm);
+    if (warning) color = kCoral;
+    if (s.offline()) color = kMuted;
+    c.arc(cx, cy, radius, thickness, 135, 270, warning ? kAlarmTrack : kTrack);
+    c.arc(cx, cy, radius, thickness, 135, 2.7f * percent(value), color);
+    const uint16_t ink = s.offline() ? kMuted : kCream;
+    if (small) {
+      c.text(cx - 30, cy - 9, 60, kRubik15, ink, number(value), Align::Center);
+      c.text(cx - 42, cy + radius, 84, kRubik13, color, name, Align::Center);
+      return;
+    }
+    c.text(cx - 40, cy - (medium ? 15 : 22), 80, medium ? kRubik21 : kRubik34, ink, number(value), Align::Center);
+    c.text(cx - 40, cy + (medium ? 8 : 15), 80, kRubik13, warning ? kCream : kMuted, detail, Align::Center);
+    c.text(cx - 44, cy + radius - (medium ? 6 : 11), 88, kRubik15, color, name, Align::Center);
+  }
+
+  static void netCard(Canvas &c, const UiState &s, int x, int y, int width) {
+    c.roundRect(x, y, width, 52, 12, kCard);
+    c.icon(Icon::Down, x + 9, y + 9, 14, kMint);
+    c.text(x + 27, y + 8, 50, kRubik15, kCream, rate(s.down));
+    c.icon(Icon::Up, x + 78, y + 9, 14, kApricot);
+    c.text(x + 95, y + 8, width - 98, kRubik15, kCream, rate(s.up));
+    char text[52];
+    snprintf(text, sizeof(text), "%s / %s", (const char *)rate(s.read), (const char *)rate(s.write));
+    c.text(x + 10, y + 31, 34, kRubik13, kMuted, "Disk");
+    c.text(x + 44, y + 31, width - 48, kRubik13, kCream, text);
+  }
+
+  static void trackCard(Canvas &c, const UiState &s, int x, int y, int width) {
+    c.roundRect(x, y, width, 52, 12, kCard);
+    c.text(x + 10, y + 6, width - 20, kRubik15, kCream, s.title[0] ? s.title : "Nothing playing");
+    c.text(x + 10, y + 25, width - 20, kRubik13, kMuted, s.title[0] ? s.artist : "Play something");
+    c.roundRect(x + 10, y + 43, width - 20, 4, 2, kTrack);
+    c.rect(x + 10, y + 43, s.progress(width - 20), 4, kApricot);
+  }
+
+  static void rateCard(Canvas &c, int x, const char *name, Icon first, const char *one, Icon second, const char *two) {
+    c.roundRect(x, 142, 149, 56, 12, kCard);
+    c.text(x + 12, 148, 120, kRubik13, kMuted, name);
+    c.icon(first, x + 10, 173, 14, kMint);
+    c.text(x + 27, 172, 48, kRubik15, kCream, one);
+    c.icon(second, x + 77, 173, 14, kApricot);
+    c.text(x + 94, 172, 52, kRubik15, kCream, two);
+  }
+
+  static void home(Canvas &c, const UiState &s) {
+    if (s.link == Link::Waiting) {
+      head(c, s);
+      c.roundRect(8, 34, 304, 80, 14, kCard);
+      c.text(22, 47, 276, kRubik21, kCream, "Waiting for the PC");
+      c.text(22, 80, 276, kRubik15, kApricot, "Start CydStats.exe on the PC");
+      c.roundRect(8, 122, 304, 74, 14, kCard);
+      c.text(22, 138, 276, kRubik15, kCream, s.wifiText);
+      c.text(22, 164, 276, kRubik15, kCream, s.usbText);
+      return;
+    }
+    const char *cpuName = s.cpuAlert ? "CPU high" : "CPU", *gpuName = s.gpuHot ? "GPU hot" : s.gpuAlert ? "GPU high" : "GPU";
+    const char *memoryName = s.memoryAlert ? "RAM high" : "RAM";
+    if (s.layout == Layout::Media && !s.offline()) {
+      track(c, s, 8, 172);
+      const int fill = s.progress(296);
+      c.roundRect(12, 126, 296, 5, 2, kTrack);
+      c.rect(12, 126, fill, 5, accent(s));
+      gauge(c, s, 44, 158, 20, cpuName, s.cpu, "", kMint, s.cpuAlert);
+      gauge(c, s, 121, 158, 20, gpuName, s.gpu, "", kApricot, s.gpuWarning());
+      gauge(c, s, 198, 158, 20, "VRAM", s.vram(), "", kApricot, false);
+      gauge(c, s, 275, 158, 20, memoryName, s.memory, "", kMint, s.memoryAlert);
+      return;
+    }
+    head(c, s);
+    if (s.layout == Layout::Performance && !s.offline()) {
+      gauge(c, s, 40, 78, 32, cpuName, s.cpu, celsius(s.cpuTemp), kMint, s.cpuAlert);
+      gauge(c, s, 120, 78, 32, gpuName, s.gpu, celsius(s.gpuTemp), kApricot, s.gpuWarning());
+      gauge(c, s, 200, 78, 32, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), kApricot, false);
+      gauge(c, s, 280, 78, 32, memoryName, s.memory, memorySize(s.memoryUsed, s.memoryTotal), kMint, s.memoryAlert);
+      rateCard(c, 8, "Network", Icon::Down, rate(s.down), Icon::Up, rate(s.up));
+      rateCard(c, 163, "Disk read and write", Icon::Up, rate(s.read), Icon::Down, rate(s.write));
+      return;
+    }
+    gauge(c, s, 62, 84, 48, cpuName, s.cpu, celsius(s.cpuTemp), kMint, s.cpuAlert);
+    gauge(c, s, 178, 84, 48, gpuName, s.gpu, celsius(s.gpuTemp), kApricot, s.gpuWarning());
+    gauge(c, s, 276, 50, 20, "VRAM", s.vram(), "", kApricot, false);
+    gauge(c, s, 276, 109, 20, memoryName, s.memory, "", kMint, s.memoryAlert);
+    if (s.offline()) {
+      char text[80];
+      snprintf(text, sizeof(text), "No data for %lu s", (unsigned long)s.offlineSeconds);
+      c.roundRect(8, 146, 304, 52, 12, kCoral);
+      c.icon(Icon::Warning, 18, 162, 20, kGround);
+      c.text(48, 153, 256, kRubik17, kGround, text);
+      c.text(48, 176, 256, kRubik13, kGround, "Check CYD Stats and the USB or Wi-Fi link");
+      return;
+    }
+    netCard(c, s, 8, 146, 150);
+    trackCard(c, s, 166, 146, 146);
+  }
+
+  static void cover(Canvas &c, const UiState &s, int x, int y, bool halved, int radius) {
+    const int size = halved ? 56 : 112;
+    if (s.cover) return c.image(x, y, s.cover, UiState::kCoverSize, halved, radius);
+    c.roundRect(x, y, size, size, radius, kCard);
+    c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kMuted);
+  }
+
+  static void track(Canvas &c, const UiState &s, int y, int albumWidth) {
+    cover(c, s, 12, y, false, 12);
+    c.text(136, y + 2, 108, kRubik13, s.link == Link::Live ? kMuted : kCoral, s.mediaNote());
+    c.text(248, y, 60, kRubik17, kCream, s.clock, Align::Right);
+    if (c.touches(y + 16, 52)) {
+      const WrappedText title(s.title[0] ? s.title : "Nothing playing", 172, kRubik21, kRubik17);
+      const int step = title.font->size + 1;
+      c.text(136, title.second[0] ? y + 22 : y + 28, 172, *title.font, kCream, title.first);
+      if (title.second[0]) c.text(136, y + 22 + step, 172, *title.font, kCream, title.second);
+    }
+    c.text(136, y + 68, 172, kRubik15, kCream, s.title[0] ? s.artist : "Play something");
+    c.text(136, y + 88, albumWidth, kRubik13, kMuted, s.album);
+  }
+
+  static void media(Canvas &c, const UiState &s) {
+    track(c, s, 12, 92);
+    c.roundRect(236, 100, 72, 24, 12, kCard);
+    c.text(236, 105, 72, kRubik13, kCream, "Lyrics", Align::Center);
+    c.text(4, 159, 58, kRubik15, kCream, timeText(s.position), Align::Center);
+    c.roundRect(66, 144, 44, 44, 22, kCard);
+    c.icon(Icon::Previous, 78, 156, 20, kCream);
+    c.arc(160, 166, 31, 6, -90, 360, kTrack);
+    c.arc(160, 166, 31, 6, -90, s.progress(720) / 2.0f, accent(s));
+    c.roundRect(135, 141, 50, 50, 25, accent(s));
+    c.icon(s.playing ? Icon::Pause : Icon::Play, 150, 156, 20, kGround);
+    c.roundRect(210, 144, 44, 44, 22, kCard);
+    c.icon(Icon::Next, 222, 156, 20, kCream);
+    c.text(258, 159, 58, kRubik15, kMuted, timeText(s.duration), Align::Center);
+  }
+
+  static void lyrics(Canvas &c, const UiState &s) {
+    cover(c, s, 12, 6, true, 8);
+    c.text(78, 13, 142, kRubik17, kCream, s.title[0] ? s.title : "Nothing playing");
+    c.text(78, 37, 122, kRubik13, kMuted, s.title[0] ? s.artist : "Play something");
+    c.arc(288, 34, 17, 5, -90, 360, kTrack);
+    c.arc(288, 34, 17, 5, -90, s.progress(720) / 2.0f, accent(s));
+    if (s.link == Link::Live) c.text(224, 28, 40, kRubik13, kMuted, timeText(s.position), Align::Right);
+    else c.text(204, 28, 60, kRubik13, kCoral, s.linkText(), Align::Right);
+    c.text(12, 67, 296, kRubik13, kMuted, s.previousLine, Align::Center);
+    c.roundRect(8, 85, 304, 60, 14, kCard);
+    if (c.touches(85, 60)) {
+      const WrappedText line(s.currentLine, 284, s.lyricsMessage ? kRubik17 : kRubik21, kRubik17);
+      const uint16_t color = s.lyricsMessage ? kMuted : accent(s);
+      const int step = line.font->size + 3;
+      if (line.second[0]) {
+        c.text(18, 116 - step, 284, *line.font, color, line.first, Align::Center);
+        c.text(18, 117, 284, *line.font, color, line.second, Align::Center);
+      } else c.text(18, 115 - line.font->size / 2, 284, *line.font, color, line.first, Align::Center);
+    }
+    c.text(12, 151, 296, kRubik13, kMuted, s.nextLine, Align::Center);
+    for (int i = 0; i < 16; i++) {
+      const int level = s.spectrum[2 * i] > s.spectrum[2 * i + 1] ? s.spectrum[2 * i] : s.spectrum[2 * i + 1];
+      const int height = (level * 30 + 127) / 255;
+      c.roundRect(15 + i * 37 / 2, 202 - height, 12, height, 4, kMint);
+    }
+  }
+
+  static uint16_t role(PluginColor color) {
+    switch (color) {
+      case PluginColor::Good: return kMint;
+      case PluginColor::Warning: return kApricot;
+      case PluginColor::Danger: return kCoral;
+      case PluginColor::Muted: return kMuted;
+      default: return kCream;
+    }
+  }
+
+  static void plugins(Canvas &c, const UiState &s) {
+    if (!s.page) {
+      c.text(12, 9, 200, kRubik17, kCream, "Plugins");
+      c.roundRect(8, 80, 304, 60, 14, kCard);
+      c.text(20, 101, 280, kRubik17, kMuted, s.pluginMessage, Align::Center);
+      return;
+    }
+    const PluginPage &page = *s.page;
+    char place[16];
+    snprintf(place, sizeof(place), "%u / %u", page.position, page.count);
+    c.text(12, 7, 220, kRubik17, kCream, page.title);
+    c.text(238, 9, 70, kRubik13, s.offline() ? kCoral : kMuted, s.offline() ? "Offline" : place, Align::Right);
+    if (!page.rowCount) return;
+    const RowPlaces places(page, 36, 164, 54);
+    // Rows with room get a card each, crowded pages share one.
+    bool cards = true;
+    for (int i = 0; i < page.rowCount; i++) cards &= places.height[i] >= 40;
+    if (!cards) c.roundRect(8, 30, 304, places.y[page.rowCount - 1] + places.height[page.rowCount - 1] - 26, 12, kCard);
+    for (int i = 0; i < page.rowCount; i++) {
+      if (cards) c.roundRect(8, places.y[i] - 4, 304, places.height[i] - 5, 14, kCard);
+      cards ? card(c, page.rows[i], places.y[i] - 4, places.height[i] - 5) : row(c, page.rows[i], places.y[i], places.height[i]);
+    }
+  }
+
+  static void card(Canvas &c, const PluginRow &item, int y, int height) {
+    if (item.type != PluginRowType::Pair || !hasIcon(item.icon)) return row(c, item, y, height);
+    if (!c.touches(y, height)) return;
+    const uint16_t color = role(item.color);
+    c.roundRect(17, y + height / 2 - 16, 32, 32, 16, color);
+    c.icon(pluginIcon(item.icon), 23, y + height / 2 - 10, 20, kGround);
+    c.text(60, y + height / 2 - 18, 240, kRubik17, kCream, item.label());
+    c.text(60, y + height / 2 + 4, 240, kRubik13, color, item.value());
+  }
+
+  static void row(Canvas &c, const PluginRow &row, int y, int height) {
+    if (!c.touches(y, height)) return;
+    const uint16_t color = role(row.color);
+    int x = 20, width = 280;
+    if (hasIcon(row.icon)) {
+      c.icon(pluginIcon(row.icon), x, y + height / 2 - 7, 14, color);
+      x += 22;
+      width -= 22;
+    }
+    const int middle = y + height / 2;
+    switch (row.type) {
+      case PluginRowType::Text: c.text(x, middle - 8, width, kRubik15, color, row.text()); break;
+      case PluginRowType::Number:
+        c.text(x, middle - 7, width / 2, kRubik13, kMuted, row.label());
+        c.text(x + width / 2, middle - 11, width / 2, kRubik21, color, row.value(), Align::Right);
+        break;
+      case PluginRowType::Progress: {
+        const int fill = width * row.percent / 100;
+        c.text(x, middle - 13, width - 50, kRubik13, kCream, row.label());
+        c.text(x + width - 48, middle - 13, 48, kRubik13, color, percentText(row.percent), Align::Right);
+        c.roundRect(x, middle + 5, width, 6, 3, kTrack);
+        if (fill > 5) c.roundRect(x, middle + 5, fill, 6, 3, color);
+        else c.rect(x, middle + 5, fill, 6, color);
+        break;
+      }
+      case PluginRowType::Pair: {
+        int right = Canvas::textWidth(kRubik15, row.value());
+        if (right > width * 3 / 5) right = width * 3 / 5;
+        c.text(x, middle - 8, width - right - 8, kRubik15, kCream, row.label());
+        c.text(x + width - right, middle - 8, right, kRubik15, color, row.value());
+        break;
+      }
+      case PluginRowType::Chart: drawChart(c, row, x, y + 2, width, height - 4, color); break;
+      case PluginRowType::Divider: c.rect(x, middle, width, 1, kTrack); break;
+    }
+  }
+
+  static void settings(Canvas &c, const UiState &s) {
+    static const char *names[] = {"Display", "Alerts", "Device"};
+    c.roundRect(8, 5, 304, 28, 14, kCard);
+    c.roundRect(8 + s.section * 101, 5, 102, 28, 14, kCream);
+    for (int i = 0; i < 3; i++) c.text(8 + i * 101, 11, 102, kRubik15, i == s.section ? kGround : kMuted, names[i], Align::Center);
+    c.roundRect(8, kSettingsTop, 304, 160, 14, kCard);
+    if (!s.settingCount) return;
+    const int height = settingHeight(s.settingCount);
+    for (int i = 0; i < s.settingCount; i++) {
+      const Setting &setting = s.settings[i];
+      const int y = kSettingsTop + i * height, middle = y + height / 2;
+      const bool info = setting.kind == SettingKind::Info;
+      c.text(20, middle - 8, 150, kRubik15, info ? kMuted : kCream, setting.label);
+      if (setting.kind == SettingKind::Toggle) {
+        c.roundRect(262, middle - 10, 38, 20, 10, setting.on ? kMint : kTrack);
+        c.roundRect(setting.on ? 282 : 264, middle - 8, 16, 16, 8, setting.on ? kGround : kMuted);
+      } else {
+        const int left = 20 + Canvas::textWidth(kRubik15, setting.label) + 8;
+        c.text(left, middle - (info ? 7 : 8), 300 - left, info ? kRubik13 : kRubik15, info ? kCream : kApricot, setting.value, Align::Right);
+      }
+      if (i + 1 < s.settingCount) c.rect(20, y + height - 1, 280, 1, kTrack);
+    }
+  }
+};

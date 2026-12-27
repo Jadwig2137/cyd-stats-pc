@@ -109,9 +109,9 @@ public partial class MainWindow
     {
         var theme = Value("display.theme");
         var layout = Value("display.layout");
-        previewHeader.Foreground = theme switch { "dark_neon" => ColorOf("#B6A1FF"), "monochrome" => Brushes.White, _ => Mint };
+        previewHeader.Foreground = theme switch { "dark_neon" => ColorOf("#7FE3B4"), "monochrome" => ColorOf("#FFD84A"), _ => Brushes.White };
         previewHeader.Text = "CYD     /     " + layout.ToUpperInvariant();
-        previewFooter.Text = theme.Replace('_',' ') + "    ·    " + (Value("display.brightness_mode") == "auto" ? "auto" : Value("display.manual_brightness") + "%");
+        previewFooter.Text = looks.GetValueOrDefault(theme, "") + "    ·    " + (Value("display.brightness_mode") == "auto" ? "auto" : Value("display.manual_brightness") + "%");
         if (recent is not { } l) return;
         var s = l.Stats;
         previewBody.Text = layout switch

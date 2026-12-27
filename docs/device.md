@@ -12,7 +12,11 @@ The interface is designed for landscape orientation. This board's touch wiring i
 
 ## On-device interface
 
-The bottom bar always provides large Home, Plugins, Media, and Settings touch targets, unless an [alert banner](#alert-banner) covers it. One touch triggers one action; holding a finger on the screen does not repeat it.
+The display has three looks, which you choose in **Settings → Display → Look** or in the Windows app. They show the same information.
+
+![The three looks: Big type, Gauges and Levels](looks.png)
+
+**Big type** and **Gauges** have the Home, Plugins, Media, and Settings tabs at the bottom, where an [alert banner](#alert-banner) can cover them. **Levels** has them on the left edge. One touch triggers one action; holding a finger on the screen does not repeat it.
 
 ### Home
 
@@ -24,7 +28,7 @@ Shows the most important PC readings at a glance. Choose one of three layouts:
 
 ### Plugins
 
-Shows pages from plugins that run in the Windows app. They take turns, 15 seconds each by default. The top line shows the page title and its place, such as `2/4`. The page has no buttons.
+Shows pages from plugins that run in the Windows app. They take turns, 15 seconds each by default. The top line shows the page title and its place, such as `2 of 4`. The page has no buttons.
 
 When there is no page, a message says why:
 
@@ -35,19 +39,19 @@ When there is no page, a message says why:
 | `No plugins installed` | No plugin has anything to show. They may also be turned off. |
 | `Offline` | The connection was lost while no page was shown. |
 
-When the connection is lost, the last page stays and the header shows `! OFFLINE`.
+When the connection is lost, the last page stays and `Offline` appears at the top.
 
 ### Alert banner
 
-A plugin alert covers the bottom bar on Home, Media, and Settings with a banner. On Plugins the bar stays, and the page of that plugin comes to the front.
+A plugin alert shows a banner at the bottom of Home, Media, and Settings. Plugins has no banner, and the page of that plugin comes to the front.
 
-| Colour | Meaning |
+| Icon | Meaning |
 | --- | --- |
-| Danger, with the agent icon | Something needs you, such as a coding agent waiting for an answer |
-| Warning, with the warning icon | The PC is slow |
-| Good, with the check icon | Something has finished |
+| Warning triangle | Something needs you, such as a coding agent waiting for an answer |
+| Clock | The PC is slow |
+| Check mark | Something has finished |
 
-In `monochrome` the colours are nearly the same, so look at the icon. Tap the banner to hide it. The same alert does not come back until the display restarts, but a new one does.
+Tap the banner to hide it. The same alert does not come back until the display restarts, but a new one does.
 
 An alert can wake the display during scheduled sleep. It goes back to sleep when the alert ends or the connection is lost. While the display is awake for an alert, tap the banner to hide it and let the display sleep again. "Finished" alerts never wake it.
 
@@ -55,14 +59,14 @@ An alert can wake the display during scheduled sleep. It goes back to sleep when
 
 The page has two views. The display remembers the last one used.
 
-- **Controls** (`MEDIA // CONTROL`) shows album artwork, title, artist, album, playback state, and progress. Previous, dynamic `PLAY`/`PAUSE`, and next commands are sent back to the Windows sender. Tap the upper part of the page, above the buttons, to open the lyrics view.
-- **Lyrics** (`MEDIA // LYRICS`) shows a smaller cover, title, artist, progress, the previous, current, and next line, and the audio spectrum. Tap the content to return to the controls.
+- **Controls** shows album artwork, title, artist, album, source, and progress. Previous, play/pause, and next commands are sent back to the Windows sender. Tap the upper part of the page, above the buttons, to open the lyrics view.
+- **Lyrics** shows a smaller cover, title, artist, progress, the previous, current, and next line, and the audio spectrum. Tap the content to return to the controls.
 
 The lyrics area shows one of these messages when there are no lines:
 
 | Message | Meaning |
 | --- | --- |
-| `Waiting for telemetry` | The display has started and has not received any data yet. |
+| `Waiting for the PC` | The display has started and has not received any data yet. |
 | `Enable lyrics in Sources` | **Synced lyrics** is off in the Windows app, or the app is older than 4.0.0. |
 | `No synced lyrics` | Lyrics are on, but there are none for this track. Appears about 9 seconds after the track changes, because the app may still be searching. |
 
@@ -70,7 +74,7 @@ The rest of the view keeps working. When the connection is lost, the current lin
 
 The spectrum appears only over USB. Its area stays empty over Wi-Fi, when **Audio spectrum** is off, and with reduced motion.
 
-With a colourful cover, the progress bar, cover frame, current line, and spectrum use a colour taken from the cover. The `monochrome` theme ignores it.
+With a colourful cover, Big type and Gauges use a colour taken from the cover for the progress and the current line. Levels fills the whole page with it.
 
 Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. Lyrics are romanized the same way. This is pronunciation-oriented romanization, not translation.
 
@@ -78,9 +82,9 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** theme, home layout, value smoothing, reduced motion, and brightness (`AUTO` or stepped `MANUAL 20%`/`40%`/`60%`/`80%`/`100%`)
+- **Display:** look, home layout, smooth values, reduced motion, and brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
-- **Device:** scheduled sleep, start/end times, active connection (`USB <mode>`, IP and Wi-Fi signal, or `RECONNECTING <mode>`), firmware version, and free heap (`KB // OTA READY`, or `KB // OTA OFF` in `usb_only` mode or when no telemetry token is configured)
+- **Device:** scheduled sleep, start/end times, active connection (`USB`, IP and Wi-Fi signal, or `Reconnecting`), firmware version, and free memory with the OTA state (`OTA on`, or `OTA off` in `usb_only` mode or when no telemetry token is configured)
 
 On-device changes persist across restarts. Choose **Display → Sync from CYD** in the Windows app to copy them to the PC.
 
@@ -134,6 +138,8 @@ While the display has no plugin content for the current connection, its replies 
 
 ### Capabilities and compatibility
 
+Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
+
 Firmware 5.0.0 adds `plugin_pages` to `capabilities` in `/status` and removes `extended_trends`. The app sends plugin messages only to a display that lists `plugin_pages`.
 
 - **5.0.0 app with older firmware:** the display gets no plugin messages. Everything else works as before.
@@ -146,7 +152,7 @@ Firmware 4.0.0 added three entries to `capabilities` in `/status`: `media_lyrics
 
 ## Fonts
 
-Roboto Condensed Regular/Bold arrays are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. Japanese text is romanized by the sender because the firmware font intentionally remains a compact Latin font.
+Barlow Condensed, Rubik and Archivo glyphs are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. Japanese text is romanized by the sender because the firmware font intentionally remains a compact Latin font.
 
 The source font and OFL license are in `assets/fonts`. To regenerate the firmware arrays, run the following from the root with Pillow installed.
 

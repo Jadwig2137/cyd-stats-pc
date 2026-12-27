@@ -3,12 +3,11 @@
 #include <stdint.h>
 #include <string.h>
 
-// The latest 32 sound levels as bar heights. Without new frames for 500 ms the
+// The latest 32 sound levels, 0..255. Without new frames for 500 ms the
 // bars sink to zero in eight steps.
 class SpectrumBars {
  public:
   static constexpr uint8_t kBars = 32;
-  static constexpr uint8_t kMaxHeight = 20;
 
   void receive(const uint8_t *levels, uint32_t now) {
     memcpy(levels_, levels, kBars);
@@ -21,7 +20,7 @@ class SpectrumBars {
     for (uint8_t &level : levels_) level = level > kFadeStep ? level - kFadeStep : 0;
   }
 
-  uint8_t height(uint8_t bar) const { return (levels_[bar] * kMaxHeight + 127) / 255; }
+  uint8_t level(uint8_t bar) const { return levels_[bar]; }
 
  private:
   static constexpr uint32_t kHoldMs = 500;

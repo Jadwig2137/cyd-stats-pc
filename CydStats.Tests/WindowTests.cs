@@ -32,6 +32,7 @@ public class WindowTests
                 Assert.Equal("COM9", synced.Connection.SerialPort);
                 Assert.Equal("draft", synced.Wifi.Ssid);
                 Assert.Equal("monochrome", synced.Display.Theme);
+                Assert.Equal("Levels", ((System.Windows.Controls.ComboBox)fields["display.theme"]).SelectedItem);
                 Assert.False(synced.Music.Lyrics);
                 Assert.True(synced.Music.Spectrum);
                 ((System.Windows.Controls.CheckBox)fields["music.lyrics"]).IsChecked = true;

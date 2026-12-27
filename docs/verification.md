@@ -1,5 +1,31 @@
 # Verification snapshot
 
+## 5.1.0 (2026-12-27)
+
+Verified on Windows, without a board and without starting the app window by hand:
+
+- Full C# suite: **753 passed**.
+- Python tests: **114 of 116 passed**. The other two need the `requests` package and the Japanese dictionary, which were not installed for this run. They do not cover the display.
+- Firmware host tests: **9 of 9 passed**. The new one, `looks`, draws 25 states in each of the three looks. After every change the partial update gave the same picture as a full redraw.
+- All screens were rendered on the PC by the firmware code and checked by eye.
+- Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
+  - RAM: 85,316 / 327,680 bytes (26.0%). The decoded cover takes another 25,088 bytes of heap.
+  - Application flash: 1,519,053 / 1,966,080 bytes (77.3%).
+  - `firmware.bin`: 1,525,632 bytes; SHA-256 `44C17307F84B64E3C40D8102FE39F7E5C3C0C420CBB6B1C4BA602CEDF3FE9BFD`.
+
+`publish.ps1` was not run.
+
+**PENDING** on a real board. None of these has a result yet:
+
+- [ ] Flicker: watch Home, Media and Lyrics in each look while readings and music change.
+- [ ] Drawing time: `average_render_ms` and `max_render_ms` in `/status`, in each look. An older version averaged 62 ms (see the note further down).
+- [ ] Colours, readability and viewing angle of each look, most of all the bright Levels.
+- [ ] Touch: every tab, playback button, settings section and row in each look, and the banner.
+- [ ] The cover: right colours, a new cover on each track, both sizes.
+- [ ] Heap: 30 minutes with music. `min_free_heap` stays stable and `serial_crc_errors` does not rise.
+- [ ] Starting and waking show a finished picture, without a flash of old or random pixels.
+- [ ] 5.1.0 app with 5.0.0 firmware, and 5.0.0 app with 5.1.0 firmware.
+
 ## 5.0.0 (2026-12-26)
 
 Verified on Windows, without a board and without starting the app window by hand:

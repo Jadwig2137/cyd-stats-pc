@@ -6,7 +6,7 @@ namespace CydStats.Tests;
 public class CoverColorTests
 {
     const int Side = 112;
-    static readonly ushort[] Surfaces = [0x0862, 0x10C4, 0x1926, 0x0841, 0x10A3, 0x1904];
+    static readonly ushort[] Surfaces = [0x0000, 0x0924, 0x19C6, 0x10A3];
 
     static byte[] Jpeg(Func<int, int, (int R, int G, int B)> pixel)
     {
@@ -79,9 +79,9 @@ public class CoverColorTests
     [Fact]
     public void ContrastFormulaMatchesDesignDocument()
     {
-        Assert.Equal(13.08, Contrast(0x373F, 0x0862), 2);
-        Assert.Equal(5.54, Contrast(0xFB2F, 0x1926), 2);
-        Assert.Equal(11.76, Contrast(0x3FB2, 0x1904), 2);
+        Assert.Equal(13.52, Contrast(0xFE29, 0x0000), 2);
+        Assert.Equal(7.08, Contrast(0xAE37, 0x19C6), 2);
+        Assert.Equal(7.77, Contrast(0x10A3, 0x6D5F), 2);
     }
 
     [Theory]
@@ -165,7 +165,7 @@ public class CoverColorTests
     [InlineData(0.6, 0.3)]
     [InlineData(0.4, 0.6)]
     [InlineData(0.4, 1)]
-    public void EveryHueIsReadableOnDarkThemes(double saturation, double value)
+    public void EveryHueIsReadableOnTheDisplay(double saturation, double value)
     {
         for (int hue = 0; hue < 360; hue += 5)
         {

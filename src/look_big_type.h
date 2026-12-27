@@ -1,0 +1,330 @@
+#pragma once
+
+#include "ui_state.h"
+
+// Black screen, very large white numbers, colour only for a warning or the cover.
+class BigTypeLook {
+ public:
+  static constexpr int kNavTop = 204, kSettingsTop = 35;
+
+  static void draw(Canvas &c, const UiState &s) {
+    c.rect(0, 0, 320, 240, kBlack);
+    if (s.screen == Screen::Home) home(c, s);
+    else if (s.screen == Screen::Plugins) plugins(c, s);
+    else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
+    else settings(c, s);
+    s.banner ? banner(c, *s.banner) : nav(c, s.screen);
+  }
+
+  static int settingHeight(int count) { return (kNavTop - 1 - kSettingsTop) / count; }
+
+ private:
+  static constexpr uint16_t kBlack = rgb(0x000000), kWhite = rgb(0xFFFFFF), kGrey = rgb(0xA3A3A3), kLine = rgb(0x3A3A3A);
+  static constexpr uint16_t kRed = rgb(0xFF5A40), kYellow = rgb(0xFFC64F), kGreen = rgb(0x8FE0A8);
+
+  static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kYellow; }
+
+  static void nav(Canvas &c, Screen active) {
+    static const char *names[] = {"Home", "Plugins", "Media", "Settings"};
+    c.rect(0, kNavTop, 320, 1, kLine);
+    for (int i = 0; i < 4; i++) {
+      const bool on = i == (int)active;
+      if (on) c.rect(i * 80 + 12, kNavTop, 56, 3, kWhite);
+      c.text(i * 80, 215, 80, on ? kBarlow17 : kBarlow16, on ? kWhite : kGrey, names[i], Align::Center);
+    }
+  }
+
+  static void banner(Canvas &c, const PluginAlert &alert) {
+    const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kGreen : alert.level == PluginAlertLevel::Slow ? kYellow : kWhite;
+    c.rect(0, kNavTop, 320, 36, fill);
+    c.icon(alertIcon(alert.level), 12, 212, 20, kBlack);
+    c.text(40, alert.detail[0] ? 207 : 214, 272, kBarlow17, kBlack, alert.title);
+    if (alert.detail[0]) c.text(40, 224, 272, kBarlow13, kBlack, alert.detail);
+  }
+
+  static void linkMark(Canvas &c, const UiState &s) {
+    const char *text = s.linkText();
+    const int width = Canvas::textWidth(kBarlow13, text);
+    c.text(308 - width, 10, width, kBarlow13, s.link == Link::Live ? kGrey : kYellow, text);
+    c.roundRect(308 - width - 11, 14, 6, 6, 3, s.link == Link::Live ? kWhite : kYellow);
+  }
+
+  static void strip(Canvas &c, const UiState &s) {
+    if (s.offline()) {
+      char text[48];
+      snprintf(text, sizeof(text), "No data for %lu s", (unsigned long)s.offlineSeconds);
+      c.rect(0, 0, 320, 31, kRed);
+      c.icon(Icon::Warning, 12, 5, 20, kBlack);
+      c.text(38, 7, 200, kBarlow17, kBlack, text);
+      c.text(248, 7, 60, kBarlow17, kBlack, s.clock, Align::Right);
+      return;
+    }
+    c.rect(0, 30, 320, 1, kLine);
+    c.text(12, 7, 50, kBarlow17, kWhite, s.clock);
+    linkMark(c, s);
+    int x = 60;
+    if (s.weather) {
+      char text[64];
+      snprintf(text, sizeof(text), "%s %s", (const char *)weatherTemperature(s, true), s.weatherText);
+      int width = Canvas::textWidth(kBarlow13, text);
+      if (width > 112) width = 112;
+      c.text(x, 10, width, kBarlow13, kGrey, text);
+      x += width + 14;
+    }
+    if (s.title[0]) c.text(x, 10, 250 - x, kBarlow13, kGrey, s.title);
+  }
+
+  // One of the two large readings: name and temperature, number, bar.
+  static void half(Canvas &c, const UiState &s, int x, const char *name, float value, float temperature, bool warning) {
+    const int y = 31, height = 114;
+    const uint16_t strong = warning ? kBlack : s.offline() ? kGrey : kWhite, weak = warning ? kBlack : kGrey;
+    if (warning) c.rect(x, y, 160, height, kRed);
+    c.text(x + 12, y + 7, 84, kBarlow17, weak, name);
+    if (!isnan(temperature)) c.text(x + 88, y + 7, 60, kBarlow17, strong, celsius(temperature), Align::Right);
+    c.text(x + 10, y + 20, 136, kBarlow80, strong, number(value));
+    if (!isnan(value)) c.text(x + 118, y + height - 38, 30, kBarlow22, weak, "%", Align::Right);
+    bar(c, x + 12, y + height - 9, 136, value, strong, warning ? rgb(0xA83221) : kLine);
+  }
+
+  // The performance layout shows four of these.
+  static void quarter(Canvas &c, int x, int y, const char *name, float value, const char *detail, bool warning) {
+    const uint16_t strong = warning ? kBlack : kWhite, weak = warning ? kBlack : kGrey;
+    if (warning) c.rect(x, y, 160, 57, kRed);
+    c.text(x + 12, y + 6, 70, kBarlow17, weak, name);
+    c.text(x + 12, y + 27, 60, kBarlow13, strong, detail);
+    c.text(x + 60, y + 3, 72, kBarlow44, strong, number(value), Align::Right);
+    if (!isnan(value)) c.text(x + 134, y + 21, 14, kBarlow17, weak, "%", Align::Right);
+    bar(c, x + 12, y + 47, 136, value, strong, warning ? rgb(0xA83221) : kLine);
+  }
+
+  static void bar(Canvas &c, int x, int y, int width, float value, uint16_t color, uint16_t track) {
+    const int fill = width * percent(value) / 100;
+    c.rect(x + fill, y, width - fill, 4, track);
+    c.rect(x, y, fill, 4, color);
+  }
+
+  // One of four small readings under them.
+  static void cell(Canvas &c, const UiState &s, int column, const char *name, const char *value, const char *detail, bool warning = false) {
+    const int x = 12 + column * 77;
+    if (warning) c.rect(x - 7, 146, 77, 57, kRed);
+    c.text(x, 150, 68, kBarlow13, warning ? kBlack : kGrey, name);
+    c.text(x, 163, 68, kBarlow22, warning ? kBlack : s.offline() ? kGrey : kWhite, value);
+    c.text(x, 187, 70, kBarlow13, warning ? kBlack : kGrey, detail);
+  }
+
+  static void home(Canvas &c, const UiState &s) {
+    if (s.link == Link::Waiting) return waiting(c, s);
+    const char *gpuName = s.gpuHot ? "GPU hot" : s.gpuAlert ? "GPU high" : "GPU", *cpuName = s.cpuAlert ? "CPU high" : "CPU";
+    char up[32], write[32];
+    snprintf(up, sizeof(up), "up %s", (const char *)rate(s.up));
+    snprintf(write, sizeof(write), "write %s", (const char *)rate(s.write));
+    if (s.layout == Layout::Media && !s.offline()) {
+      track(c, s);
+      c.rect(0, 145, 320, 1, kLine);
+      cell(c, s, 0, cpuName, percentText(s.cpu), celsius(s.cpuTemp), s.cpuAlert);
+      cell(c, s, 1, gpuName, percentText(s.gpu), celsius(s.gpuTemp), s.gpuWarning());
+      cell(c, s, 2, "VRAM", percentText(s.vram()), memoryPair(s.vramUsed, s.vramTotal));
+      cell(c, s, 3, s.memoryAlert ? "RAM high" : "RAM", percentText(s.memory), memoryPair(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+      return;
+    }
+    if (s.layout == Layout::Performance && !s.offline()) {
+      quarter(c, 0, 31, cpuName, s.cpu, celsius(s.cpuTemp), s.cpuAlert);
+      quarter(c, 160, 31, gpuName, s.gpu, celsius(s.gpuTemp), s.gpuWarning());
+      quarter(c, 0, 88, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), false);
+      quarter(c, 160, 88, s.memoryAlert ? "RAM high" : "RAM", s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+      c.rect(0, 88, 320, 1, kLine);
+      cell(c, s, 0, "Download", rate(s.down), "per second");
+      cell(c, s, 1, "Upload", rate(s.up), "per second");
+      cell(c, s, 2, "Disk read", rate(s.read), "per second");
+      cell(c, s, 3, "Disk write", rate(s.write), "per second");
+    } else {
+      half(c, s, 0, cpuName, s.cpu, s.cpuTemp, s.cpuAlert);
+      half(c, s, 160, gpuName, s.gpu, s.gpuTemp, s.gpuWarning());
+      if (s.offline()) {
+        c.text(12, 154, 296, kBarlow17, kWhite, "Check CYD Stats and the USB or Wi-Fi link");
+        char text[80];
+        snprintf(text, sizeof(text), "Last data from %s", s.sender);
+        c.text(12, 178, 296, kBarlow16, kGrey, text);
+      } else {
+        cell(c, s, 0, "VRAM", percentText(s.vram()), memoryPair(s.vramUsed, s.vramTotal));
+        cell(c, s, 1, s.memoryAlert ? "RAM high" : "RAM", percentText(s.memory), memoryPair(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+        cell(c, s, 2, "Net", rate(s.down), up);
+        cell(c, s, 3, "Disk", rate(s.read), write);
+      }
+    }
+    strip(c, s);
+    if (!s.cpuAlert && !s.gpuWarning()) c.rect(160, 31, 1, 114, kLine);
+    c.rect(0, 145, 320, 1, kLine);
+  }
+
+  static void waiting(Canvas &c, const UiState &s) {
+    strip(c, s);
+    c.text(12, 48, 296, kBarlow30, kWhite, "Waiting for the PC");
+    c.text(12, 90, 296, kBarlow17, kWhite, "Start CydStats.exe on the PC");
+    c.rect(0, 124, 320, 1, kLine);
+    c.text(12, 137, 296, kBarlow16, kGrey, s.wifiText);
+    c.text(12, 161, 296, kBarlow16, kGrey, s.usbText);
+  }
+
+  static void cover(Canvas &c, const UiState &s, int x, int y, bool halved) {
+    const int size = halved ? 56 : 112;
+    if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved);
+    else {
+      c.rect(x, y, size, size, rgb(0x1C1C1C));
+      c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kGrey);
+    }
+    if (!halved) return;
+    const uint16_t frame = s.playing ? accent(s) : kLine;
+    c.rect(x, y, size, 1, frame);
+    c.rect(x, y + size - 1, size, 1, frame);
+    c.rect(x, y, 1, size, frame);
+    c.rect(x + size - 1, y, 1, size, frame);
+  }
+
+  static void progress(Canvas &c, const UiState &s, int x, int y, int width) {
+    const int fill = s.progress(width);
+    c.rect(x + fill, y, width - fill, 4, kLine);
+    c.rect(x, y, fill, 4, accent(s));
+  }
+
+  // The upper part of Media, also used by the Media layout of Home.
+  static void track(Canvas &c, const UiState &s) {
+    cover(c, s, 12, 10, false);
+    c.text(136, 12, 110, kBarlow13, s.link == Link::Live ? kGrey : kYellow, s.mediaNote());
+    c.text(250, 9, 58, kBarlow17, kWhite, s.clock, Align::Right);
+    if (c.touches(24, 60)) {
+      const WrappedText title(s.title[0] ? s.title : "Nothing playing", 172, kBarlow30, kBarlow22);
+      // A long title in the large font would take two tall lines, so it always wraps in the small one.
+      if (!title.second[0]) c.text(136, 35, 172, *title.font, kWhite, title.first);
+      else {
+        const WrappedText small(s.title, 172, kBarlow22, kBarlow22);
+        c.text(136, 30, 172, kBarlow22, kWhite, small.first);
+        c.text(136, 53, 172, kBarlow22, kWhite, small.second);
+      }
+    }
+    c.text(136, 80, 172, kBarlow17, kWhite, s.title[0] ? s.artist : "Play something on the PC");
+    c.text(136, 100, 172, kBarlow13, kGrey, s.album);
+    progress(c, s, 12, 127, 208);
+    char times[52];
+    snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
+    c.text(228, 122, 80, kBarlow13, kGrey, times, Align::Right);
+  }
+
+  static void media(Canvas &c, const UiState &s) {
+    track(c, s);
+    c.text(238, 100, 70, kBarlow16, accent(s), "Lyrics", Align::Right);
+    c.icon(Icon::Previous, 39, 158, 28, kWhite);
+    c.icon(s.playing ? Icon::Pause : Icon::Play, 146, 158, 28, kWhite);
+    c.icon(Icon::Next, 253, 158, 28, kWhite);
+  }
+
+  static void lyrics(Canvas &c, const UiState &s) {
+    cover(c, s, 12, 8, true);
+    c.text(78, 8, 230, kBarlow22, kWhite, s.title[0] ? s.title : "Nothing playing");
+    c.text(78, 32, 230, kBarlow16, kGrey, s.title[0] ? s.artist : "Play something on the PC");
+    progress(c, s, 78, 58, 150);
+    char times[52];
+    snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
+    const bool isLive = s.link == Link::Live;
+    c.text(232, 53, 76, kBarlow13, isLive ? kGrey : kYellow, isLive ? times : s.linkText(), Align::Right);
+    c.text(12, 74, 296, kBarlow16, kGrey, s.previousLine);
+    if (c.touches(90, 68)) {
+      const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
+      const uint16_t color = s.lyricsMessage ? kGrey : accent(s);
+      const int step = line.font->size;
+      if (line.second[0]) {
+        c.text(12, 124 - step, 296, *line.font, color, line.first);
+        c.text(12, 125, 296, *line.font, color, line.second);
+      } else c.text(12, 124 - step / 2, 296, *line.font, color, line.first);
+    }
+    c.text(12, 159, 296, kBarlow16, kGrey, s.nextLine);
+    for (int i = 0; i < 32; i++) {
+      const int height = (s.spectrum[i] * 22 + 127) / 255;
+      c.rect(12 + i * 298 / 32, 202 - height, 7, height, kWhite);
+    }
+  }
+
+  static uint16_t role(PluginColor color) {
+    switch (color) {
+      case PluginColor::Good: return kGreen;
+      case PluginColor::Warning: return kYellow;
+      case PluginColor::Danger: return kRed;
+      case PluginColor::Muted: return kGrey;
+      default: return kWhite;
+    }
+  }
+
+  static void plugins(Canvas &c, const UiState &s) {
+    if (!s.page) {
+      c.text(12, 10, 200, kBarlow17, kWhite, "Plugins");
+      c.rect(0, 34, 320, 1, kLine);
+      c.text(12, 96, 296, kBarlow22, kGrey, s.pluginMessage, Align::Center);
+      return;
+    }
+    const PluginPage &page = *s.page;
+    char place[16];
+    snprintf(place, sizeof(place), "%u of %u", page.position, page.count);
+    c.text(12, 10, s.offline() ? 170 : 230, kBarlow17, kWhite, page.title);
+    c.text(218, 12, 90, kBarlow13, s.offline() ? kYellow : kGrey, s.offline() ? "Offline" : place, Align::Right);
+    c.rect(0, 34, 320, 1, kLine);
+    const RowPlaces places(page, 38, 164, 54);
+    for (int i = 0; i < page.rowCount; i++) {
+      row(c, page.rows[i], places.y[i], places.height[i]);
+      if (i + 1 < page.rowCount && places.height[i] >= 30 && page.rows[i].type == PluginRowType::Pair) c.rect(12, places.y[i] + places.height[i] - 1, 296, 1, kLine);
+    }
+  }
+
+  static void row(Canvas &c, const PluginRow &row, int y, int height) {
+    if (!c.touches(y, height)) return;
+    const uint16_t color = role(row.color);
+    const bool large = height >= 40;
+    int x = 12, width = 296;
+    if (hasIcon(row.icon)) {
+      const int size = large ? 20 : 14;
+      c.icon(pluginIcon(row.icon), x, y + (height - size) / 2, size, color);
+      x += size + 8;
+      width -= size + 8;
+    }
+    const int middle = y + height / 2;
+    switch (row.type) {
+      case PluginRowType::Text: c.text(x, middle - 8, width, kBarlow16, color, row.text()); break;
+      case PluginRowType::Number:
+        c.text(x, middle - 8, width / 2, kBarlow16, kGrey, row.label());
+        c.text(x + width / 2, middle - 15, width / 2, kBarlow30, color, row.value(), Align::Right);
+        break;
+      case PluginRowType::Progress:
+        c.text(x, middle - 13, width - 50, kBarlow16, kWhite, row.label());
+        c.text(x + width - 46, middle - 13, 46, kBarlow17, color, percentText(row.percent), Align::Right);
+        bar(c, x, middle + 7, width, row.percent, color, kLine);
+        break;
+      case PluginRowType::Pair: {
+        const Font &value = kBarlow17;
+        int right = Canvas::textWidth(value, row.value());
+        if (right > width * 3 / 5) right = width * 3 / 5;
+        c.text(x, middle - (large ? 11 : 8), width - right - 8, large ? kBarlow22 : kBarlow16, kWhite, row.label());
+        c.text(x + width - right, middle - 8, right, value, color, row.value());
+        break;
+      }
+      case PluginRowType::Chart: drawChart(c, row, x, y + 2, width, height - 4, color); break;
+      case PluginRowType::Divider: c.rect(x, middle, width, 1, kLine); break;
+    }
+  }
+
+  static void settings(Canvas &c, const UiState &s) {
+    static const char *names[] = {"Display", "Alerts", "Device"};
+    for (int i = 0; i < 3; i++) c.text(12 + i * 78, 9, 72, kBarlow17, i == s.section ? kWhite : kGrey, names[i]);
+    c.rect(12 + s.section * 78, 31, Canvas::textWidth(kBarlow17, names[s.section]), 3, kWhite);
+    c.text(250, 9, 58, kBarlow17, kGrey, s.clock, Align::Right);
+    c.rect(0, 34, 320, 1, kLine);
+    if (!s.settingCount) return;
+    const int height = settingHeight(s.settingCount);
+    for (int i = 0; i < s.settingCount; i++) {
+      const Setting &setting = s.settings[i];
+      const int y = kSettingsTop + i * height, text = y + height / 2 - 8;
+      const bool info = setting.kind == SettingKind::Info, off = setting.kind == SettingKind::Toggle && !setting.on;
+      c.text(12, text, 130, kBarlow16, info ? kGrey : kWhite, setting.label);
+      c.text(130, text, 178, kBarlow17, info || off ? kGrey : kWhite, setting.value, Align::Right);
+      if (i + 1 < s.settingCount) c.rect(12, y + height - 1, 296, 1, kLine);
+    }
+  }
+};

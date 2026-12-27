@@ -1,0 +1,262 @@
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "looks.h"
+#include "tile_painter.h"
+
+#define CHECK(condition) \
+  do { \
+    if (!(condition)) { \
+      fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #condition); \
+      exit(1); \
+    } \
+  } while (0)
+
+typedef std::vector<uint16_t> Panel;
+static Canvas canvas;
+static uint16_t art[UiState::kCoverSize * UiState::kCoverSize];
+static PluginPageState pluginState;
+static PluginPage pairs, mixed, crowded, unknown;
+static PluginAlert needsYou, finished;
+
+static uint32_t paint(TilePainter &painter, const UiState &s, Panel &panel, int top = 0) {
+  return painter.paint(canvas, [&](Canvas &c) { drawScreen(c, s); },
+    [&](int x, int y, int width, int height, const uint16_t *pixels) {
+      CHECK(x >= 0 && y >= 0 && x + width <= 320 && y + height <= 240);
+      for (int j = 0; j < height; j++) memcpy(&panel[(y + j) * 320 + x], pixels + j * 320, width * 2);
+    }, top);
+}
+
+static Panel whole(const UiState &s) {
+  TilePainter painter;
+  Panel panel(320 * 240, 0xF81F);
+  CHECK(paint(painter, s, panel) == 320 * 240);
+  return panel;
+}
+
+static PluginPage pageFrom(const char *title, const char *rows) {
+  std::string body = std::string("{\"version\":2,\"page\":{\"id\":\"test\",\"title\":\"") + title +
+    "\",\"position\":1,\"count\":3,\"rows\":[" + rows + "]},\"alert\":null}";
+  CHECK(pluginState.receive(body.data(), body.size(), true));
+  return pluginState.snapshot().page;
+}
+
+static PluginAlert alertOf(PluginAlertLevel level, const char *title, const char *detail) {
+  PluginAlert alert{};
+  alert.present = true;
+  alert.level = level;
+  strcpy(alert.title, title);
+  strcpy(alert.detail, detail);
+  return alert;
+}
+
+static void prepare() {
+  for (int y = 0; y < 112; y++) for (int x = 0; x < 112; x++) {
+    const int dx = x - 60, dy = y - 50;
+    art[y * 112 + x] = dx * dx + dy * dy < 900 ? rgb(0xFFC64F) : mix(rgb(0x7A2E5D), rgb(0x1B2B52), y * 32 / 112);
+  }
+  pluginState.startSession();
+  pairs = pageFrom("Claude Code",
+    "{\"type\":\"pair\",\"label\":\"cyd-stats-pc\",\"value\":\"Needs you\",\"icon\":\"agent\",\"color\":\"warning\"},"
+    "{\"type\":\"pair\",\"label\":\"api\",\"value\":\"Working, 4 min\",\"icon\":\"clock\"},"
+    "{\"type\":\"pair\",\"label\":\"website\",\"value\":\"Finished\",\"icon\":\"check\",\"color\":\"good\"}");
+  mixed = pageFrom("Build server",
+    "{\"type\":\"number\",\"label\":\"Queue\",\"value\":\"12\",\"color\":\"danger\"},"
+    "{\"type\":\"progress\",\"label\":\"Tests\",\"value\":64,\"icon\":\"cpu\"},"
+    "{\"type\":\"divider\"},"
+    "{\"type\":\"chart\",\"values\":[10,40,30,80,60,90,20,50],\"color\":\"good\"},"
+    "{\"type\":\"text\",\"text\":\"Last build 4 minutes ago\",\"color\":\"muted\"}");
+  crowded = pageFrom("A page with eight rows and quite a long title",
+    "{\"type\":\"text\",\"text\":\"Text\"},{\"type\":\"pair\",\"label\":\"A long label that needs cutting\",\"value\":\"A long value that needs cutting too\",\"icon\":\"gpu\"},"
+    "{\"type\":\"text\",\"text\":\"Text\",\"color\":\"good\"},{\"type\":\"text\",\"text\":\"Text\",\"color\":\"danger\",\"icon\":\"music\"},"
+    "{\"type\":\"text\",\"text\":\"Text\"},{\"type\":\"pair\",\"label\":\"Memory\",\"value\":\"12 G\",\"icon\":\"memory\"},"
+    "{\"type\":\"text\",\"text\":\"Text\"},{\"type\":\"divider\"}");
+  unknown = pageFrom("From a newer app", "{\"type\":\"future\"}");
+  CHECK(unknown.present && !unknown.rowCount);
+  needsYou = alertOf(PluginAlertLevel::NeedsYou, "Claude needs you", "cyd-stats-pc: permission to run a command");
+  finished = alertOf(PluginAlertLevel::Finished, "Claude finished", "");
+}
+
+static UiState live(Look look) {
+  UiState s;
+  s.look = look;
+  s.link = Link::Live;
+  s.usb = true;
+  strcpy(s.clock, "14:32");
+  strcpy(s.wifiText, "Wi-Fi: 192.168.100.123");
+  strcpy(s.usbText, "USB: waiting for data");
+  strcpy(s.sender, "DESKTOP-PC");
+  s.cpu = 34; s.cpuTemp = 61; s.gpu = 78; s.gpuTemp = 67; s.memory = 58;
+  s.memoryUsed = 19864223744ull; s.memoryTotal = 34276900864ull;
+  s.vramUsed = 6657199308ull; s.vramTotal = 12884901888ull;
+  s.down = 4.2f * 1048576; s.up = 310 * 1024; s.read = 18 * 1048576; s.write = 2.4f * 1048576;
+  s.weather = true; s.temperature = 21.4f; s.weatherCode = 2; s.weatherText = "Partly cloudy";
+  s.title = "Midnight City"; s.artist = "M83"; s.album = "Hurry Up, We're Dreaming"; s.source = "Spotify";
+  s.playing = true; s.position = 102; s.duration = 244;
+  s.accent = rgb(0xFFC64F); s.cover = art;
+  s.previousLine = "Waiting in the car"; s.currentLine = "Waiting for a ride in the dark"; s.nextLine = "The night city grows";
+  for (int i = 0; i < 32; i++) s.spectrum[i] = (uint8_t)(60 + (i * 73) % 190);
+  return s;
+}
+
+static void addSettings(UiState &s, int section) {
+  static const Setting rows[3][6] = {
+    {{"Look", "Big type", SettingKind::Choice, false}, {"Home layout", "Balanced", SettingKind::Choice, false},
+     {"Smooth values", "On", SettingKind::Toggle, true}, {"Reduced motion", "Off", SettingKind::Toggle, false},
+     {"Brightness", "100%", SettingKind::Choice, false}},
+    {{"Alerts", "On", SettingKind::Toggle, true}, {"CPU above", "90%", SettingKind::Choice, false},
+     {"GPU above", "90%", SettingKind::Choice, false}, {"RAM above", "90%", SettingKind::Choice, false},
+     {"GPU hotter than", "85 \xC2\xB0" "C", SettingKind::Choice, false}},
+    {{"Connection", "USB", SettingKind::Info, false}, {"PC", "DESKTOP-WITH-A-LONG-NAME", SettingKind::Info, false},
+     {"Address", "192.168.100.123", SettingKind::Info, false}, {"Firmware", "5.1.0", SettingKind::Info, false},
+     {"Free memory", "214 KB", SettingKind::Info, false}, {"Drawing", "18 ms, 9% sent", SettingKind::Info, false}}};
+  s.screen = Screen::Settings;
+  s.section = section;
+  s.settingCount = section == 2 ? 6 : 5;
+  for (int i = 0; i < s.settingCount; i++) s.settings[i] = rows[section][i];
+}
+
+struct Shot { const char *name; std::function<void(UiState &)> change; };
+static const std::vector<Shot> shots = {
+  {"home", [](UiState &) {}},
+  {"home_warning", [](UiState &s) { s.gpu = 97; s.gpuTemp = 88; s.gpuHot = true; s.memory = 93; s.memoryAlert = true; s.banner = &needsYou; }},
+  {"home_performance", [](UiState &s) { s.layout = Layout::Performance; s.cpu = 100; s.cpuAlert = true; }},
+  {"home_media", [](UiState &s) { s.layout = Layout::Media; }},
+  {"home_performance_banner", [](UiState &s) { s.layout = Layout::Performance; s.banner = &finished; }},
+  {"home_media_banner", [](UiState &s) { s.layout = Layout::Media; s.memoryAlert = true; s.banner = &needsYou; }},
+  {"home_waiting", [](UiState &s) { UiState empty; empty.look = s.look; strcpy(empty.wifiText, s.wifiText); strcpy(empty.usbText, s.usbText); s = empty; }},
+  {"home_offline", [](UiState &s) { s.link = Link::Offline; s.offlineSeconds = 34; }},
+  {"home_unknown", [](UiState &s) { s.cpuTemp = s.gpu = s.gpuTemp = s.down = s.up = s.read = s.write = NAN; s.vramTotal = 0; s.weather = false; s.title = ""; s.cpu = 100; s.memory = 0; s.usb = false; }},
+  {"media", [](UiState &s) { s.screen = Screen::Media; }},
+  {"media_long", [](UiState &s) { s.screen = Screen::Media; s.title = "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84 and a very long title that goes on"; s.cover = nullptr; s.playing = false; s.paused = true; s.duration = NAN; s.accent = 0; }},
+  {"media_banner", [](UiState &s) { s.screen = Screen::Media; s.link = Link::Offline; s.banner = &needsYou; }},
+  {"lyrics_banner", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.link = Link::Offline; s.banner = &finished; }},
+  {"lyrics", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; }},
+  {"lyrics_long", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.currentLine = "And this is a line of lyrics that is long enough to need two whole lines, or even more"; s.accent = rgb(0x7FC8FF); }},
+  {"lyrics_message", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.lyricsMessage = true; s.previousLine = s.nextLine = ""; s.currentLine = "No lyrics for this track"; }},
+  {"plugins", [](UiState &s) { s.screen = Screen::Plugins; s.page = &pairs; }},
+  {"plugins_mixed", [](UiState &s) { s.screen = Screen::Plugins; s.page = &mixed; }},
+  {"plugins_crowded", [](UiState &s) { s.screen = Screen::Plugins; s.page = &crowded; }},
+  {"plugins_unknown", [](UiState &s) { s.screen = Screen::Plugins; s.page = &unknown; s.link = Link::Offline; }},
+  {"plugins_message", [](UiState &s) { s.screen = Screen::Plugins; s.pluginMessage = "Turn on a plugin in the app"; }},
+  {"settings", [](UiState &s) { addSettings(s, 0); }},
+  {"settings_banner", [](UiState &s) { addSettings(s, 1); s.banner = &finished; }},
+  {"settings_alerts", [](UiState &s) { addSettings(s, 1); }},
+  {"settings_device", [](UiState &s) { addSettings(s, 2); }},
+};
+static const Look looks[] = {Look::BigType, Look::Gauges, Look::Levels};
+static const char *lookNames[] = {"big_type", "gauges", "levels"};
+
+static void save(const std::string &path, const Panel &panel) {
+  FILE *file = fopen(path.c_str(), "wb");
+  CHECK(file);
+  fprintf(file, "P6 320 240 255\n");
+  for (uint16_t p : panel) {
+    const uint8_t color[] = {(uint8_t)((p >> 11) * 255 / 31), (uint8_t)((p >> 5 & 63) * 255 / 63), (uint8_t)((p & 31) * 255 / 31)};
+    fwrite(color, 1, 3, file);
+  }
+  fclose(file);
+}
+
+// The panel must always end up the same as after a full redraw, whatever it showed before.
+static void checkTransitions() {
+  TilePainter painter;
+  Panel panel(320 * 240, 0);
+  for (size_t step = 0; step < shots.size() * 9; step++) {
+    UiState s = live(looks[step / 5 % 3]);
+    shots[step * 7 % shots.size()].change(s);
+    paint(painter, s, panel);
+    CHECK(panel == whole(s));
+    CHECK(paint(painter, s, panel) == 0);
+  }
+  painter.forget();
+  CHECK(paint(painter, live(Look::Gauges), panel) == 320 * 240);
+}
+
+static void checkSmallUpdates() {
+  for (Look look : looks) {
+    UiState s = live(look);
+    TilePainter painter;
+    Panel panel(320 * 240, 0);
+    paint(painter, s, panel);
+    s.cpu = 35;
+    uint32_t sent = paint(painter, s, panel);
+    CHECK(sent > 0 && sent < 320 * 240 / 8);
+    CHECK(panel == whole(s));
+
+    s.screen = Screen::Media;
+    s.lyricsView = true;
+    paint(painter, s, panel);
+    for (uint8_t &bar : s.spectrum) bar = 255 - bar;
+    paint(painter, s, panel, spectrumTop(look));
+    CHECK(panel == whole(s));
+    for (uint8_t &bar : s.spectrum) bar = 255;
+    paint(painter, s, panel, spectrumTop(look));
+    CHECK(panel == whole(s));
+  }
+}
+
+static bool is(TouchAction action, TouchKind kind, int index = 0) { return action.kind == kind && action.index == index; }
+
+static void checkTouch() {
+  for (Look look : looks) {
+    UiState s = live(look);
+    const bool levels = look == Look::Levels;
+    for (int i = 0; i < 4; i++) CHECK(is(levels ? touchAction(s, 20, 53 + i * 46) : touchAction(s, 40 + i * 80, 222), TouchKind::Page, i));
+    CHECK(touchAction(s, 200, 100).kind == TouchKind::None);
+    s.banner = &needsYou;
+    CHECK(is(touchAction(s, 200, 222), TouchKind::Banner));
+    if (levels) CHECK(is(touchAction(s, 20, 120), TouchKind::Page, 1));
+    s.banner = nullptr;
+
+    s.screen = Screen::Media;
+    CHECK(is(touchAction(s, 200, 60), TouchKind::Lyrics));
+    CHECK(is(touchAction(s, levels ? 82 : 53, 175), TouchKind::Previous));
+    CHECK(is(touchAction(s, levels ? 150 : 160, 175), TouchKind::PlayPause));
+    CHECK(is(touchAction(s, levels ? 218 : 267, 175), TouchKind::Next));
+    s.lyricsView = true;
+    CHECK(is(touchAction(s, 160, 175), TouchKind::Lyrics));
+
+    addSettings(s, 0);
+    for (int i = 0; i < 3; i++) CHECK(is(touchAction(s, levels ? 93 + i * 91 : look == Look::Gauges ? 59 + i * 101 : 30 + i * 78, 18), TouchKind::Section, i));
+    const int top = levels ? 38 : look == Look::Gauges ? 40 : 35;
+    const int height = levels ? 40 : look == Look::Gauges ? 32 : 33;
+    for (int i = 0; i < 5; i++) CHECK(is(touchAction(s, 200, top + height / 2 + i * height), TouchKind::Setting, i));
+    for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x += 5) {
+      const TouchAction action = touchAction(s, x, y);
+      CHECK(action.kind != TouchKind::Setting || action.index < s.settingCount);
+      CHECK(action.kind != TouchKind::Section || action.index < 3);
+      CHECK(action.kind != TouchKind::Page || action.index < 4);
+    }
+  }
+}
+
+static void checkText() {
+  CHECK(!strcmp(rate(NAN), "--") && !strcmp(rate(310 * 1024), "310 K") && !strcmp(rate(4.2f * 1048576), "4.2 M"));
+  CHECK(!strcmp(rate(1023 * 1024), "1.0 M") && !strcmp(rate(0), "0 K") && !strcmp(rate(-5), "0 K"));
+  CHECK(!strcmp(memoryPair(19864223744ull, 34276900864ull), "18.5 of 32 G"));
+  CHECK(!strcmp(timeText(3725), "62:05") && !strcmp(timeText(NAN), "--:--"));
+  CHECK(!strcmp(number(-0.2f), "0") && !strcmp(percentText(NAN), "--"));
+  CHECK(Canvas::textWidth(kBarlow80, "11") == Canvas::textWidth(kBarlow80, "88"));
+  CHECK(Canvas::textWidth(kRubik15, "\xC5") > 0);  // A cut character must not read past the end.
+}
+
+int main(int count, char **arguments) {
+  prepare();
+  checkText();
+  checkTransitions();
+  checkSmallUpdates();
+  checkTouch();
+  for (int look = 0; count > 1 && look < 3; look++) {
+    for (const Shot &shot : shots) {
+      UiState s = live(looks[look]);
+      shot.change(s);
+      save(std::string(arguments[1]) + "/" + lookNames[look] + "-" + shot.name + ".ppm", whole(s));
+    }
+  }
+  puts("looks_test passed");
+}

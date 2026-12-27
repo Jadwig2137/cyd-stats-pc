@@ -1,0 +1,224 @@
+#pragma once
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include "canvas.h"
+#include "lyrics_window.h"
+#include "plugin_page.h"
+
+enum class Look : uint8_t { BigType, Gauges, Levels };       // The order is saved on the device.
+enum class Layout : uint8_t { Balanced, Performance, Media };  // So is this one.
+enum class Screen : uint8_t { Home, Plugins, Media, Settings };
+enum class Link : uint8_t { Waiting, Live, Offline };
+enum class SettingKind : uint8_t { Choice, Toggle, Info };
+
+struct Setting {
+  const char *label;
+  char value[48];
+  SettingKind kind;
+  bool on;
+};
+
+// Everything a screen shows. Numbers that are not known are NAN, texts are never null.
+struct UiState {
+  static constexpr int kCoverSize = 112, kMaxSettings = 6;
+
+  Look look = Look::BigType;
+  Layout layout = Layout::Balanced;
+  Screen screen = Screen::Home;
+
+  Link link = Link::Waiting;
+  bool usb = false;
+  uint32_t offlineSeconds = 0;
+  char clock[8] = "";
+  char wifiText[48] = "", usbText[32] = "", sender[48] = "";
+
+  float cpu = NAN, cpuTemp = NAN, gpu = NAN, gpuTemp = NAN, memory = NAN;
+  uint64_t memoryUsed = 0, memoryTotal = 0, vramUsed = 0, vramTotal = 0;
+  float down = NAN, up = NAN, read = NAN, write = NAN;
+  bool cpuAlert = false, gpuAlert = false, gpuHot = false, memoryAlert = false;
+
+  bool weather = false, day = true, fahrenheit = false;
+  float temperature = NAN;
+  int weatherCode = -1;
+  const char *weatherText = "";
+
+  const char *title = "", *artist = "", *album = "", *source = "";
+  bool playing = false, paused = false;
+  float position = NAN, duration = NAN;
+  uint16_t accent = 0;              // Taken from the cover, 0 = none.
+  const uint16_t *cover = nullptr;  // kCoverSize squared, null = none.
+
+  bool lyricsView = false, lyricsMessage = false;
+  const char *previousLine = "", *currentLine = "", *nextLine = "";
+  uint8_t spectrum[32] = {};  // 0..255
+
+  const PluginPage *page = nullptr;     // Null = no page, pluginMessage says why.
+  const char *pluginMessage = "";
+  const PluginAlert *banner = nullptr;  // Null = no banner.
+
+  uint8_t section = 0, settingCount = 0;
+  Setting settings[kMaxSettings] = {};
+
+  bool offline() const { return link == Link::Offline; }
+  float vram() const { return vramTotal ? (float)((double)vramUsed * 100 / (double)vramTotal) : NAN; }
+  bool gpuWarning() const { return gpuAlert || gpuHot; }
+  const char *linkText() const { return link == Link::Waiting ? "Waiting" : link == Link::Offline ? "Offline" : usb ? "USB" : "Wi-Fi"; }
+  // The small line above a track title.
+  const char *mediaNote() const { return link != Link::Live ? linkText() : source[0] ? source : playing ? "Playing" : paused ? "Paused" : ""; }
+  int progress(int width) const {
+    if (!title[0] || isnan(position) || isnan(duration) || duration <= 0) return 0;
+    const float part = position / duration;
+    return (int)(width * (part < 0 ? 0 : part > 1 ? 1 : part));
+  }
+};
+
+// Short texts for one drawing call.
+struct Text {
+  char value[24];
+  operator const char *() const { return value; }
+};
+
+inline int percent(float value) { return isnan(value) ? 0 : value < 0 ? 0 : value > 100 ? 100 : (int)lroundf(value); }
+
+inline Text number(float value) {
+  Text out;
+  if (isnan(value)) snprintf(out.value, sizeof(out.value), "--");
+  else snprintf(out.value, sizeof(out.value), "%ld", lroundf(value));
+  return out;
+}
+inline Text percentText(float value) {
+  Text out = number(value);
+  if (!isnan(value)) strcat(out.value, "%");
+  return out;
+}
+inline Text celsius(float value) {
+  Text out;
+  if (isnan(value)) snprintf(out.value, sizeof(out.value), "-- \xC2\xB0" "C");
+  else snprintf(out.value, sizeof(out.value), "%ld \xC2\xB0" "C", lroundf(value));
+  return out;
+}
+inline Text weatherTemperature(const UiState &s, bool unit) {
+  Text out;
+  if (!s.weather || isnan(s.temperature)) snprintf(out.value, sizeof(out.value), "--");
+  else snprintf(out.value, sizeof(out.value), "%.1f%s%s", s.temperature, unit ? " \xC2\xB0" : "\xC2\xB0", unit ? (s.fahrenheit ? "F" : "C") : "");
+  return out;
+}
+
+// 4.2 M, 310 K. Bytes per second, in units of 1024.
+inline Text rate(float value) {
+  Text out;
+  if (isnan(value)) { snprintf(out.value, sizeof(out.value), "--"); return out; }
+  float shown = value / 1024;
+  const char *unit = "K";
+  if (shown >= 999.5f) { shown /= 1024; unit = "M"; }
+  if (shown >= 999.5f) { shown /= 1024; unit = "G"; }
+  snprintf(out.value, sizeof(out.value), shown < 9.95f && *unit != 'K' ? "%.1f %s" : "%.0f %s", shown < 0 ? 0 : shown, unit);
+  return out;
+}
+inline float gigabytes(uint64_t bytes) { return (float)((double)bytes / 1073741824.0); }
+inline Text memorySize(uint64_t bytes, bool known) {
+  Text out;
+  if (known) snprintf(out.value, sizeof(out.value), "%.1f G", gigabytes(bytes));
+  else snprintf(out.value, sizeof(out.value), "--");
+  return out;
+}
+inline Text memoryPair(uint64_t used, uint64_t total) {
+  Text out;
+  if (!total) { snprintf(out.value, sizeof(out.value), "--"); return out; }
+  const float whole = gigabytes(total);
+  // Windows reports a little less than the installed amount.
+  snprintf(out.value, sizeof(out.value), whole < 9.95f && fabsf(whole - roundf(whole)) > 0.25f ? "%.1f of %.1f G" : "%.1f of %.0f G", gigabytes(used), whole);
+  return out;
+}
+inline Text timeText(float seconds) {
+  Text out;
+  if (isnan(seconds)) { snprintf(out.value, sizeof(out.value), "--:--"); return out; }
+  const long whole = seconds < 0 ? 0 : (long)seconds;
+  snprintf(out.value, sizeof(out.value), "%ld:%02ld", whole / 60, whole % 60);
+  return out;
+}
+
+inline Icon weatherIcon(const UiState &s) {
+  const int code = s.weatherCode;
+  if (code >= 95) return Icon::Storm;
+  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return Icon::Snow;
+  if (code >= 51) return Icon::Rain;
+  if (code >= 0 && code <= 1) return s.day ? Icon::Sun : Icon::Moon;
+  return Icon::Cloud;
+}
+
+inline bool hasIcon(PluginIcon icon) { return icon != PluginIcon::None; }
+inline Icon pluginIcon(PluginIcon icon) {
+  switch (icon) {
+    case PluginIcon::Cpu: return Icon::Cpu;
+    case PluginIcon::Gpu: return Icon::Gpu;
+    case PluginIcon::Memory: return Icon::Memory;
+    case PluginIcon::Agent: return Icon::Agent;
+    case PluginIcon::Check: return Icon::Check;
+    case PluginIcon::Clock: return Icon::Clock;
+    case PluginIcon::Music: return Icon::Media;
+    default: return Icon::Warning;
+  }
+}
+inline Icon alertIcon(PluginAlertLevel level) {
+  return level == PluginAlertLevel::Finished ? Icon::Check : level == PluginAlertLevel::Slow ? Icon::Clock : Icon::Warning;
+}
+
+// Plugin rows have fixed minimum heights. A page with few rows grows to fill the space.
+struct RowPlaces {
+  int16_t y[PluginPage::kMaxRows], height[PluginPage::kMaxRows];
+
+  RowPlaces(const PluginPage &page, int top, int space, int tallest) {
+    int used = 0, growing = 0;
+    for (int i = 0; i < page.rowCount; i++) {
+      height[i] = page.rows[i].height;
+      used += height[i];
+      growing += grows(page.rows[i]);
+    }
+    for (int i = 0, left = space - used; i < page.rowCount; i++) {
+      if (left > 0 && grows(page.rows[i])) {
+        int more = left / growing--;
+        if (more > tallest - height[i]) more = tallest > height[i] ? tallest - height[i] : 0;
+        height[i] += more;
+        left -= more;
+      }
+      y[i] = top;
+      top += height[i];
+    }
+  }
+
+ private:
+  static bool grows(const PluginRow &row) { return row.type != PluginRowType::Divider && row.type != PluginRowType::Chart; }
+};
+
+inline void drawChart(Canvas &c, const PluginRow &row, int x, int y, int width, int height, uint16_t color) {
+  if (!c.touches(y - 2, height + 4)) return;
+  for (int i = 1; i < row.sampleCount; i++) {
+    const float step = (float)(width - 1) / (row.sampleCount - 1);
+    c.line(x + step * (i - 1), y + (height - 1) * (100 - row.sample(i - 1)) / 100.0f,
+           x + step * i, y + (height - 1) * (100 - row.sample(i)) / 100.0f, color);
+  }
+}
+
+// One or two lines: the first font whose two lines hold the whole text, else the last one cut.
+struct WrappedText {
+  const Font *font;
+  char first[LyricsWindow::kMaxBytes + 1];
+  const char *second;  // Empty when one line is enough.
+
+  WrappedText(const char *text, int width, const Font &large, const Font &small) {
+    for (const Font *candidate : {&large, &small}) {
+      font = candidate;
+      size_t rest = 0;
+      size_t length = wrapLine(text, width, [&](size_t bytes) { return Canvas::textWidth(*candidate, text, bytes); }, rest);
+      if (length > sizeof(first) - 1) length = sizeof(first) - 1;
+      memcpy(first, text, length);
+      first[length] = '\0';
+      second = text + rest;
+      if (Canvas::textWidth(*candidate, second) <= width) break;
+    }
+  }
+};

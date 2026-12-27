@@ -170,7 +170,7 @@ static void checkWireLimits(const std::string &full) {
   CHECK(state.snapshot().page.present && state.snapshot().page.rowCount == 0);
 }
 
-static void checkChangesAndLifetime(const std::string &full) {
+static void checkLifetime(const std::string &full) {
   PluginPageState state;
   const PluginSnapshot &snap = state.snapshot();
   CHECK(state.view() == PluginView::Waiting && !state.syncNeeded());
@@ -180,26 +180,19 @@ static void checkChangesAndLifetime(const std::string &full) {
   CHECK(receive(state, full, false) && !snap.page.present && state.syncNeeded());
   CHECK(!receive(state, "{", false) && state.syncNeeded());
   CHECK(receive(state, full) && state.view() == PluginView::Page && !state.syncNeeded());
-  CHECK(state.changes().heading && state.changes().rows == 0x3F && state.changes().clearFrom == 204);
-  CHECK(receive(state, full) && !state.changes().heading && state.changes().rows == 0);
-  CHECK(receive(state, replace(full, "Review the request", "A different detail")));
-  CHECK(!state.changes().heading && state.changes().rows == 0 && state.changes().clearFrom == 204);
-  CHECK(receive(state, replace(full, "Ready", "Busy")));
-  CHECK(!state.changes().heading && state.changes().rows == 1 && state.changes().clearFrom == 204);
-  CHECK(receive(state, replace(replace(full, "Ready", "Busy"), "System", "Other title")));
-  CHECK(state.changes().heading && state.changes().rows == 0);
+  CHECK(receive(state, replace(full, "Ready", "Busy")) && !strcmp(snap.page.rows[0].text(), "Busy"));
   const char *numberRow = R"({"type":"number","label":"CPU","value":"42%","icon":"cpu"},)";
   const char *splitRow = R"({"type":"text","text":"CPU 42%"},{"type":"divider"},{"type":"divider"},)";
   CHECK(receive(state, full));
   CHECK(receive(state, replace(full, numberRow, splitRow)));
-  CHECK(state.changes().rows == 0x0E && state.changes().clearFrom == 204);
+  CHECK(snap.page.endY() == PluginPage::kEnd);
   CHECK(!receive(state, replace(full, numberRow,
       R"({"type":"text","text":"CPU 42%"},{"type":"divider"},{"type":"divider"},{"type":"future"},)")));
   CHECK(receive(state, full));
   CHECK(receive(state, replace(full, numberRow, "")));
-  CHECK(state.changes().rows == 0x1E && state.changes().clearFrom == 168);
+  CHECK(snap.page.endY() == 168);
   CHECK(receive(state, fixture("valid-empty.json")));
-  CHECK(state.changes().heading && state.changes().rows == 0 && state.changes().clearFrom == 52);
+  CHECK(!snap.page.present);
 
   CHECK(receive(state, full) && snap.alert.wake);
   state.markStale();
@@ -218,6 +211,6 @@ int main() {
   const std::string full = fixture("valid-snapshot.json");
   checkFixtures(full);
   checkWireLimits(full);
-  checkChangesAndLifetime(full);
+  checkLifetime(full);
   printf("plugin_page_test: OK (%zu-byte state, %zu-byte snapshot)\n", sizeof(PluginPageState), sizeof(PluginSnapshot));
 }

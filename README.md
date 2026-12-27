@@ -4,9 +4,18 @@ CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows P
 
 ## What changed in v5
 
+New in 5.1:
+
+- **Three looks.** The display is redesigned from scratch. Choose **Big type**, **Gauges** or **Levels** in its settings or under **Display → Look** in the app.
+- **Much less flicker.** The display draws each screen in memory and sends only the parts that changed. Nothing is erased first.
+
+![The three looks: Home, Lyrics and Plugins](docs/looks.png)
+
+New in 5.0:
+
 - **Plugins.** Small programs on the PC add [pages and alerts](#plugins) to the display. You can write your own.
 - **Two built-in plugins.** One shows what your coding agents are doing, the other names the program that is slowing the PC.
-- **Alert banner.** Plugin alerts show a banner over the tabs on the other pages. Urgent ones can wake a sleeping display.
+- **Alert banner.** Plugin alerts show a banner on the other pages. Urgent ones can wake a sleeping display.
 - **Trends is gone.** The Plugins page takes its place, and the **Trend window** setting was removed.
 
 Added in v4:
@@ -47,6 +56,8 @@ The Plugins page needs the 5.0.0 firmware. [Flash it](#storage-and-firmware) fro
 
 | App | Firmware | Result |
 | --- | --- | --- |
+| 5.1.0 | 5.0.0 | Works, with the old themes: Big type is `cyberpunk`, Gauges is `dark_neon` and Levels is `monochrome`. |
+| 5.0.0 | 5.1.0 | Works, with the new looks. The app shows the old theme names. |
 | 5.0.0 | 4.0.0 | Works like 4.0.0. Plugins run on the PC, but the display never shows them. |
 | 5.0.0 | 3.0.1 | As above, and the display has no lyrics view, spectrum or cover colour. |
 | 4.0.0 | 5.0.0 | Works like 4.0.0. The Plugins page only shows `Use the latest Windows app`. |
@@ -93,7 +104,7 @@ Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the 
 
 ### Cover colour
 
-The app picks the dominant saturated colour of the cover and lightens it until it is readable on the dark themes. The Media page uses it for the progress bar, cover frame, play/pause button, current lyric line and spectrum. The **Media** layout on Home uses it for the progress bar and cover frame. A colourless cover keeps the theme colours, and the `monochrome` theme ignores the cover colour.
+The app picks the dominant saturated colour of the cover and lightens it until it is readable. Big type and Gauges use it for the progress and the current lyric line, on Media and in the **Media** layout of Home. Levels uses it as the background. With a colourless cover each look uses its own colour.
 
 ## Plugins
 
@@ -108,7 +119,7 @@ On the display, plugins take turns on the **Plugins** page. Plugins with nothing
 
 ### Alerts
 
-On Home, Media and Settings an alert appears as a banner over the bottom tabs. Tap it to hide it and get the tabs back. The Plugins page keeps its tabs. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes.
+On Home, Media and Settings an alert appears as a banner at the bottom. Tap it to hide it. The Plugins page never shows it. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes.
 
 Urgent alerts can wake the display during scheduled sleep. The built-in plugins may do this. Other plugins need a permission that you see before installing. Finished alerts never wake it.
 
@@ -230,14 +241,14 @@ Music view:
 - With lyrics off, confirm the view shows `Enable lyrics in Sources`.
 - Play music on an output that is not the Windows default and confirm that the spectrum moves. Switch the output during playback.
 - Over USB, the spectrum is smooth while touch and readings work normally. Over Wi-Fi, the rest of the view works without it. With reduced motion, it is hidden.
-- Compare a colourful cover, a grey cover and the `monochrome` theme.
+- Compare a colourful cover and a grey cover in all three looks.
 - Press RESET and unplug USB during playback. Data returns without any clicks.
 - Pause the music for a minute and run `powercfg /requests` as administrator. CYD Stats must not hold an audio stream open.
 - Play for 30 minutes over USB. In `/status`, `min_free_heap` stays stable and `serial_crc_errors` does not rise.
 
 Plugins and coding agents:
 
-- Go through the pending 5.0.0 list in the [verification snapshot](docs/verification.md).
+- Go through the pending 5.1.0 and 5.0.0 lists in the [verification snapshot](docs/verification.md).
 
 Compatibility:
 

@@ -94,10 +94,14 @@ public partial class MainWindow
         foreach (var key in path.Split('.')) node = node?[key];
         return node;
     }
+    // The looks of the display keep the ids that the themes of older firmware had.
+    static readonly Dictionary<string, string> looks = new() { ["cyberpunk"] = "Big type", ["dark_neon"] = "Gauges", ["monochrome"] = "Levels" };
+    static string LookId(string name) => looks.FirstOrDefault(x => x.Value == name).Key ?? name;
+
     string Value(string key) => fields[key] switch
     {
         PasswordBox p => p.Password,
-        ComboBox c => c.IsEditable ? c.Text.Trim() : c.SelectedItem?.ToString() ?? "",
+        ComboBox c => c.IsEditable ? c.Text.Trim() : LookId(c.SelectedItem?.ToString() ?? ""),
         CheckBox b => b.IsChecked == true ? "true" : "false",
         TextBox t => t.Text.Trim(),
         _ => ""
@@ -114,7 +118,7 @@ public partial class MainWindow
                 case TextBox t: t.Text = value; break;
                 case PasswordBox p: p.Password = value; break;
                 case ComboBox c when c.IsEditable: c.Text = value; break;
-                case ComboBox c: c.SelectedItem = value; break;
+                case ComboBox c: c.SelectedItem = looks.GetValueOrDefault(value, value); break;
             }
         }
         if (prefix is "" or "display.") trendSeconds = settings.Display.TrendSeconds;
@@ -157,7 +161,7 @@ public partial class MainWindow
         } });
         Page("\uE7F4","Display","Read the screen settings or apply your changes.",new StackPanel { Children = {
             Buttons(ActionButton("Apply to CYD",Apply,true),ActionButton("Sync from CYD",Sync),ActionButton("Load profile",ImportProfile),ActionButton("Export profile",ExportProfile)),
-            Group("Appearance",Field("display.theme","Theme","cyberpunk","dark_neon","monochrome"),
+            Group("Appearance",Field("display.theme","Look",[..looks.Values]),
                 Field("display.layout","Layout","balanced","performance","media"),
                 Field("display.brightness_mode","Brightness","auto","manual"),Field("display.manual_brightness","Manual level (20–100%)"),
                 Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion")),

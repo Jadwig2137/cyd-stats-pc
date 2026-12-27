@@ -8,10 +8,10 @@ public static class CoverColor
     const int HueBins = 36, MinChroma = 28;
     const double MinSaturation = 0.25, MinShare = 0.06, AccentSaturation = 0.55, MinContrast = 4.5;
 
-    // background, panel and panelAlt of cyberpunk and dark_neon (DESIGN.md 3.2).
-    static readonly double[] Surfaces = new ushort[] { 0x0862, 0x10C4, 0x1926, 0x0841, 0x10A3, 0x1904 }.Select(Luminance).ToArray();
+    // Surfaces that the looks put the accent on, and the ink that Levels writes on it (DESIGN.md).
+    static readonly double[] Surfaces = new ushort[] { 0x0000, 0x0924, 0x19C6, 0x10A3 }.Select(Luminance).ToArray();
 
-    // RGB565 accent readable on the dark display themes, or null for a colourless cover.
+    // RGB565 accent readable on the display, or null for a colourless cover.
     public static ushort? Pick(byte[] jpeg)
     {
         try { return Dominant(Pixels(jpeg)) is var (r, g, b) ? Readable(r, g, b) : null; }
