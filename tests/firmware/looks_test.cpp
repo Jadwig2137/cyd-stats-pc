@@ -139,7 +139,7 @@ static void addSettings(UiState &s, int section) {
      {"GPU above", "90%", SettingKind::Choice, false}, {"RAM above", "90%", SettingKind::Choice, false},
      {"GPU hotter than", "85 \xC2\xB0" "C", SettingKind::Choice, false}},
     {{"Connection", "USB", SettingKind::Info, false}, {"PC", "DESKTOP-WITH-A-LONG-NAME", SettingKind::Info, false},
-     {"Address", "192.168.100.123", SettingKind::Info, false}, {"Firmware", "5.1.0", SettingKind::Info, false},
+     {"Address", "192.168.100.123", SettingKind::Info, false}, {"Firmware", "5.2.0", SettingKind::Info, false},
      {"Free memory", "214 KB", SettingKind::Info, false}, {"Drawing", "18 ms, 9% sent", SettingKind::Info, false}}};
   s.screen = Screen::Settings;
   s.section = section;

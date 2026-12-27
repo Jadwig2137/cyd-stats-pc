@@ -119,9 +119,9 @@ Music is on while something plays and its source counts:
 - **Any app that is not a browser** always counts, video players included. So does a source the app does not know.
 - **A browser** counts only while synced lyrics are loaded for the current track. A song on YouTube opens Media once its lyrics are found, which can take a few seconds. An ordinary video does not. With **Synced lyrics** off, browsers never count.
 
-The browsers are Chrome, Edge, Firefox, Opera, Brave and Vivaldi, including web apps installed from them. When a browser video takes over from a music app, the display goes to Home after 10 seconds.
+The browsers are Chrome, Edge, Firefox, Opera, Brave and Vivaldi, including web apps installed from them. When a browser video takes over from a music app, the display goes from Media to Home after 10 seconds.
 
-**Follow music** is on by default. Change it on the display in **Settings → Display**, or in the app under **Display**, then choose **Apply to CYD**. If you turn it on while music plays, it waits for the next start.
+**Follow music** is on by default. Change it on the display in **Settings → Display**. You can also change it in the app under **Display**, then choose **Apply to CYD**. If you turn it on while music plays, it waits for the next start.
 
 ### Lyrics
 
@@ -135,10 +135,10 @@ Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the 
 
 With **Synced lyrics** on, the lyrics view has a music stage for the moments without words:
 
-- **Breaks.** An intro or an instrumental break of at least 5 seconds shows a large spectrum in place of the three lines. Three dots show the time left, one going out after each third. The lines come back 1 second before the next one is sung. After the last line there are no dots. Some songs do not mark their breaks, and then the last line stays.
-- **Songs without lyrics.** The display shows the cover at its full size, with the title, artist and progress next to it and the spectrum below. While the app is still searching, up to about 9 seconds, you see the break layout without dots. If lyrics arrive later, the normal view comes back.
+- **Breaks.** An intro or an instrumental break of at least 5 seconds shows a large spectrum in place of the three lines. Three dots show the time left, one going out after each third. The lines come back 1 second before the next one is sung. An empty line after the last words shows the spectrum without dots. Some songs do not mark their breaks, and then the last line stays.
+- **Songs without lyrics.** The display shows the cover at its full size, with the title and artist next to it and the progress and spectrum below. While the app is still searching, up to about 9 seconds, you see the break layout without dots. If lyrics arrive later, the normal view comes back. You also see this layout after those 9 seconds when the player reports no position, because no line can be picked.
 
-The large spectrum needs USB. Over Wi-Fi and with **Reduced motion** there are no bars: a break shows only the dots, and a song without lyrics shows the cover and texts. While the music is paused, the bars sink to zero. A tap still opens the playback buttons.
+The large spectrum needs USB and **Audio spectrum** on. With it off, the space for the bars stays empty. Over Wi-Fi and with **Reduced motion** there are no bars: a break shows only the dots, and a song without lyrics shows the cover and texts. While the music is paused, the bars sink to zero. In Levels, a dot that has gone out stays as an outline. A tap still opens the playback buttons.
 
 ### Audio spectrum
 
@@ -148,7 +148,7 @@ If the bars stay empty, play some music, open **Sources → Spectrum sound** and
 
 The bars do not depend on the volume. The app makes up for quiet music within a few seconds, which matters for Sonar because its outputs pass the music on at their own volume. A muted output stays empty.
 
-Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only, because HTTP is too slow for it. Over Wi-Fi the area under the lyrics stays empty. **Reduced motion** hides the spectrum. The [music stage](#lyrics) has no bars in either case.
+Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only, because HTTP is too slow for it. Over Wi-Fi the area under the lyrics stays empty. **Reduced motion** hides the spectrum. The [music stage](#lyrics) has no bars over Wi-Fi, with **Reduced motion** or with **Audio spectrum** off.
 
 ### Cover colour
 
@@ -304,10 +304,10 @@ Following the music and the music stage:
 
 - Pause for 5 seconds, then for 15 seconds, resume, skip tracks and tap tabs in between, over USB and then Wi-Fi. The display moves as described under [Follow music](#follow-music).
 - Open **Settings** and start music. Settings stays open.
-- In your browser, play a YouTube song with lyrics and then an ordinary video. The song opens Media, the video does not.
+- In your browser, play a YouTube song with lyrics and then an ordinary video. The song opens Media, the video does not. Read the source on Media: it names the browser.
 - In all three looks, play a song with a long intro, one with a marked break and one without lyrics.
 - Start music during scheduled sleep. The display stays dark.
-- Compare `average_render_ms` and `max_loop_gap_ms` in `/status` before and during a break. Touch keeps working and `serial_crc_errors` does not rise.
+- In each look, compare `average_render_ms` and `max_loop_gap_ms` in `/status` before and during a break. Touch keeps working and `serial_crc_errors` does not rise.
 
 Plugins and coding agents:
 

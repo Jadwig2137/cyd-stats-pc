@@ -70,7 +70,7 @@ The lyrics area shows one of these messages when there are no lines:
 | --- | --- |
 | `Waiting for the PC` | The display has started and has not received any data yet. |
 | `Enable lyrics in Sources` | **Synced lyrics** is off in the Windows app, or the app is older than 4.0.0. |
-| `No synced lyrics` | Lyrics are on, but nothing is playing. A song without lyrics shows the [music stage](#music-stage) instead. |
+| `No synced lyrics` | Lyrics are on, but there is no track. A song without lyrics shows the [music stage](#music-stage) instead. |
 
 The rest of the view keeps working. When the connection is lost, the current line stops along with the progress bar.
 
@@ -80,11 +80,11 @@ The spectrum appears only over USB. Its area stays empty over Wi-Fi, when **Audi
 
 With **Synced lyrics** on, the lyrics view fills the moments without words.
 
-- **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. One of three dots goes out after each third of the break, and the lines return 1 second before the next one. After the last line there are no dots.
-- **Song without lyrics:** the cover at its full 112×112 pixels, with title, artist, and progress next to it and the spectrum below.
-- **Searching:** for up to about 9 seconds after a track change, the break layout without dots.
+- **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. One of three dots goes out after each third of the break, and the lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that has gone out stays as an outline.
+- **Song without lyrics:** the cover at its full 112×112 pixels, with title and artist next to it and the progress and spectrum below.
+- **Searching:** for up to about 9 seconds after a track change, the break layout without dots. The cover layout also follows when the player reports no position, even if the song has lyrics.
 
-Over Wi-Fi and with reduced motion there are no bars: a break shows only the dots, in the middle, and a song without lyrics shows the cover and texts, centred in height. Growing and shrinking takes about 0.4 seconds, or happens at once with **Animations** off. While paused, the layout stays and the bars sink to zero.
+The large bars need USB and **Audio spectrum** on. With it off, their space stays empty. Over Wi-Fi and with reduced motion there are no bars: a break shows only the dots, in the middle, and a song without lyrics shows the cover and texts, centred in height. Growing and shrinking takes about 0.4 seconds, or happens at once with **Animations** off. While paused, the layout stays and the bars sink to zero.
 
 With a colourful cover, Big type and Gauges use a colour taken from the cover for the progress and the current line. Levels fills the whole page with it.
 
@@ -94,7 +94,7 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** look, home layout, animations, reduced motion, and brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`), and follow music
+- **Display:** look, home layout, animations, reduced motion, brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`) and follow music
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB`, IP and Wi-Fi signal, or `Reconnecting`), firmware version, and free memory with the OTA state (`OTA on`, or `OTA off` in `usb_only` mode or when no telemetry token is configured)
 

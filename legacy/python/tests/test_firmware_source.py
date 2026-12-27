@@ -130,7 +130,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "5.1.0"', self.source)
+        self.assertIn('FIRMWARE_VERSION = "5.2.0"', self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
@@ -356,6 +356,13 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertLess(collected, widened)
         self.assertLess(widened, paint.index("painter.paint("))
         self.assertLess(widened, paint.index("if (top)"))
+
+    def test_stage_is_collected_only_for_the_lyrics_view(self):
+        collect = self.function("void updateUi()")
+        guarded = collect.split("if (lyricsViewActive()) {", 1)[1].split("}", 1)[0]
+        for field in ("ui.stage = ", "ui.dots = "):
+            self.assertIn(field, guarded)
+            self.assertEqual(self.source.count(field), 1)
 
     def test_status_lists_music_capabilities(self):
         status = self.function("void populateStatus(JsonDocument &doc)")

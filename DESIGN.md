@@ -1,4 +1,4 @@
-# Display design (v5.1)
+# Display design (v5.2)
 
 The display has three looks. They show the same pages, data and settings, and differ in everything visual. The code in `src/look_*.h` holds the exact coordinates; this document holds the rules behind them.
 
@@ -29,7 +29,7 @@ The display has three looks. They show the same pages, data and settings, and di
 | Home, `media` | Cover, track and progress, then the four readings in a small form |
 | Plugins | Title, place in the rotation, up to eight rows. Rows grow to fill the page when there are few. |
 | Media | 112x112 cover, track, progress, previous / play / next |
-| Lyrics | 56x56 cover, track, progress, previous / current / next line, spectrum |
+| Lyrics | 56x56 cover, track, progress, previous / current / next line, spectrum. In breaks and for songs without lyrics, the music stage. |
 | Settings | Display, Alerts and Device sections with 5 or 6 rows |
 
 A plugin alert covers the tabs in Big type and Gauges. In Levels it covers the bottom of the content, because the tabs are on the left and stay usable; the content above it moves up. The Plugins page never shows the banner.
@@ -79,6 +79,7 @@ Digits have equal widths, so a changing number does not move its neighbours. The
 | Alert | The banner slides in and out | 0.26 s |
 | Playback button | It lights up and fades | 0.35 s |
 | Spectrum | Bars rise quickly and fall more slowly | always |
+| Music stage | The bars grow or shrink and the lyric lines fade. To or from the large cover, the title and cover also come in as for a new track. | 0.4 s, with the large cover up to 0.5 s |
 
 Every movement starts fast and slows down. A page never slides, because sending the whole screen takes about 31 ms on this panel and the movement would stutter.
 
@@ -105,6 +106,16 @@ Measured on the PC with test data, share of the screen's pixels sent:
 | Next lyric line, average frame | 24% | 26% | 30% |
 | New track in Media, average frame | 20% | 23% | 51% |
 | One second passes in Lyrics | under 1% | under 1% | under 1% |
+
+Spectrum frames of the lyrics view and the [music stage](docs/device.md#music-stage), measured the same way with synthetic levels, not real music:
+
+| Average frame | Big type | Gauges | Levels |
+| :--- | :--- | :--- | :--- |
+| Lyrics | 5% | 5% | 9% |
+| Break | 12% | 8% | 13% |
+| Large cover | 9% | 8% | 12% |
+
+A break also draws more in memory: 6 of the 8 bands per frame, against 2 or 3 with the lyric lines. The time this takes on the board has not been measured.
 
 A new track costs the most in Levels because the cover colour is its background. At rest, repaints are at least 80 ms apart.
 
