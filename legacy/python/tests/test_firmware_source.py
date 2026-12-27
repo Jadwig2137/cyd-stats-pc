@@ -199,11 +199,12 @@ class FirmwareSourceTests(unittest.TestCase):
         rows = self.function("void fillSettings()")
         changes = self.function("bool changeSetting(uint8_t row)")
         for label in (
-            '"Look"', '"Home layout"', '"Animations"', '"Reduced motion"', '"Brightness"',
+            '"Look"', '"Home layout"', '"Animations"', '"Reduced motion"', '"Brightness"', '"Follow music"',
             '"CPU alert"', '"GPU alert"', '"GPU temperature"', '"RAM alert"', '"Defaults"',
             '"Scheduled sleep"', '"Sleep start"', '"Sleep end"', '"Connection"', '"Firmware"', '"Free memory"',
         ):
             self.assertIn(label, rows)
+        self.assertIn("displayConfig.followMusic = !displayConfig.followMusic", changes)
         self.assertIn("displayConfig.sleepStart = addMinutes", changes)
         self.assertIn("if (changeSetting(action.index)) { saveDisplayConfig(); redrawNow(); }", self.source)
 
@@ -340,6 +341,23 @@ class FirmwareSourceTests(unittest.TestCase):
         status = self.function("void populateStatus(JsonDocument &doc)")
         for capability in ("media_lyrics", "media_accent", "audio_spectrum"):
             self.assertIn(f'capabilities.add("{capability}");', status)
+
+    def test_music_opens_and_leaves_media(self):
+        self.assertIn('media.follows = incomingMedia["follow"] | false;', self.source)
+        loop = self.function("void loop()")
+        self.assertIn("musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic)", loop)
+        # Only tabs count as a choice of page.
+        self.assertIn("case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;", self.function("void checkTouch()"))
+        self.assertEqual(self.source.count("musicFollow.tabTapped()"), 1)
+        # In the dark the page changes without painting, and the light stays off.
+        opening = self.function("void openPage(uint8_t page)")
+        self.assertIn("if (backlightOff) currentPage = page;", opening)
+        self.assertNotIn("setBacklight", opening)
+
+    def test_follow_music_setting_is_optional(self):
+        self.assertIn('doc["follow_music"] | displayConfig.followMusic', self.function("bool applyDisplayConfig(JsonDocument &doc)"))
+        self.assertIn('display["follow_music"] = displayConfig.followMusic;', self.function("void populateStatus(JsonDocument &doc)"))
+        self.assertIn('preferences.getBool("follow", true)', self.source)
 
 
 if __name__ == "__main__":

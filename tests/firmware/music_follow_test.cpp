@@ -64,6 +64,13 @@ int main() {
     d.at(9000, true);
     CHECK(d.page == 0);
   }
+  {
+    // A start while Plugins is open opens Media.
+    Display d;
+    d.tap(1);
+    d.at(0, true);
+    CHECK(d.page == 2);
+  }
   // Only Media is left. Plugins and Settings stay open.
   for (int page : {1, 3}) {
     Display d;
@@ -117,6 +124,17 @@ int main() {
     CHECK(d.page == 2);
     d.at(71000, false);
     CHECK(d.page == 0);
+  }
+  {
+    // A tab tapped inside the 10 s still cancels the return after a lost connection.
+    Display d;
+    d.at(0, true);
+    d.at(1000, false);
+    d.tap(2);
+    d.at(2000, false, false);
+    d.at(3000, false);
+    d.at(13000, false);
+    CHECK(d.page == 2);
   }
   {
     // Music on both sides of a lost connection is no new start.
