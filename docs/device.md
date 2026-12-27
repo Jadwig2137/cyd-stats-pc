@@ -70,6 +70,7 @@ The lyrics area shows one of these messages when there are no lines:
 | --- | --- |
 | `Waiting for the PC` | The display has started and has not received any data yet. |
 | `Enable lyrics in Sources` | **Synced lyrics** is off in the Windows app, or the app is older than 4.0.0. |
+| `No synced lyrics` | Lyrics are on, but nothing is playing. A song without lyrics shows the [music stage](#music-stage) instead. |
 
 The rest of the view keeps working. When the connection is lost, the current line stops along with the progress bar.
 
