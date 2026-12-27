@@ -11,7 +11,7 @@ Verified on Windows, without a board and without starting the app window by hand
   - RAM: 86,212 / 327,680 bytes (26.3%).
   - Application flash: 1,527,717 / 1,966,080 bytes (77.7%).
   - `firmware.bin`: 1,534,288 bytes; SHA-256 `2E8F61F386C93353C9089622A0E8E2AFF8134F6C6EE11E8D6199366A7152BBCA`.
-- `publish.ps1` with its self-test, `publish/CydStats.exe` size and SHA-256: pending.
+- `publish.ps1`: all 791 C# tests and the self-test passed. `publish/CydStats.exe` is 104,630,895 bytes, SHA-256 `C1AB1DA3B2A1FB93B245BC66F2244F7F45011B8E473BE986B8A29C799AB5266D`. It was built from `7c353a1`; no app code changed after it.
 
 **PENDING** on a real board. None of these has a result yet:
 
