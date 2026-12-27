@@ -10,7 +10,7 @@ The firmware and Windows sender use protocol v2. Newer features are capability-g
 
 - Four touch pages: Home, Plugins, Media, and Settings. Plugins need the Windows app, so with this client that page only shows `Use the latest Windows app`.
 - Roboto Condensed smooth fonts embedded in firmware flash
-- Cyberpunk, Dark Neon, and Monochrome themes
+- Three looks for the display, under their old theme names: `cyberpunk` (Big type), `dark_neon` (Gauges) and `monochrome` (Levels)
 - Balanced, Performance, and Media home layouts
 - CPU (+ CPU temperature), GPU (+ GPU temperature), VRAM (`used / total`), memory, network, and disk telemetry
 - Optional LibreHardwareMonitor / OpenHardwareMonitor integration (HTTP `data.json` or WMI) for CPU temperature and NVIDIA/AMD/Intel GPU metrics

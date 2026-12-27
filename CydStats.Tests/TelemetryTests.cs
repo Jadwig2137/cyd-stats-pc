@@ -244,22 +244,6 @@ public class TelemetryTests
         Assert.Equal(1073741824L, values.Graphics.MemoryUsedBytes);
     }
 
-    [Fact]
-    public void CoverIsSmallSquareJpeg()
-    {
-        var source = BitmapSource.Create(320, 180, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, new byte[320*180*3], 960);
-        var png = new PngBitmapEncoder();
-        png.Frames.Add(BitmapFrame.Create(source));
-        using var stream = new MemoryStream();
-        png.Save(stream);
-        stream.Position = 0;
-        var jpeg = Media.Artwork(stream);
-        Assert.InRange(jpeg.Length, 2, 24576);
-        var image = new JpegBitmapDecoder(new MemoryStream(jpeg), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
-        Assert.Equal(112, image.PixelWidth);
-        Assert.Equal(112, image.PixelHeight);
-    }
-
     static readonly DateTimeOffset now = new(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
     static double? Position(double start, double end, double position, DateTimeOffset updated, double rate = 1) =>
         Media.Position(TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), TimeSpan.FromSeconds(position), updated, now, rate);

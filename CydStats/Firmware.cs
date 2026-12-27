@@ -39,9 +39,11 @@ public static class Firmware
     {
         var header = Header(s);
         var src = Directory.CreateDirectory(Path.Combine(target, "src")).FullName;
-        foreach (var name in new[] { "main.ino", "render_scheduler.h", "touch_gate.h", "alert_banner.h", "lyrics_window.h", "playback_clock.h", "plugin_page.h", "plugin_http.h", "spectrum_bars.h", "text_fit.h", "ui_fonts.h" })
+        foreach (var name in new[] { "main.ino", "canvas.h", "font.h", "look_big_type.h", "look_gauges.h", "look_levels.h", "looks.h", "motion.h", "render_scheduler.h", "tile_painter.h", "ui_state.h", "touch_gate.h", "alert_banner.h", "lyrics_window.h", "playback_clock.h", "plugin_page.h", "plugin_http.h", "spectrum_bars.h", "text_fit.h", "ui_fonts.h" })
             File.Copy(Path.Combine(repo, "src", name), Path.Combine(src, name), true);
         File.Copy(Path.Combine(repo, "platformio.ini"), Path.Combine(target, "platformio.ini"), true);
+        Directory.CreateDirectory(Path.Combine(target, "tools"));
+        File.Copy(Path.Combine(repo, "tools", "trim_ir_library.py"), Path.Combine(target, "tools", "trim_ir_library.py"), true);
         var config = Path.Combine(src, "config.local.h");
         File.WriteAllText(config, header);
         return config;

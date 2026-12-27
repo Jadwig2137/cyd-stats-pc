@@ -1,5 +1,37 @@
 # Verification snapshot
 
+## 5.1.0 (2026-12-27)
+
+Verified on Windows, without a board and without starting the app window by hand:
+
+- Full C# suite: **765 passed**.
+- Sound output list on the development PC: 7 outputs, 2 of them marked as playing, in 0.4 s.
+- Spectrum on the development PC with real music: SteelSeries Sonar Media at -48 dB, the speakers behind it and the automatic choice all fill the bars, with average peaks of 185 to 194 out of 255.
+- Python tests: **114 of 116 passed**. The other two need the `requests` package and the Japanese dictionary, which were not installed for this run. They do not cover the display.
+- Firmware host tests: **9 of 9 passed**. The new one, `looks`, draws 25 states in each of the three looks. After every change the partial update gave the same picture as a full redraw. The same holds for 400 random jumps, some in the middle of a movement, and every movement ends on the resting picture.
+- All screens were rendered on the PC by the firmware code and checked by eye.
+- Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
+  - RAM: 86,188 / 327,680 bytes (26.3%). The decoded cover takes another 25,088 bytes of heap.
+  - Application flash: 1,524,365 / 1,966,080 bytes (77.5%).
+  - `firmware.bin`: 1,530,944 bytes; SHA-256 `7BC41507EE3D44ACBF8F24B9DAB8E0C4C4BA3F811F278B4FE146ACB91D127313`.
+- Only 3 of the 86 sources of the IR library are compiled now. The IR functions in the firmware kept their names and sizes. Sending was not tried with a real device. The firmware also builds from a folder with only the files that the app copies.
+- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,626,799 bytes; SHA-256 `4184E550B5DE84AF3FBFC4885B37E25B0512D4093DCEEB0785AD24552C46BC5A`.
+
+On a real board, before the animations were added, the user saw no flicker.
+
+**PENDING** on a real board. None of these has a result yet:
+
+- [ ] Animations: smooth and without flicker in each look, most of all a new track in Levels. Touch, lyrics and the spectrum keep working meanwhile.
+- [ ] Spectrum with an output chosen under **Spectrum sound**: the bars move with the music on the display.
+- [ ] **Animations** off and **Reduced motion** on each stop all movement.
+- [ ] Drawing time: `average_render_ms` and `max_render_ms` in `/status`, in each look. An older version averaged 62 ms (see the note further down).
+- [ ] Colours, readability and viewing angle of each look, most of all the bright Levels.
+- [ ] Touch: every tab, playback button, settings section and row in each look, and the banner.
+- [ ] The cover: right colours, a new cover on each track, both sizes. Soft gradients without bands. Which cover tone looks closest to the original. Over USB and Wi-Fi.
+- [ ] Heap: 30 minutes with music. `min_free_heap` stays stable and `serial_crc_errors` does not rise.
+- [ ] Starting and waking show a finished picture, without a flash of old or random pixels.
+- [ ] 5.1.0 app with 5.0.0 firmware, and 5.0.0 app with 5.1.0 firmware.
+
 ## 5.0.0 (2026-12-26)
 
 Verified on Windows, without a board and without starting the app window by hand:

@@ -16,23 +16,15 @@ class AlertBanner {
     return fresh && alert.wake && alert.level != PluginAlertLevel::Finished && active(alert);
   }
 
-  // Compares with the screen, so no path that changes the alert has to ask for a repaint.
-  bool needsDraw(const PluginAlert &alert, bool pageHasBanner) const {
-    bool show = pageHasBanner && active(alert);
-    if (show != drawn_.present) return true;
-    return show && (alert.slot != drawn_.slot || alert.level != drawn_.level || strcmp(alert.id, drawn_.id) ||
-                    strcmp(alert.title, drawn_.title) || strcmp(alert.detail, drawn_.detail));
-  }
-
-  // Call whenever the bottom band is painted. True means banner, false means tabs.
+  // Call for every painted screen. True means that it shows the banner.
   bool draw(const PluginAlert &alert, bool pageHasBanner) {
     if (pageHasBanner && active(alert)) drawn_ = alert;
     else drawn_.present = false;
     return drawn_.present;
   }
 
-  // Handles a tap on the bottom band. Dismisses the alert the user sees, which can
-  // differ from the latest one for a moment. False means the tap belongs to the tabs.
+  // Handles a tap on the banner. Dismisses the alert the user sees, which can
+  // differ from the latest one for a moment. False means there is no banner.
   bool tap() {
     if (!drawn_.present || drawn_.slot >= kSlots) return false;
     pack(drawn_.id, ids_[drawn_.slot]);

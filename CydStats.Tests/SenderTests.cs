@@ -226,6 +226,18 @@ public class SenderTests
         return (board, levels, log);
     }
 
+    [Theory]
+    [InlineData("\"cover_rgb565\"", true)]
+    [InlineData("\"media_artwork\"", false)]
+    public async Task CoversAreSentInTheBestFormatTheDisplayTakes(string capabilities, bool pixels)
+    {
+        byte[] jpeg = [255, 216, 1], finished = [1, 2, 3, 4];
+        var (board, _, _) = await Run(capabilities, new() { Spectrum = false }, playing: new Track(
+            new Song("Title", "Artist", State: "playing", ArtworkId: "id"), jpeg, Pixels: finished));
+        var sent = Assert.Single(board.Calls, x => x.Type == Op.Artwork).Data;
+        Assert.Equal([2, .. "id"u8, .. pixels ? finished : jpeg], sent);
+    }
+
     sealed class LyricsServer(ConcurrentQueue<string> urls) : System.Net.Http.HttpMessageHandler
     {
         protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct)

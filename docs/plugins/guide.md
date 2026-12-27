@@ -114,7 +114,7 @@ A page is `{title, rows}` with 1 to 8 rows. The title has up to 48 bytes. The ro
 | `divider` | None | 8 |
 
 - `value` is text in `number` and `pair`. In `progress` and `chart` it is a whole number, so round it.
-- `color` is optional: `primary`, `good`, `warning`, `danger` or `muted`. The display theme decides how they look.
+- `color` is optional: `primary`, `good`, `warning`, `danger` or `muted`. The look of the display decides how they look.
 - `icon` is optional: `cpu`, `gpu`, `memory`, `agent`, `check`, `warning`, `clock` or `music`. A divider cannot have one.
 - Text that is too wide for the display ends in `...`. In `number`, `progress` and `pair`, the label and the value get half of the width each.
 - Text must be one line and cannot be empty, except for the detail of an alert.
@@ -135,7 +135,7 @@ alert({ key: "disk-1790000000000", level: "slow", title: "Disk is almost full", 
 | `detail` | Optional, up to 96 bytes |
 | `wake` | Optional. `true` asks to wake a sleeping display. |
 
-- On Home, Media and Settings the alert covers the bottom tabs. On Plugins, the plugin's page comes to the front and stays there while its alert is the most important one.
+- On Home, Media and Settings the alert shows a banner at the bottom. On Plugins, the plugin's page comes to the front and stays there while its alert is the most important one.
 - A tap on the banner hides it. Repeating the alert with the same `key` does not bring it back. Use a new `key` for each new event, for example with the time in it.
 - A plugin has one alert at a time. A new `key` replaces the old alert.
 - `needs_you` comes before `slow`, and `slow` before `finished`. Within a level the newest comes first.

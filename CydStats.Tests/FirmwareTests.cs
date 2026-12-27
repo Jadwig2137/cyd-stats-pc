@@ -44,7 +44,13 @@ public class FirmwareTests
             Assert.Contains("alert_banner.h", expected);
             Assert.Contains("plugin_page.h", expected);
             Assert.Contains("plugin_http.h", expected);
+            Assert.Contains("look_levels.h", expected);
             Assert.Equal(expected, staged.Order(StringComparer.Ordinal));
+            // Every script that platformio.ini names has to be there, or the build stops.
+            var scripts = File.ReadLines(Path.Combine(folder.FullName, "platformio.ini"))
+                .Where(x => x.StartsWith("extra_scripts")).Select(x => x.Split("pre:")[1].Trim()).ToArray();
+            Assert.Single(scripts);
+            Assert.All(scripts, x => Assert.True(File.Exists(Path.Combine(folder.FullName, x))));
         }
         finally { folder.Delete(true); }
     }
@@ -61,6 +67,7 @@ public class FirmwareTests
             foreach (var name in SketchFiles(Store.Repo()!).Where(x => x != "config.local.h"))
                 File.WriteAllText(Path.Combine(src.FullName, name), name);
             File.WriteAllText(Path.Combine(folder.FullName, "platformio.ini"), "test");
+            File.WriteAllText(Path.Combine(folder.CreateSubdirectory("tools").FullName, "trim_ir_library.py"), "test");
             var settings = new Settings();
             settings.Wifi.Ssid = "x\"\\\n";
             settings.Connection.Mode = "usb_preferred";

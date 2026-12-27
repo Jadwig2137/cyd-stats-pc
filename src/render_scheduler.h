@@ -2,33 +2,13 @@
 
 #include <Arduino.h>
 
-enum RenderDirty : uint16_t {
-  RENDER_NONE = 0,
-  RENDER_HEADER = 1 << 0,
-  RENDER_HOME = 1 << 1,
-  RENDER_HOME_METRICS = 1 << 2,
-  RENDER_PLUGIN = 1 << 3,
-  RENDER_MEDIA_DETAILS = 1 << 4,
-  RENDER_MEDIA_ARTWORK = 1 << 5,
-  RENDER_MEDIA_PROGRESS = 1 << 6,
-  RENDER_SETTINGS = 1 << 7,
-  RENDER_MEDIA_LYRICS = 1 << 8,
-  RENDER_MEDIA_FRAME = 1 << 9,
-  RENDER_MEDIA_SPECTRUM = 1 << 10,
-  RENDER_NAV = 1 << 11,
-  RENDER_FULL = 1 << 15,
-};
-
 class RenderScheduler {
  public:
-  void request(uint16_t regions) { pending_ |= regions; }
-  bool hasPending() const { return pending_ != RENDER_NONE; }
-  uint16_t take() {
-    uint16_t result = pending_;
-    pending_ = RENDER_NONE;
-    return result;
-  }
+  void request() { pending_ = true; }
+  bool hasPending() const { return pending_; }
+  void take() { pending_ = false; }
 
+  // full: every pixel was sent.
   void record(uint32_t durationMs, bool full) {
     lastRenderMs = durationMs;
     maxRenderMs = max(maxRenderMs, durationMs);
@@ -55,7 +35,7 @@ class RenderScheduler {
   uint32_t minFreeHeap = 0;
 
  private:
-  uint16_t pending_ = RENDER_FULL;
+  bool pending_ = true;
   uint32_t lastLoopAt_ = 0;
   uint64_t totalRenderMs = 0;
 };

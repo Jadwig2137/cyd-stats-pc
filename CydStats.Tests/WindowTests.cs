@@ -5,6 +5,7 @@ using System.Reflection;
 
 namespace CydStats.Tests;
 
+[Collection("Window")] // WPF cannot load the same page on two threads at once.
 public class WindowTests
 {
     [Fact]
@@ -32,6 +33,7 @@ public class WindowTests
                 Assert.Equal("COM9", synced.Connection.SerialPort);
                 Assert.Equal("draft", synced.Wifi.Ssid);
                 Assert.Equal("monochrome", synced.Display.Theme);
+                Assert.Equal("Levels", ((System.Windows.Controls.ComboBox)fields["display.theme"]).SelectedItem);
                 Assert.False(synced.Music.Lyrics);
                 Assert.True(synced.Music.Spectrum);
                 ((System.Windows.Controls.CheckBox)fields["music.lyrics"]).IsChecked = true;
@@ -44,6 +46,19 @@ public class WindowTests
                 Assert.All(fields.Values, f => Assert.NotEmpty(System.Windows.Automation.AutomationProperties.GetName(f)));
                 Assert.True(music.Lyrics && !music.Spectrum);
                 Assert.Equal(-250, music.LyricsOffsetMs);
+                // The picker saves the id, shows the name and keeps an output that is not connected.
+                Assert.Equal("", music.SpectrumDevice);
+                var picker = (System.Windows.Controls.ComboBox)fields["music.spectrum_device"];
+                var outputs = typeof(MainWindow).GetField("outputs", flags)!;
+                var show = typeof(MainWindow).GetMethod("ShowOutputs", flags)!;
+                outputs.SetValue(window, new SoundOutput[] { new("id-1", "Speakers"), new("id-2", "Headset", true) });
+                show.Invoke(window, [picker, "id-2"]);
+                Assert.Equal(["Automatic", "Speakers", "Headset  ·  playing now"], picker.Items.Cast<SoundOutput>().Select(x => x.ToString()));
+                Assert.Equal("id-2", ((Settings)read.Invoke(window, [Array.Empty<string>()])!).Music.SpectrumDevice);
+                outputs.SetValue(window, Array.Empty<SoundOutput>());
+                show.Invoke(window, [picker, "id-2"]);
+                Assert.Equal("Chosen output (not connected)", picker.SelectedItem.ToString());
+                Assert.Equal("id-2", ((Settings)read.Invoke(window, [Array.Empty<string>()])!).Music.SpectrumDevice);
                 var pages = (System.Windows.Controls.Grid)window.FindName("Pages");
                 var root = (FrameworkElement)window.Content;
                 for (int i = 0; i < pages.Children.Count; i++)

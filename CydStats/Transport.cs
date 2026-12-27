@@ -425,7 +425,7 @@ public sealed class Transport : IDisposable
         {
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Security.TelemetryToken);
             req.Content = new ByteArrayContent(data);
-            req.Content.Headers.ContentType = new MediaTypeHeaderValue(artId == null ? "application/json" : "image/jpeg");
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue(artId == null ? "application/json" : data.Length == CoverArt.PixelBytes ? "image/x-rgb565" : "image/jpeg");
             if (artId != null) req.Headers.Add("X-Artwork-ID", artId);
         }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

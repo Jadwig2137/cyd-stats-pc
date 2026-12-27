@@ -61,6 +61,7 @@ public partial class MainWindow : Window
         Fill(saved);
         this.plugins.RotationSeconds = saved.Plugins.RotationSeconds;
         _ = OpenPlugins();
+        if (saved.Music.SpectrumDevice.Length > 0) _ = FindOutputs(); // Shows its name instead of its id.
         _ = Task.Run(() => temperatures.Monitor(lifetime.Token));
         _ = Task.Run(() => MonitorLocal(lifetime.Token));
     }

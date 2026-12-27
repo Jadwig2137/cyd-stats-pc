@@ -48,6 +48,8 @@ public sealed class Settings
         Display.Validate();
         if (Music.LyricsOffsetMs is < -5000 or > 5000)
             throw new InvalidDataException("The lyrics offset must be between -5000 and 5000 ms.");
+        if (Music.CoverTone is null || !CoverArt.Tones.ContainsKey(Music.CoverTone))
+            throw new InvalidDataException("The cover tone must be natural, deep or deepest.");
         if (Plugins.RotationSeconds is < 5 or > 300)
             throw new InvalidDataException("The plugin rotation time must be between 5 and 300 seconds.");
         if (Protocol.Version != 2 || Protocol.StaleAfterMs <= 0)
@@ -120,7 +122,9 @@ public sealed class Music
     // Off by default because titles are sent to lrclib.net.
     public bool Lyrics { get; set; }
     public bool Spectrum { get; set; } = true;
+    public string SpectrumDevice { get; set => field = value ?? ""; } = ""; // Windows id of a sound output, empty = automatic.
     public int LyricsOffsetMs { get; set; }
+    public string CoverTone { get; set; } = "deep"; // One of CoverArt.Tones.
 }
 public sealed class Tokens
 {

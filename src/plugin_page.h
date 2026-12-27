@@ -21,20 +21,8 @@ struct PluginRow {
   const char *value() const { return content + 41; }
   uint8_t sample(uint8_t index) const { return (uint8_t)content[index]; }
 
-  bool sameAs(const PluginRow &other) const {
-    return type == other.type && color == other.color && icon == other.icon &&
-           y == other.y && height == other.height && percent == other.percent &&
-           sampleCount == other.sampleCount && !memcmp(content, other.content, sizeof(content));
-  }
-
   // Holds either a 96-byte text, label/value (40 + 56), or 24 chart samples.
   char content[98];
-};
-
-struct PluginPageChanges {
-  bool heading;
-  uint8_t rows;      // Bits for rows in the new page.
-  uint8_t clearFrom; // Clear from this screen y through 203; 204 means no clearing.
 };
 
 struct PluginPage {
@@ -51,21 +39,6 @@ struct PluginPage {
     if (!rowCount) return kTop;
     const PluginRow &last = rows[rowCount - 1];
     return last.y + last.height;
-  }
-
-  PluginPageChanges changesFrom(const PluginPage &previous) const {
-    PluginPageChanges change{};
-    change.heading = present != previous.present || position != previous.position ||
-                     count != previous.count || strcmp(title, previous.title) != 0;
-    uint8_t prior = 0;
-    for (uint8_t index = 0; index < rowCount; index++) {
-      while (prior < previous.rowCount && previous.rows[prior].y < rows[index].y) prior++;
-      if (prior == previous.rowCount || !rows[index].sameAs(previous.rows[prior])) {
-        change.rows |= 1u << index;
-      }
-    }
-    change.clearFrom = endY() < previous.endY() ? endY() : kEnd;
-    return change;
   }
 };
 
@@ -495,7 +468,6 @@ class PluginPageState {
     if (!plugin_detail::page(json, json.field(*root, "page"), staged_.page) ||
         !plugin_detail::alert(json, json.field(*root, "alert"), staged_.alert)) return false;
     if (fresh_ && matchingSession) {
-      changes_ = staged_.page.changesFrom(live_.page);
       live_ = staged_;
       synced_ = true;
     }
@@ -503,7 +475,6 @@ class PluginPageState {
   }
 
   void startSession() {
-    changes_ = {live_.page.present, 0, live_.page.rowCount ? PluginPage::kTop : PluginPage::kEnd};
     memset(&live_, 0, sizeof(live_));
     seenTelemetry_ = fresh_ = true;
     synced_ = false;
@@ -525,12 +496,10 @@ class PluginPageState {
   }
 
   const PluginSnapshot &snapshot() const { return live_; }
-  PluginPageChanges changes() const { return changes_; }
 
  private:
   PluginSnapshot live_{}, staged_{};
   plugin_detail::Token tokens_[plugin_detail::Json::kSlots];
-  PluginPageChanges changes_{false, 0, PluginPage::kEnd};
   bool seenTelemetry_ = false, fresh_ = false, synced_ = false;
 };
 

@@ -70,6 +70,12 @@ public partial class MainWindow
             var combo = new ComboBox { ItemsSource = choices, IsEditable = path == "connection.serial_port" };
             input = combo;
         }
+        else if (path == "music.spectrum_device")
+        {
+            var combo = new ComboBox { ItemsSource = new[] { SoundOutput.Automatic } };
+            combo.DropDownOpened += async (_, _) => await FindOutputs();
+            input = combo;
+        }
         else if (path.Contains("token") || path == "wifi.password") input = new PasswordBox();
         else if (Node(defaults, path) is JsonValue v && v.TryGetValue<bool>(out _)) input = new CheckBox { Content = "Enabled" };
         else input = new TextBox();
@@ -94,10 +100,31 @@ public partial class MainWindow
         foreach (var key in path.Split('.')) node = node?[key];
         return node;
     }
+    // The looks of the display keep the ids that the themes of older firmware had.
+    static readonly Dictionary<string, string> looks = new() { ["cyberpunk"] = "Big type", ["dark_neon"] = "Gauges", ["monochrome"] = "Levels" };
+    static string LookId(string name) => looks.FirstOrDefault(x => x.Value == name).Key ?? name;
+
+    IReadOnlyList<SoundOutput> outputs = [];
+    // Lists what was found and keeps the selection, even when that output is unplugged.
+    void ShowOutputs(ComboBox combo, string selected)
+    {
+        List<SoundOutput> items = [SoundOutput.Automatic, .. outputs];
+        if (!items.Any(x => x.Id == selected)) items.Add(new(selected, "Chosen output (not connected)"));
+        combo.ItemsSource = items;
+        combo.SelectedItem = items.First(x => x.Id == selected);
+    }
+    async Task FindOutputs()
+    {
+        try { outputs = await Task.Run(Spectrum.Outputs); }
+        catch (Exception ex) { Log($"Could not list the sound outputs ({ex.GetType().Name})."); return; }
+        ShowOutputs((ComboBox)fields["music.spectrum_device"], Value("music.spectrum_device"));
+    }
+
     string Value(string key) => fields[key] switch
     {
         PasswordBox p => p.Password,
-        ComboBox c => c.IsEditable ? c.Text.Trim() : c.SelectedItem?.ToString() ?? "",
+        ComboBox { SelectedItem: SoundOutput output } => output.Id,
+        ComboBox c => c.IsEditable ? c.Text.Trim() : LookId(c.SelectedItem?.ToString() ?? ""),
         CheckBox b => b.IsChecked == true ? "true" : "false",
         TextBox t => t.Text.Trim(),
         _ => ""
@@ -114,7 +141,8 @@ public partial class MainWindow
                 case TextBox t: t.Text = value; break;
                 case PasswordBox p: p.Password = value; break;
                 case ComboBox c when c.IsEditable: c.Text = value; break;
-                case ComboBox c: c.SelectedItem = value; break;
+                case ComboBox c when key == "music.spectrum_device": ShowOutputs(c, value); break;
+                case ComboBox c: c.SelectedItem = looks.GetValueOrDefault(value, value); break;
             }
         }
         if (prefix is "" or "display.") trendSeconds = settings.Display.TrendSeconds;
@@ -157,7 +185,7 @@ public partial class MainWindow
         } });
         Page("\uE7F4","Display","Read the screen settings or apply your changes.",new StackPanel { Children = {
             Buttons(ActionButton("Apply to CYD",Apply,true),ActionButton("Sync from CYD",Sync),ActionButton("Load profile",ImportProfile),ActionButton("Export profile",ExportProfile)),
-            Group("Appearance",Field("display.theme","Theme","cyberpunk","dark_neon","monochrome"),
+            Group("Appearance",Field("display.theme","Look",[..looks.Values]),
                 Field("display.layout","Layout","balanced","performance","media"),
                 Field("display.brightness_mode","Brightness","auto","manual"),Field("display.manual_brightness","Manual level (20–100%)"),
                 Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion")),
@@ -181,7 +209,10 @@ public partial class MainWindow
                 Label("Music", 16, bold:true),
                 Note("Synced lyrics sends the title, artist, album and duration of whatever Windows reports as playing, including browser videos, to lrclib.net. The spectrum works over USB only."),
                 FieldGrid(Field("music.lyrics","Synced lyrics"),Field("music.lyrics_offset_ms","Lyrics offset (±5000 ms, positive = later)"),
-                    Field("music.spectrum","Audio spectrum"))
+                    Field("music.spectrum","Audio spectrum"),Field("music.spectrum_device","Spectrum sound"),
+                    Field("music.cover_tone","Cover tone on the display",[..CoverArt.Tones.Keys])),
+                Note("Spectrum sound is the output the spectrum listens to. If the bars stay empty, play some music, open the list and choose the output marked \"playing now\". Then save the settings."),
+                Note("Cover tone darkens the medium tones of album covers, which the display shows too bright. Needs firmware 5.1.")
             }}),
             Note("The built-in CPU reader works independently of the external sensor setting. NVIDIA readings use NVML.")
         } });

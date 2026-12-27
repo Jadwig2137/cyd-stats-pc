@@ -226,7 +226,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     volatile Track track = new(new());
     volatile JsonObject weather = new();
     volatile Sample measured = Sample.Empty;
-    readonly Media media = new();
+    readonly Media media = new(settings.Music.CoverTone);
     readonly Stopwatch clock = Stopwatch.StartNew();
 
     // Replaced by tests.
@@ -358,7 +358,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             bool showSpectrum = settings.Music.Spectrum && settings.Connection.Mode != "wifi_only";
             if (showSpectrum && levels == null)
             {
-                var spectrum = new Spectrum(log, player: () => track.Song.Source);
+                var spectrum = new Spectrum(log, player: () => track.Song.Source, chosen: settings.Music.SpectrumDevice);
                 levels = spectrum.Levels;
                 jobs.Add(Background("Spectrum", spectrum.Run, log, ct));
             }
@@ -448,14 +448,15 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 {
                     try
                     {
-                        if (Environment.TickCount64 >= check)
+                        // The answer also tells whether the display takes finished pixels.
+                        if (Environment.TickCount64 >= check || link.Features == null)
                         {
                             check = Environment.TickCount64 + 60000;
                             cached = (string?)(await link.Status(ct))["cached_artwork_id"];
                         }
                         if (cached != id)
                         {
-                            await link.Send(Op.Artwork, song.Cover, ct, id);
+                            await link.Send(Op.Artwork, link.Features?.CoverPixels == true && song.Pixels is { } pixels ? pixels : song.Cover, ct, id);
                             cached = id;
                         }
                         artwork.Reset();

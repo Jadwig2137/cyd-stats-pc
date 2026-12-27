@@ -1,7 +1,7 @@
 namespace CydStats;
 
 // What the connected display said about itself in its status.
-public sealed record DisplayFeatures(bool Spectrum = false, bool Plugins = false, PluginLimits? Limits = null)
+public sealed record DisplayFeatures(bool Spectrum = false, bool Plugins = false, PluginLimits? Limits = null, bool CoverPixels = false)
 {
     public static DisplayFeatures Read(byte[] status)
     {
@@ -10,7 +10,7 @@ public sealed record DisplayFeatures(bool Spectrum = false, bool Plugins = false
             var json = JsonNode.Parse(status);
             var names = json?["capabilities"] is JsonArray list
                 ? list.Select(x => x is JsonValue v && v.TryGetValue<string>(out var name) ? name : null).ToArray() : [];
-            return new(names.Contains("audio_spectrum"), names.Contains("plugin_pages"), ReadLimits(json));
+            return new(names.Contains("audio_spectrum"), names.Contains("plugin_pages"), ReadLimits(json), names.Contains("cover_rgb565"));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return new(); }
     }
