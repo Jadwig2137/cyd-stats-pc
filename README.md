@@ -8,6 +8,8 @@ New in 5.1:
 
 - **Three looks.** The display is redesigned from scratch. Choose **Big type**, **Gauges** or **Levels** in its settings or under **Display → Look** in the app.
 - **No flicker.** The display draws each screen in memory and sends only the parts that changed. Nothing is erased first.
+- **Better covers.** The app sends finished pixels instead of a compressed picture, with the shades between the display's colours. [Cover tone](#cover-quality) sets how dark the medium tones are.
+- **Choose the sound for the spectrum.** [Spectrum sound](#audio-spectrum) sets the output when the app picks the wrong one.
 - **Smooth animations.** Readings glide, lyric lines rise, and tabs, toggles and alerts slide. Turn them off with **Animations** in the display settings.
 
 ![The three looks: Home, Lyrics and Plugins](docs/looks.png)
@@ -101,11 +103,21 @@ Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the 
 
 ### Audio spectrum
 
-**Audio spectrum** is on by default. The app analyses the sound of the output that the player uses, even if it is not the default one, as with SteelSeries Sonar. If it cannot recognise the player, it takes the default output, or the loudest one when the default is silent. Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
+**Audio spectrum** is on by default. The app analyses the sound of the output that the player uses, even if it is not the default one, as with SteelSeries Sonar. If it cannot recognise the player, it takes the default output, or the loudest one when the default is silent. That can go wrong with virtual mixers.
+
+If the bars stay empty, play some music, open **Sources → Spectrum sound** and choose the output marked `playing now`, then **Save settings**. The app then always listens to that output. While it is unplugged, the app chooses by itself again. When the output stays silent for 15 seconds of music, **Activity** says so.
+
+Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
 
 ### Cover colour
 
 The app picks the dominant saturated colour of the cover and lightens it until it is readable. Big type and Gauges use it for the progress and the current lyric line, on Media and in the **Media** layout of Home. Levels uses it as the background. With a colourless cover each look uses its own colour.
+
+### Cover quality
+
+The app shrinks a cover to the 112×112 pixels of the display and mixes its 65,536 colours finely, so soft gradients stay soft. It sends the result uncompressed, over USB and Wi-Fi. Firmware before 5.1.0 gets a JPEG instead.
+
+The display shows medium tones too bright. **Sources → Cover tone on the display** corrects this for covers: `natural` changes nothing, `deep` is the default and `deepest` is the strongest. Choose **Save settings** to see the change.
 
 ## Plugins
 

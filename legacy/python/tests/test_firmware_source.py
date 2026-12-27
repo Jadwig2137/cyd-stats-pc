@@ -145,6 +145,12 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (!cover) return;", save)
         self.assertIn("coverReady = lastJpegResult == JDR_OK && lastJpegBlocks > 0;", save)
         self.assertEqual(self.source.count("TJpgDec.drawJpg("), 1)
+        # Finished pixels are told apart from a JPEG by their size alone.
+        self.assertIn("memcpy(cover, data, length);", save)
+        self.assertLess(24 * 1024, 112 * 112 * 2)
+        self.assertLess(1 + 40 + 112 * 112 * 2, 32 * 1024)
+        self.assertEqual(self.source.count("!validArtwork("), 2)
+        self.assertIn('capabilities.add("cover_rgb565");', self.source)
         self.assertNotIn("TJpgDec.setSwapBytes", self.source)  # The canvas uses the native order,
         self.assertIn("tft.setSwapBytes(true);", self.source)  # and the panel gets it swapped.
         self.assertIn('doc["cached_artwork_id"]', self.source)

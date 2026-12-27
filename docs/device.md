@@ -102,14 +102,14 @@ The firmware exposes these local-network endpoints:
 - `GET /status` — firmware, capabilities, IP, RSSI, heap, display config (`display` object), and artwork-decoder/performance diagnostics without secrets
 - `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
 - `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
-- `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) JPEG upload, limited to 24 KB and identified by `X-Artwork-ID`
+- `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) cover upload identified by `X-Artwork-ID`: `image/jpeg` up to 24 KB, or `image/x-rgb565` with exactly 25,088 bytes
 - `POST /api/v2/plugin`: authenticated (`telemetry_token`) plugin page and alert, limited to 4096 bytes
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
 
 The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3, v4 and v5 firmware.
 
-Artwork is obtained from Windows SMTC, cropped to 112×112, JPEG-encoded, hashed, and sent only when its hash changes or the device cache is missing it.
+Artwork is obtained from Windows SMTC, cropped to 112×112, hashed, and sent only when its hash changes or the device cache is missing it. Firmware 5.1.0 lists `cover_rgb565` in `capabilities` and gets finished RGB565 pixels, row by row, two bytes each with the low byte first. Older firmware gets a JPEG. Over USB both use the artwork frame, and the size of 25,088 bytes marks the pixels.
 
 Telemetry rejects unknown protocol versions, malformed sections, invalid percentages, negative rates, invalid playback states, and impossible media ranges. Missing sensor values are sent as JSON `null`.
 
@@ -140,7 +140,7 @@ While the display has no plugin content for the current connection, its replies 
 
 ### Capabilities and compatibility
 
-Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
+Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
 
 Firmware 5.0.0 adds `plugin_pages` to `capabilities` in `/status` and removes `extended_trends`. The app sends plugin messages only to a display that lists `plugin_pages`.
 

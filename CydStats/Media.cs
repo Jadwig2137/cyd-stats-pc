@@ -20,7 +20,7 @@ public record Song(string Title = "", string Artist = "", string Album = "", str
     ushort? Accent = null, IReadOnlyList<LyricLine>? Lyrics = null);
 
 // MeasuredAt is the Environment.TickCount64 of Song.PositionS. Query keeps the text from before romanization.
-public record Track(Song Song, byte[]? Cover = null, TrackQuery? Query = null, long? MeasuredAt = null, double Rate = 1)
+public record Track(Song Song, byte[]? Cover = null, TrackQuery? Query = null, long? MeasuredAt = null, double Rate = 1, byte[]? Pixels = null)
 {
     // The song with its position moved to now. This track itself stays as measured.
     public Song At(long now) => Song.State == "playing" && Song.PositionS is { } position && MeasuredAt is { } measured
@@ -88,12 +88,15 @@ public sealed class Media : IDisposable
     readonly Subscription<GlobalSystemMediaTransportControlsSession> player;
     int replaced;
     string? key;
-    byte[]? cover;
+    CoverArt? cover;
     string? id;
     ushort? accent;
 
-    public Media()
+    readonly string tone;
+
+    public Media(string tone = "natural")
     {
+        this.tone = tone;
         void Replaced(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs e)
         {
             Interlocked.Increment(ref replaced);
@@ -178,16 +181,16 @@ public sealed class Media : IDisposable
                 if (thumbnail.Size is > 0 and <= 16000000)
                 {
                     using var stream = thumbnail.AsStreamForRead();
-                    cover = Artwork(stream);
-                    id = Convert.ToHexStringLower(SHA256.HashData(cover))[..20];
-                    accent = Accent(cover);
+                    cover = CoverArt.Create(stream, tone);
+                    id = Convert.ToHexStringLower(SHA256.HashData(cover.Pixels))[..20];
+                    accent = Accent(cover.Jpeg);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { cover = null; }
         }
         return new(new Song(Text(meta.Title), Text(meta.Artist), Text(meta.AlbumTitle), Text(session.SourceAppUserModelId),
-            state, pos, length, id, accent), cover,
-            new(meta.Title ?? "", meta.Artist ?? "", meta.AlbumTitle ?? "", length), measured, rate);
+            state, pos, length, id, accent), cover?.Jpeg,
+            new(meta.Title ?? "", meta.Artist ?? "", meta.AlbumTitle ?? "", length), measured, rate, cover?.Pixels);
     }
 
     // Browsers update the timeline only on play and seek, so in a long recording it may be hours old.
@@ -288,25 +291,6 @@ public sealed class Media : IDisposable
             if (parts[i] is [>= 'a' and <= 'z' and not ('a' or 'e' or 'i' or 'o' or 'u') and var first, var second, ..])
                 parts[i] = (first == 'c' && second == 'h' ? 't' : first) + parts[i];
         return string.Concat(parts);
-    }
-
-    public static byte[] Artwork(Stream stream)
-    {
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.StreamSource = stream;
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = 224;
-        image.EndInit();
-        int side = Math.Min(image.PixelWidth, image.PixelHeight);
-        var crop = new CroppedBitmap(image, new Int32Rect((image.PixelWidth - side) / 2, (image.PixelHeight - side) / 2, side, side));
-        var resized = new TransformedBitmap(crop, new System.Windows.Media.ScaleTransform(112d / side, 112d / side));
-        var jpg = new JpegBitmapEncoder { QualityLevel = 72 };
-        jpg.Frames.Add(BitmapFrame.Create(resized));
-        using var buffer = new MemoryStream();
-        jpg.Save(buffer);
-        if (buffer.Length > 24576) throw new InvalidDataException("Cover exceeds the CYD limit.");
-        return buffer.ToArray();
     }
 }
 

@@ -55,7 +55,7 @@ public class SettingsTests
         Assert.Equal(0, old.Music.LyricsOffsetMs);
 
         var file = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "example.json")))!.AsObject();
-        Assert.Equal(["lyrics", "spectrum", "lyrics_offset_ms"], file["music"]!.AsObject().Select(x => x.Key));
+        Assert.Equal(["lyrics", "spectrum", "spectrum_device", "lyrics_offset_ms", "cover_tone"], file["music"]!.AsObject().Select(x => x.Key));
         file.Remove("music");
         var path = Path.GetTempFileName();
         try

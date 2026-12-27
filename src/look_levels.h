@@ -196,22 +196,22 @@ class LevelsLook {
     const int fill = s.progress(192);
     c.rect(120 + fill, 57, 192 - fill, 7, mix(color, kWhite, 14));
     c.rect(120, 57, fill, 7, kInk);
-    const int lift = (int)(18 * s.lineLag);
-    c.clip(69, 24);
-    c.text(56, 74 + lift, 256, kArchivo13, arriving(kInk, color, s.lineLag), s.previousLine);
-    c.clip(93, 56);
-    if (c.touches(93, 56)) {
+    if (c.touches(66, 104)) {
       const WrappedText line(s.currentLine, 256, s.lyricsMessage ? kArchivo15 : kArchivo26, s.lyricsMessage ? kArchivo15 : kArchivo22);
+      // The three lines stay close together, however tall the middle one is.
+      const int step = line.font->size + 2, tall = line.second[0] ? 2 * step : step;
+      const int previous = 120 - (tall + 36) / 2, current = previous + 18, next = current + tall + 5;
+      const int lift = (int)(18 * s.lineLag);
       const uint16_t ink = arriving(kInk, color, s.lineLag);
-      const int step = line.font->size + 2, y = 120 + 2 * lift;
-      if (line.second[0]) {
-        c.text(56, y - step, 256, *line.font, ink, line.first);
-        c.text(56, y, 256, *line.font, ink, line.second);
-      } else c.text(56, y - 1 - line.font->size / 2, 256, *line.font, ink, line.first);
+      if (lift) c.clip(previous - 5, 22);
+      c.text(56, previous + lift, 256, kArchivo13, ink, s.previousLine);
+      if (lift) c.clip(current - 1, tall + 2);
+      c.text(56, current + 2 * lift, 256, *line.font, ink, line.first);
+      if (line.second[0]) c.text(56, current + step + 2 * lift, 256, *line.font, ink, line.second);
+      if (lift) c.clip(next - 4, 170 - next + 4);
+      c.text(56, next + lift, 256, kArchivo13, ink, s.nextLine);
+      c.unclip();
     }
-    c.clip(149, 21);
-    c.text(56, 153 + lift, 256, kArchivo13, arriving(kInk, color, s.lineLag), s.nextLine);
-    c.unclip();
     const int base = s.banner ? 192 : 240, tallest = s.banner ? 20 : 66;
     for (int i = 0; i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255, x = kRail + i * 17 / 2;

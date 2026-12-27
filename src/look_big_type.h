@@ -233,21 +233,22 @@ class BigTypeLook {
     snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
     const bool isLive = s.link == Link::Live;
     c.text(232, 53, 76, kBarlow13, isLive ? kGrey : kYellow, isLive ? times : s.linkText(), Align::Right);
-    c.clip(68, 24);
-    c.text(12, 74 + (int)(18 * s.lineLag), 296, kBarlow16, arriving(kGrey, kBlack, s.lineLag), s.previousLine);
-    c.clip(92, 62);
-    if (c.touches(92, 62)) {
+    if (c.touches(66, 114)) {
       const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
-      const uint16_t color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, s.lineLag);
-      const int step = line.font->size, y = 124 + (int)(34 * s.lineLag);
-      if (line.second[0]) {
-        c.text(12, y - step, 296, *line.font, color, line.first);
-        c.text(12, y + 1, 296, *line.font, color, line.second);
-      } else c.text(12, y - step / 2, 296, *line.font, color, line.first);
+      // The three lines stay close together, however tall the middle one is.
+      const int step = line.font->size, tall = line.second[0] ? 2 * step : step;
+      const int previous = 124 - (tall + 40) / 2, current = previous + 20, next = current + tall + 4;
+      const int lift = (int)(18 * s.lineLag), middle = current + (int)(34 * s.lineLag);
+      const uint16_t dim = arriving(kGrey, kBlack, s.lineLag), color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, s.lineLag);
+      if (lift) c.clip(previous - 6, 24);
+      c.text(12, previous + lift, 296, kBarlow16, dim, s.previousLine);
+      if (lift) c.clip(current - 2, tall + 2);
+      c.text(12, middle, 296, *line.font, color, line.first);
+      if (line.second[0]) c.text(12, middle + step + 1, 296, *line.font, color, line.second);
+      if (lift) c.clip(next - 4, 180 - next + 4);
+      c.text(12, next + lift, 296, kBarlow16, dim, s.nextLine);
+      c.unclip();
     }
-    c.clip(154, 25);
-    c.text(12, 159 + (int)(18 * s.lineLag), 296, kBarlow16, arriving(kGrey, kBlack, s.lineLag), s.nextLine);
-    c.unclip();
     for (int i = 0; i < 32; i++) {
       const int height = (s.spectrum[i] * 22 + 127) / 255;
       c.rect(12 + i * 298 / 32, 202 - height, 7, height, kWhite);

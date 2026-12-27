@@ -1,5 +1,6 @@
 #pragma once
 
+#include <initializer_list>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -162,7 +163,7 @@ class Canvas {
       const uint16_t *line = source + (halved ? 2 * j : j) * size;
       for (int i = 0; i < shown; i++) {
         uint16_t color = line[i];
-        if (halved) color = mix(mix(line[2 * i], line[2 * i + 1], 16), mix(line[2 * i + size], line[2 * i + 1 + size], 16), 16);
+        if (halved) color = average(line + 2 * i, size, i, j);
         const int fromX = i < shown - 1 - i ? i : shown - 1 - i, fromY = j < shown - 1 - j ? j : shown - 1 - j;
         blend(x + i, y + j, color, fromX < radius && fromY < radius ? corner(radius, fromX, fromY) * alpha / 32 : alpha);
       }
@@ -170,6 +171,17 @@ class Canvas {
   }
 
  private:
+  // The mean of 2x2 pixels. It falls between two shades most of the time, so neighbours round differently.
+  static uint16_t average(const uint16_t *p, int size, int x, int y) {
+    uint32_t sum = 0, green = 0;  // Red and blue share a sum, 11 bits apart.
+    for (uint16_t color : {p[0], p[1], p[size], p[size + 1]}) {
+      sum += color & 0xF81F;
+      green += color & 0x07E0;
+    }
+    const uint32_t up = y & 1 ? (x & 1 ? 1 : 3) : (x & 1 ? 2 : 0);
+    return (uint16_t)((((sum >> 11) + up) >> 2) << 11 | (((green >> 5) + up) >> 2) << 5 | (((sum & 0x7FF) + up) >> 2));
+  }
+
   uint16_t *at(int x, int y) { return &pixels_[(y - top_) * kWidth + x]; }
 
   void blend(int x, int y, uint16_t color, uint32_t alpha) {

@@ -14,6 +14,7 @@ using CydStats.Plugins;
 namespace CydStats.Tests;
 
 // The real page on a real store in a temporary folder. The window is never shown.
+[Collection("Window")]
 public sealed partial class PluginPageTests : IDisposable
 {
     const string Show = "onUpdate(()=>show({title:'Demo',rows:[{type:'divider'}]}))";

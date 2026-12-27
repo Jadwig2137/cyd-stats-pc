@@ -267,6 +267,29 @@ public class SpectrumTests
         Assert.Equal("gaming", Spectrum.Choose([media with { Peak = 0 }, gaming], null));
         Assert.Equal("gaming", Spectrum.Choose([gaming], "unplugged"));
         Assert.Null(Spectrum.Choose([], "unplugged"));
+        // A chosen output wins even in silence and against the player. While it is unplugged the app decides.
+        Assert.Equal("headset", Spectrum.Choose([gaming, media with { Player = 1 }, headset with { Peak = 0 }], "media", "headset"));
+        Assert.Equal("media", Spectrum.Choose([gaming, media with { Player = 1 }], null, "headset"));
+        Assert.Equal("gaming", Spectrum.Choose([gaming with { Peak = 0.1f }, media], null, ""));
+    }
+
+    [Fact]
+    public async Task SaysOnceThatTheOutputIsSilent()
+    {
+        await using var run = new Session(new FakeOutput());
+        var capture = await run.Capture(0);
+        void Listen(int from, int to) { for (int now = from; now <= to; now += 50) run.Spectrum.Levels(now); }
+        Listen(1000, 15000);
+        Assert.Empty(run.Log);
+        Listen(15050, 60000);
+        Assert.Contains("No sound", Assert.Single(run.Log));
+        // Sound makes a later silence news again, and a pause in the music does not count as silence.
+        capture.Send(Encode(Sine(440, 48000, count: 4096), Mono48));
+        Listen(60050, 70000);
+        Listen(170000, 180000);
+        Assert.Single(run.Log);
+        Listen(180050, 200000);
+        Assert.Equal(2, run.Log.Count);
     }
 
     [Theory]

@@ -108,7 +108,7 @@ Measured on the PC with test data, share of the screen's pixels sent:
 
 A new track costs the most in Levels because the cover colour is its background. At rest, repaints are at least 80 ms apart.
 
-Memory: 19 KB for the band, 2 KB for the hashes and 25 KB for the decoded cover. The cover JPEG is decoded once on arrival and is not kept.
+Memory: 19 KB for the band, 2 KB for the hashes and 25 KB for the decoded cover. The app sends the cover as finished pixels, already mixed from the colours of the panel. Lyrics shows it at half size, where each pixel is the mean of four and is rounded in a fixed 2x2 pattern.
 
 ## Protocol
 

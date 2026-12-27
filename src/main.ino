@@ -77,7 +77,8 @@ static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
 static const char *FIRMWARE_VERSION = "5.1.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
-static const size_t MAX_ARTWORK_BYTES = 24 * 1024;
+static const size_t MAX_JPEG_BYTES = 24 * 1024;
+static const size_t COVER_BYTES = UiState::kCoverSize * UiState::kCoverSize * sizeof(uint16_t);  // Finished RGB565 pixels.
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
@@ -323,11 +324,23 @@ bool jpgOutput(int16_t x, int16_t y, uint16_t width, uint16_t height, uint16_t *
   lastJpegBlocks++; return true;
 }
 
-// Decodes the cover once, on arrival. The JPEG itself is not kept.
+// Finished pixels have exactly the size of the cover, which no accepted JPEG reaches.
+bool validArtwork(const uint8_t *data, size_t length) {
+  return length == COVER_BYTES || (length >= 2 && length <= MAX_JPEG_BYTES && data[0] == 0xFF && data[1] == 0xD8);
+}
+
+// Keeps finished pixels as they are and decodes a JPEG once, on arrival. The JPEG itself is not kept.
 void saveArtwork(const uint8_t *data, size_t length, const String &id) {
   const int size = UiState::kCoverSize;
   cachedArtworkId = id; artworkLength = length; coverReady = false; lastJpegBlocks = 0;
   if (!cover) return;
+  if (length == COVER_BYTES) {
+    memcpy(cover, data, length);
+    lastJpegResult = JDR_OK; lastJpegWidth = lastJpegHeight = size;
+    coverReady = true; coverVersion++;
+    renderScheduler.request();
+    return;
+  }
   lastJpegResult = TJpgDec.getJpgSize(&lastJpegWidth, &lastJpegHeight, data, length);
   if (lastJpegResult == JDR_OK) {
     uint8_t scale = 1;
@@ -706,10 +719,10 @@ void handleArtworkRaw() {
   if (raw.status == RAW_START) {
     resetIncomingArtwork();
     if (!hasBearerToken(configuredTelemetryToken())) { incomingArtworkError = true; return; }
-    incomingArtworkData = (uint8_t *)malloc(MAX_ARTWORK_BYTES);
+    incomingArtworkData = (uint8_t *)malloc(COVER_BYTES);
     incomingArtworkError = incomingArtworkData == nullptr;
   } else if (raw.status == RAW_WRITE) {
-    if (!incomingArtworkError && incomingArtworkData && incomingArtworkLength + raw.currentSize <= MAX_ARTWORK_BYTES) {
+    if (!incomingArtworkError && incomingArtworkData && incomingArtworkLength + raw.currentSize <= COVER_BYTES) {
       memcpy(incomingArtworkData + incomingArtworkLength, raw.buf, raw.currentSize);
       incomingArtworkLength += raw.currentSize;
     } else incomingArtworkError = true;
@@ -722,7 +735,7 @@ void handleArtworkRaw() {
 void handleArtwork() {
   if (!hasBearerToken(configuredTelemetryToken())) { resetIncomingArtwork(); server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   String contentType = server.header("Content-Type"), artworkId = server.header("X-Artwork-ID");
-  if (incomingArtworkError || !incomingArtworkData || !contentType.startsWith("image/jpeg") || !artworkId.length() || artworkId.length() > 40 || incomingArtworkLength < 2 || incomingArtworkLength > MAX_ARTWORK_BYTES || incomingArtworkData[0] != 0xFF || incomingArtworkData[1] != 0xD8) {
+  if (incomingArtworkError || !incomingArtworkData || !contentType.startsWith(incomingArtworkLength == COVER_BYTES ? "image/x-rgb565" : "image/jpeg") || !artworkId.length() || artworkId.length() > 40 || !validArtwork(incomingArtworkData, incomingArtworkLength)) {
     resetIncomingArtwork();
     server.send(400, "application/json", "{\"error\":\"invalid artwork\"}"); return;
   }
@@ -783,7 +796,7 @@ void populateStatus(JsonDocument &doc) {
   sleep["start"] = displayConfig.sleepStart;
   sleep["end"] = displayConfig.sleepEnd;
   JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
-  capabilities.add("media_lyrics"); capabilities.add("media_accent"); capabilities.add("audio_spectrum");
+  capabilities.add("media_lyrics"); capabilities.add("media_accent"); capabilities.add("audio_spectrum"); capabilities.add("cover_rgb565");
   capabilities.add("plugin_pages");
 }
 
@@ -845,9 +858,9 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   }
   if (type == SERIAL_ARTWORK) {
     if (length < 4) { sendSerialNack(sequence, "invalid artwork"); return; }
-    size_t idLength = payload[0], jpegLength = length - idLength - 1;
-    if (!idLength || idLength > 40 || length <= idLength + 2 || jpegLength > MAX_ARTWORK_BYTES || payload[idLength + 1] != 0xFF || payload[idLength + 2] != 0xD8) { sendSerialNack(sequence, "invalid artwork"); return; }
-    saveArtwork(payload + idLength + 1, jpegLength, String((const char *)(payload + 1), idLength));
+    size_t idLength = payload[0], artLength = length - idLength - 1;
+    if (!idLength || idLength > 40 || length <= idLength + 2 || !validArtwork(payload + idLength + 1, artLength)) { sendSerialNack(sequence, "invalid artwork"); return; }
+    saveArtwork(payload + idLength + 1, artLength, String((const char *)(payload + 1), idLength));
     sendSerialAck(sequence); return;
   }
   if (type == SERIAL_TIME_SYNC) {
@@ -1022,7 +1035,7 @@ void reconnectWiFi() {
 
 void setup() {
   Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64); Serial.begin(SERIAL_BAUD); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); tft.setSwapBytes(true);
-  cover = (uint16_t *)malloc(UiState::kCoverSize * UiState::kCoverSize * sizeof(uint16_t)); TJpgDec.setCallback(jpgOutput);
+  cover = (uint16_t *)malloc(COVER_BYTES); TJpgDec.setCallback(jpgOutput);
   pinMode(TOUCH_CS_PIN, OUTPUT); digitalWrite(TOUCH_CS_PIN, HIGH); pinMode(TOUCH_IRQ_PIN, INPUT);
   touchSPI.begin(TOUCH_CLK_PIN, TOUCH_MISO_PIN, TOUCH_MOSI_PIN, TOUCH_CS_PIN); irsend.begin(); setupWiFi();
   setupBacklight();

@@ -326,6 +326,19 @@ static void checkText() {
   CHECK(!strcmp(memoryPair(19864223744ull, 34276900864ull), "18.5 of 32 G"));
   CHECK(!strcmp(timeText(3725), "62:05") && !strcmp(timeText(NAN), "--:--"));
   CHECK(!strcmp(number(-0.2f), "0") && !strcmp(percentText(NAN), "--"));
+  // At half size a plain picture keeps its colour and a mixture of two shades becomes the shade between them.
+  static uint16_t plain[112 * 112], mixture[112 * 112];
+  for (int i = 0; i < 112 * 112; i++) {
+    plain[i] = 0xA5B7;
+    mixture[i] = (i + i / 112) % 2 ? rgb(0x848484) : rgb(0x7B7D7B);
+  }
+  canvas.begin(0);
+  canvas.image(0, 0, plain, 112, true);
+  for (int y = 0; y < 30; y++) for (int x = 0; x < 56; x++) CHECK(canvas.row(y)[x] == 0xA5B7);
+  canvas.image(0, 0, mixture, 112, true);
+  int bright = 0;
+  for (int y = 0; y < 30; y++) for (int x = 0; x < 56; x++) bright += canvas.row(y)[x] >> 11 == 16;
+  CHECK(bright == 30 * 56 / 2);
   CHECK(Canvas::textWidth(kBarlow80, "11") == Canvas::textWidth(kBarlow80, "88"));
   CHECK(Canvas::textWidth(kRubik15, "\xC5") > 0);  // A cut character must not read past the end.
 }

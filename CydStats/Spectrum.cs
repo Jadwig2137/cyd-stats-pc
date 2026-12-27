@@ -20,6 +20,13 @@ public interface IAudioOutput : IDisposable
 // Peaks are 0-1. Player is null when the media player has no active sound on this output.
 public record struct AudioLevel(string Device, bool Default, float Peak, float? Player);
 
+// Playing: some sound was going through it when the list was made.
+public sealed record SoundOutput(string Id, string Name, bool Playing = false)
+{
+    public static readonly SoundOutput Automatic = new("", "Automatic");
+    public override string ToString() => Playing ? Name + "  ·  playing now" : Name;
+}
+
 public interface IAudioCapture : IDisposable
 {
     WaveFormat Format { get; }
@@ -28,7 +35,7 @@ public interface IAudioCapture : IDisposable
 
 // Levels of the sound Windows is playing. Audio never leaves this class, only 32 levels do.
 // Captures on demand: an open audio stream can keep the PC awake, so there is none unless Levels is being called.
-public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<string?>? player = null)
+public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<string?>? player = null, string? chosen = null)
 {
     public const int Bands = 32;
     const double Lowest = 40, Highest = 16000, Range = 65; // Hz, Hz, dB
@@ -36,6 +43,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     const float FallPerMs = 255f / 600;
     const int QuietAfterMs = 100;       // Packets arrive about every 30 ms while anything plays.
     const int ForgetAfterMs = 2000;     // Sound from before a longer gap between calls is not shown.
+    const int SilentAfterMs = 15000;    // Music without any sound for this long means a wrong output.
     const int IdleAfterMs = 5000;       // The capture closes this long after the last call.
 
     readonly Lock gate = new();
@@ -46,7 +54,8 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     byte[] target = new byte[Bands];
     int position;
     bool fresh;
-    long heard, last;
+    long heard, last, sounded;
+    bool listening, silent; // Listening is false until the first call after a capture has started.
     long wantedUntil = long.MinValue;
     TaskCompletionSource wanted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Task closing = Task.CompletedTask;
@@ -55,6 +64,14 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     // open or asks for it, without waiting for it.
     public byte[]? Levels(long now)
     {
+        var levels = Measure(now, out bool silence);
+        if (silence) log("Spectrum: No sound on the output the app listens to. Choose another one under Sources → Spectrum sound.");
+        return levels;
+    }
+
+    byte[]? Measure(long now, out bool silence)
+    {
+        silence = false;
         lock (gate)
         {
             wantedUntil = clock() + IdleAfterMs;
@@ -65,6 +82,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
             if (passed > ForgetAfterMs)
             {
                 fresh = false;
+                sounded = now;
                 Array.Clear(ring);
                 Array.Clear(target);
                 Array.Clear(shown);
@@ -83,6 +101,8 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
                 Array.Clear(ring);
                 Array.Clear(target);
             }
+            if (!listening || Array.Exists(target, x => x > 0)) (sounded, listening, silent) = (now, true, false);
+            else if (!silent && now - sounded > SilentAfterMs) silence = silent = true;
             float fall = passed * FallPerMs;
             var levels = new byte[Bands];
             for (int i = 0; i < Bands; i++)
@@ -93,7 +113,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
 
     // Runs until cancelled. Reopens the output after errors or when the player moves to another one.
     public Task Run(CancellationToken ct) => Task.Run(() =>
-        Follow(() => new Output(player), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), ct), ct);
+        Follow(() => new Output(player, chosen), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), ct), ct);
 
     public async Task Follow(Func<IAudioOutput> connect, TimeSpan poll, TimeSpan retry, CancellationToken ct, TimeSpan? close = null)
     {
@@ -184,6 +204,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
             fresh = false;
             Array.Clear(target);
             Array.Clear(shown);
+            listening = false;
             format = mix;
         }
         return true;
@@ -268,8 +289,10 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
 
     // Mixers such as SteelSeries Sonar play music on another output than the default one, where all is quiet.
     // An unknown player is assumed on the default output, or on the loudest one when the default is silent.
-    public static string? Choose(IReadOnlyList<AudioLevel> outputs, string? current)
+    // The output chosen by the user always wins, except while it is unplugged.
+    public static string? Choose(IReadOnlyList<AudioLevel> outputs, string? current, string? chosen = null)
     {
+        if (!string.IsNullOrEmpty(chosen) && outputs.Any(x => x.Device == chosen)) return chosen;
         var players = outputs.Where(x => x.Player != null).ToList();
         var from = players.Count > 0 ? players : outputs;
         float Level(AudioLevel x) => x.Player ?? x.Peak;
@@ -302,7 +325,31 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
         return name.Split('.').Append(name).Contains(Program(parts[^1]), StringComparer.OrdinalIgnoreCase);
     }
 
-    sealed class Output(Func<string?>? player) : IAudioOutput
+    // Takes about a quarter of a second, because one look at the level can hit a pause in the music.
+    public static List<SoundOutput> Outputs()
+    {
+        using var devices = new MMDeviceEnumerator();
+        var active = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+        try
+        {
+            var peaks = new float[active.Count];
+            for (int look = 0; look < 6; look++)
+            {
+                if (look > 0) Thread.Sleep(40);
+                for (int i = 0; i < peaks.Length; i++)
+                    try { peaks[i] = Math.Max(peaks[i], active[i].AudioMeterInformation.MasterPeakValue); }
+                    catch (Exception) { }
+            }
+            var found = new List<SoundOutput>();
+            for (int i = 0; i < peaks.Length; i++)
+                try { found.Add(new(active[i].ID, active[i].FriendlyName, peaks[i] > 0.0001f)); }
+                catch (Exception) { }
+            return [.. found.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)];
+        }
+        finally { foreach (var device in active) device.Dispose(); }
+    }
+
+    sealed class Output(Func<string?>? player, string? chosen) : IAudioOutput
     {
         readonly MMDeviceEnumerator devices = new();
         string? current;
@@ -320,7 +367,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
                     try { levels.Add(new(output.ID, output.ID == preferred, output.AudioMeterInformation.MasterPeakValue, Player(output))); }
                     catch (Exception) { }
                 }
-            return current = Choose(levels, current) ?? preferred;
+            return current = Choose(levels, current, chosen) ?? preferred;
         }
 
         float? Player(MMDevice output)

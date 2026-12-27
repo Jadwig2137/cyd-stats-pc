@@ -57,9 +57,9 @@ public class TransportTests
             var data = await req.Content!.ReadAsByteArrayAsync(ct);
             if (path.EndsWith("artwork"))
             {
-                Assert.Equal("image/jpeg", req.Content.Headers.ContentType!.MediaType);
+                Assert.Equal(data.Length == CoverArt.PixelBytes ? "image/x-rgb565" : "image/jpeg", req.Content.Headers.ContentType!.MediaType);
                 Assert.Equal("cover", Assert.Single(req.Headers.GetValues("X-Artwork-ID")));
-                Assert.Equal(new byte[] { 255, 216, 0, 255, 217 }, data);
+                if (data.Length != CoverArt.PixelBytes) Assert.Equal(new byte[] { 255, 216, 0, 255, 217 }, data);
             }
             else
             {
@@ -86,8 +86,9 @@ public class TransportTests
         var sample = new Sample(new(50, null, 25, 100, 400, 0, 0, 0, 0), new());
         await link.Send(Op.Telemetry, Sender.Payload(sample, new(), new(), 1, null), default);
         await link.Send(Op.Artwork, [255,216,0,255,217], default, "cover");
+        await link.Send(Op.Artwork, new byte[CoverArt.PixelBytes], default, "cover");
         Assert.Equal(["GET /status", "PUT /api/v2/display/config", "POST /api/v2/telemetry",
-            "POST /api/v2/media/artwork"], stub.Calls);
+            "POST /api/v2/media/artwork", "POST /api/v2/media/artwork"], stub.Calls);
     }
 
     [Fact]
