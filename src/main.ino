@@ -496,7 +496,7 @@ void paintScreen(int top) {
     }, top);
   tft.endWrite();
   // A partial paint leaves the lyric lines above as they were, and their movement unfinished.
-  if (top) { inMotion |= motion.moving(); return; }
+  if (top) { inMotion |= motion.moving(); renderScheduler.recordSpectrum(millis() - startedAt); return; }
   inMotion = motion.moving();
   shownLyric = lyrics.select(ui.position).current;
   renderScheduler.record(millis() - startedAt, sent == Canvas::kWidth * Canvas::kHeight);
@@ -642,12 +642,15 @@ bool validTelemetry(JsonDocument &doc) {
 
 // Lines that cannot be used are skipped; they never reject the packet.
 void applyLyrics(JsonVariantConst incoming) {
+  const LyricsState before = lyricsState;
   lyrics.clear();
   if (!incoming.is<JsonArrayConst>()) { lyricsState = LYRICS_OFF; return; }
   for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
     if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>());
   }
   lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;
+  // A restarted app searches again for the same track.
+  if (lyricsState == LYRICS_NONE && before != LYRICS_NONE) trackChangedAt = millis();
 }
 
 bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) {
@@ -814,6 +817,7 @@ void populateStatus(JsonDocument &doc) {
   JsonObject performance = doc.createNestedObject("performance");
   performance["full_redraws"] = renderScheduler.fullRedraws; performance["partial_redraws"] = renderScheduler.partialRedraws;
   performance["last_render_ms"] = renderScheduler.lastRenderMs; performance["average_render_ms"] = renderScheduler.averageRenderMs(); performance["max_render_ms"] = renderScheduler.maxRenderMs;
+  performance["last_spectrum_render_ms"] = renderScheduler.lastSpectrumRenderMs; performance["max_spectrum_render_ms"] = renderScheduler.maxSpectrumRenderMs;
   performance["max_loop_gap_ms"] = renderScheduler.maxLoopGapMs; performance["min_free_heap"] = renderScheduler.minFreeHeap;
   performance["serial_rejected_frames"] = serialRejectedFrames; performance["serial_crc_errors"] = serialCrcErrors;
   JsonObject display = doc.createNestedObject("display");
@@ -1102,7 +1106,8 @@ void loop() {
   if (!backlightOff && (inMotion || renderScheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); handleSerial(); }
   if (millis() - lastSpectrumFade >= 50) { lastSpectrumFade = millis(); spectrum.fade(lastSpectrumFade); }
   // The spectrum repaints only the bottom of the screen, unless the lines above it are moving too.
-  if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= Motion::kFrameMs) {
+  const uint32_t spectrumPace = max((uint32_t)Motion::kFrameMs, renderScheduler.lastSpectrumRenderMs * 3 / 2);
+  if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= spectrumPace && ui.bars) {
     lastSpectrumStep = millis(); paintScreen(spectrumTop(ui)); handleSerial();
   }
 }

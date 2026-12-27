@@ -239,6 +239,27 @@ static void checkSmallUpdates() {
   }
 }
 
+// Rows above the spectrum wait for the next full paint, so a new time never shows in two halves.
+static void checkRowsAbove() {
+  for (Look look : looks) for (Stage stage : {Stage::None, Stage::Break, Stage::Cover}) for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) {
+    UiState s = live(look);
+    stageOf(s, stage);
+    s.banner = banner;
+    TilePainter painter;
+    Panel panel(320 * 240, 0);
+    paint(painter, s, panel);
+    const Panel before = panel;
+    s.position = 168;
+    for (uint8_t &bar : s.spectrum) bar = 255 - bar;
+    const int top = spectrumTop(s);
+    CHECK(paint(painter, s, panel, top) > 0);
+    CHECK(!memcmp(panel.data(), before.data(), top * 320 * sizeof(uint16_t)));
+    CHECK(panel != whole(s));
+    paint(painter, s, panel);
+    CHECK(panel == whole(s));
+  }
+}
+
 // Levels that are left over from USB must not show up over Wi-Fi.
 static void checkNoBars() {
   for (Look look : looks) for (Stage stage : {Stage::None, Stage::Break, Stage::Cover}) {
@@ -489,6 +510,7 @@ int main(int count, char **arguments) {
   checkText();
   checkTransitions();
   checkSmallUpdates();
+  checkRowsAbove();
   checkNoBars();
   checkLongTime();
   checkSpectrumTop();

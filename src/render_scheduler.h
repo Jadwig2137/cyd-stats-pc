@@ -18,6 +18,12 @@ class RenderScheduler {
     else partialRedraws++;
   }
 
+  // Spectrum frames count on their own, because lastRenderMs sets the pace of movements.
+  void recordSpectrum(uint32_t durationMs) {
+    lastSpectrumRenderMs = durationMs;
+    maxSpectrumRenderMs = max(maxSpectrumRenderMs, durationMs);
+  }
+
   void observeLoop(uint32_t now, uint32_t freeHeap) {
     if (lastLoopAt_ != 0) maxLoopGapMs = max(maxLoopGapMs, now - lastLoopAt_);
     lastLoopAt_ = now;
@@ -31,6 +37,8 @@ class RenderScheduler {
   uint32_t renderPasses = 0;
   uint32_t lastRenderMs = 0;
   uint32_t maxRenderMs = 0;
+  uint32_t lastSpectrumRenderMs = 0;
+  uint32_t maxSpectrumRenderMs = 0;
   uint32_t maxLoopGapMs = 0;
   uint32_t minFreeHeap = 0;
 
