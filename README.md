@@ -4,6 +4,11 @@ CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows P
 
 ## What changed in v5
 
+New in 5.2:
+
+- **Follow music.** The display opens Media when music plays and goes back to Home when it stops. [Follow music](#follow-music) is on by default.
+- **Music stage.** With [synced lyrics](#lyrics) on, instrumental breaks show a large spectrum and songs without lyrics show a large cover.
+
 New in 5.1:
 
 - **Three looks.** The display is redesigned from scratch. Choose **Big type**, **Gauges** or **Levels** in its settings or under **Display → Look** in the app.
@@ -55,10 +60,12 @@ The script runs the tests, publishes the dashboard and optional CPU service, the
 
 V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
 
-The Plugins page needs the 5.0.0 firmware. [Flash it](#storage-and-firmware) from the v5 app, because older apps do not stage the new source files. Mixed versions still work without the new features:
+The Plugins page needs the 5.0.0 firmware, and following the music and the music stage need 5.2.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. Mixed versions still work, but may lack the new features:
 
 | App | Firmware | Result |
 | --- | --- | --- |
+| 5.2.0 | 5.1.0 | Works like 5.1.0. The display ignores the new fields. |
+| 5.1.0 | 5.2.0 | The music stage works. The display does not follow the music. |
 | 5.1.0 | 5.0.0 | Works, with the old themes: Big type is `cyberpunk`, Gauges is `dark_neon` and Levels is `monochrome`. |
 | 5.0.0 | 5.1.0 | Works, with the new looks. The app shows the old theme names. |
 | 5.0.0 | 4.0.0 | Works like 4.0.0. Plugins run on the PC, but the display never shows them. |
@@ -70,7 +77,7 @@ The Plugins page needs the 5.0.0 firmware. [Flash it](#storage-and-firmware) fro
 
 1. In **Connection**, review the imported settings or enter the device details. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
 2. Select **USB preferred**, **USB only** or **Wi-Fi** to match your setup.
-3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0 and [plugins](#plugins) need 5.0.0.
+3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0, [plugins](#plugins) need 5.0.0 and [following the music](#follow-music) needs 5.2.0.
 4. Choose **Check device** to inspect protocol, firmware, heap, Wi-Fi signal and screen status. Wi-Fi status is public. A successful status request alone does not verify the telemetry token.
 5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
 6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
@@ -89,7 +96,32 @@ To test without signing out, exit the app, then run `& '.\publish\CydStats.exe' 
 
 ## Music view
 
-On the display, open **Media** and tap the upper part of the page to open the lyrics view. Tap its content to return to the playback buttons. The display remembers the choice. The settings below are in the **Music** group under **Sources**. **Save settings** applies them and restarts a running sender.
+On the display, open **Media** and tap the upper part of the page to open the lyrics view. Tap its content to return to the playback buttons. The display remembers the choice. Except for **Follow music**, the settings below are in the **Music** group under **Sources**. **Save settings** applies them and restarts a running sender.
+
+### Follow music
+
+The display opens Media when music plays and leaves it when the music stops.
+
+| When | What the display does |
+| --- | --- |
+| Music starts | Opens Media in the view used last, lyrics or buttons. Music that already plays when the display starts or first gets data counts too. |
+| Music has been off for 10 seconds | Goes from Media to Home. Plugins and Settings stay open. |
+| Music is off for less than 10 seconds, as between two tracks | Nothing. |
+| You tap a tab | That page stays until the music next starts or stops. A tap during the 10 seconds also cancels the return to Home. |
+| Settings is open | It stays open. A start during that time is skipped. |
+| The connection to the PC is lost | Nothing. The 10 seconds start again when data returns. |
+| Scheduled sleep | The page may change, but the display stays dark. |
+
+The playback buttons and the switch between buttons and lyrics are not tabs. If you pause on the display, it still goes to Home after 10 seconds.
+
+Music is on while something plays and its source counts:
+
+- **Any app that is not a browser** always counts, video players included. So does a source the app does not know.
+- **A browser** counts only while synced lyrics are loaded for the current track. A song on YouTube opens Media once its lyrics are found, which can take a few seconds. An ordinary video does not. With **Synced lyrics** off, browsers never count.
+
+The browsers are Chrome, Edge, Firefox, Opera, Brave and Vivaldi, including web apps installed from them. When a browser video takes over from a music app, the display goes to Home after 10 seconds.
+
+**Follow music** is on by default. Change it on the display in **Settings → Display**, or in the app under **Display**, then choose **Apply to CYD**. If you turn it on while music plays, it waits for the next start.
 
 ### Lyrics
 
@@ -101,6 +133,13 @@ When LRCLIB does not know the exact title, artist and album, the app searches ag
 
 Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the timing from -5000 to 5000. A positive value shows lines later, which helps with Bluetooth headphones because they play sound with a delay.
 
+With **Synced lyrics** on, the lyrics view has a music stage for the moments without words:
+
+- **Breaks.** An intro or an instrumental break of at least 5 seconds shows a large spectrum in place of the three lines. Three dots show the time left, one going out after each third. The lines come back 1 second before the next one is sung. After the last line there are no dots. Some songs do not mark their breaks, and then the last line stays.
+- **Songs without lyrics.** The display shows the cover at its full size, with the title, artist and progress next to it and the spectrum below. While the app is still searching, up to about 9 seconds, you see the break layout without dots. If lyrics arrive later, the normal view comes back.
+
+The large spectrum needs USB. Over Wi-Fi and with **Reduced motion** there are no bars: a break shows only the dots, and a song without lyrics shows the cover and texts. While the music is paused, the bars sink to zero. A tap still opens the playback buttons.
+
 ### Audio spectrum
 
 **Audio spectrum** is on by default. The app analyses the sound of the output that the player uses, even if it is not the default one, as with SteelSeries Sonar. If it cannot recognise the player, it takes the default output, or the loudest one when the default is silent. That can go wrong with virtual mixers.
@@ -109,7 +148,7 @@ If the bars stay empty, play some music, open **Sources → Spectrum sound** and
 
 The bars do not depend on the volume. The app makes up for quiet music within a few seconds, which matters for Sonar because its outputs pass the music on at their own volume. A muted output stays empty.
 
-Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
+Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only, because HTTP is too slow for it. Over Wi-Fi the area under the lyrics stays empty. **Reduced motion** hides the spectrum. The [music stage](#lyrics) has no bars in either case.
 
 ### Cover colour
 
@@ -261,6 +300,15 @@ Music view:
 - Pause the music for a minute and run `powercfg /requests` as administrator. CYD Stats must not hold an audio stream open.
 - Play for 30 minutes over USB. In `/status`, `min_free_heap` stays stable and `serial_crc_errors` does not rise.
 
+Following the music and the music stage:
+
+- Pause for 5 seconds, then for 15 seconds, resume, skip tracks and tap tabs in between, over USB and then Wi-Fi. The display moves as described under [Follow music](#follow-music).
+- Open **Settings** and start music. Settings stays open.
+- In your browser, play a YouTube song with lyrics and then an ordinary video. The song opens Media, the video does not.
+- In all three looks, play a song with a long intro, one with a marked break and one without lyrics.
+- Start music during scheduled sleep. The display stays dark.
+- Compare `average_render_ms` and `max_loop_gap_ms` in `/status` before and during a break. Touch keeps working and `serial_crc_errors` does not rise.
+
 Plugins and coding agents:
 
 - Go through the pending 5.1.0 and 5.0.0 lists in the [verification snapshot](docs/verification.md).
@@ -268,3 +316,4 @@ Plugins and coding agents:
 Compatibility:
 
 - Run the 5.0.0 app with the 4.0.0 firmware, then the 4.0.0 app with the 5.0.0 firmware. Repeat with 3.0.1.
+- Run the 5.2.0 app with the 5.1.0 firmware, then the 5.1.0 app with the 5.2.0 firmware.

@@ -202,6 +202,9 @@ public class TelemetryTests
     [InlineData("Cider", false)]
     [InlineData("vlc.exe", false)]
     [InlineData("", false)]
+    [InlineData("308046B0AF4A39C", false)] // 15 digits.
+    [InlineData("308046B0AF4A39CB0", false)] // 17 digits.
+    [InlineData("308046B0AF4A39CG", false)] // G is not hexadecimal.
     public void BrowsersAreRecognised(string source, bool browser) => Assert.Equal(browser, MusicSource.IsBrowser(source));
 
     [Theory]
