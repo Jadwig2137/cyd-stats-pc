@@ -12,8 +12,7 @@ Verified on Windows, without a board and without starting the app window by hand
   - RAM: 85,316 / 327,680 bytes (26.0%). The decoded cover takes another 25,088 bytes of heap.
   - Application flash: 1,519,053 / 1,966,080 bytes (77.3%).
   - `firmware.bin`: 1,525,632 bytes; SHA-256 `44C17307F84B64E3C40D8102FE39F7E5C3C0C420CBB6B1C4BA602CEDF3FE9BFD`.
-
-`publish.ps1` was not run.
+- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `4EEA69A26A8F2B6FE7FD7C549729314F5C121718369EDB4A25E05A99383CE9AA`.
 
 **PENDING** on a real board. None of these has a result yet:
 
