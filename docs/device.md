@@ -82,9 +82,9 @@ With **Synced lyrics** on, the lyrics view fills the moments without words.
 
 - **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. One of three dots goes out after each third of the break, and the lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that has gone out stays as an outline.
 - **Song without lyrics:** the cover at its full 112×112 pixels, with title and artist next to it and the progress and spectrum below.
-- **Searching:** for up to about 9 seconds after a track change, the break layout without dots. The cover layout also follows when the player reports no position, even if the song has lyrics.
+- **Searching:** for up to about 9 seconds after a track change or a restart of the app, the break layout without dots. The cover layout also follows after those 9 seconds when the player reports no position, even if the song has lyrics.
 
-The large bars need USB and **Audio spectrum** on. With it off, their space stays empty. Over Wi-Fi and with reduced motion there are no bars: a break shows only the dots, in the middle, and a song without lyrics shows the cover and texts, centred in height. Growing and shrinking takes about 0.4 seconds, or happens at once with **Animations** off. While paused, the layout stays and the bars sink to zero.
+The large bars need USB and **Audio spectrum** on. With **Audio spectrum** off, their space stays empty. Over Wi-Fi and with reduced motion there are no bars: a break shows only the dots, in the middle, and a song without lyrics shows the cover and texts, centred in height. Growing and shrinking takes about 0.4 seconds, or happens at once with **Animations** off. While paused, the layout stays and the bars sink to zero.
 
 With a colourful cover, Big type and Gauges use a colour taken from the cover for the progress and the current line. Levels fills the whole page with it.
 
@@ -119,7 +119,7 @@ The firmware exposes these local-network endpoints:
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
 
-The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3, v4 and v5 firmware.
+The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters (from 5.2.0 also `last_spectrum_render_ms` and `max_spectrum_render_ms`, the time for one spectrum frame, which the other render times do not include), plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3, v4 and v5 firmware.
 
 Artwork is obtained from Windows SMTC, cropped to 112×112, hashed, and sent only when its hash changes or the device cache is missing it. Firmware 5.1.0 lists `cover_rgb565` in `capabilities` and gets finished RGB565 pixels, row by row, two bytes each with the low byte first. Older firmware gets a JPEG. Over USB both use the artwork frame, and the size of 25,088 bytes marks the pixels.
 

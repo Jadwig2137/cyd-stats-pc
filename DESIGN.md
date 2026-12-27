@@ -115,7 +115,7 @@ Spectrum frames of the lyrics view and the [music stage](docs/device.md#music-st
 | Break | 12% | 8% | 13% |
 | Large cover | 9% | 8% | 12% |
 
-A break also draws more in memory: 6 of the 8 bands per frame, against 2 or 3 with the lyric lines. The time this takes on the board has not been measured.
+A break also draws more in memory: 6 of the 8 bands per frame, against 2 or 3 with the lyric lines. The time this takes on the board has not been measured; `/status` reports it as `last_spectrum_render_ms`. Spectrum frames keep the same pace as movements.
 
 A new track costs the most in Levels because the cover colour is its background. At rest, repaints are at least 80 ms apart.
 

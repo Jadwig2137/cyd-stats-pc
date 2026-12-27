@@ -5,12 +5,12 @@
 Verified on Windows, without a board and without starting the app window by hand:
 
 - Full C# suite: **791 passed**.
-- Python tests: **100 of 104 passed**, run as in CI with `PYTHONPATH` set to the repository root. The other four need packages that were not installed for this run: `requests` (`test_device_acceptance` does not load), Pillow (`test_font_assets` and `test_sender_protocol` do not load, so their own tests are not in the 104) and the Japanese dictionary (one test fails). The 47 firmware source tests are among those that passed.
+- Python tests: **102 of 106 passed**, run as in CI with `PYTHONPATH` set to the repository root. The other four need packages that were not installed for this run: `requests` (`test_device_acceptance` does not load), Pillow (`test_font_assets` and `test_sender_protocol` do not load, so their own tests are not in the 106) and the Japanese dictionary (one test fails). The 49 firmware source tests are among those that passed.
 - Firmware host tests: **11 of 11 passed**. The new ones are `music_follow` and `music_stage`.
 - Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
   - RAM: 86,212 / 327,680 bytes (26.3%).
-  - Application flash: 1,527,505 / 1,966,080 bytes (77.7%).
-  - `firmware.bin`: 1,534,080 bytes; SHA-256 `A3948745C3A005A7923B38946DB2DE5731C8F3768A202CFA983AE4BF052AE2FD`.
+  - Application flash: 1,527,717 / 1,966,080 bytes (77.7%).
+  - `firmware.bin`: 1,534,288 bytes; SHA-256 `2E8F61F386C93353C9089622A0E8E2AFF8134F6C6EE11E8D6199366A7152BBCA`.
 - `publish.ps1` with its self-test, `publish/CydStats.exe` size and SHA-256: pending.
 
 **PENDING** on a real board. None of these has a result yet:
@@ -20,8 +20,9 @@ Verified on Windows, without a board and without starting the app window by hand
 - [ ] A YouTube song with lyrics and an ordinary video in the browser in use. Read `source` on Media: if that browser is not recognised, add its id with a test.
 - [ ] A song with a long intro, one with a marked break and one without lyrics, in all three looks.
 - [ ] Start music during scheduled sleep. The display stays dark.
-- [ ] Drawing time during a break: `average_render_ms` and `max_loop_gap_ms` in `/status` before and during it. On 2026-12-28 firmware 5.1.0 averaged 21 ms with a 796 ms longest gap. If touch lags or `serial_crc_errors` rises, first draw the stage every 50 ms instead of 33 ms, then lower the bars.
+- [ ] Drawing time during a break, in each look: restart the board, because the maxima count from its start. Then read `last_spectrum_render_ms`, `max_spectrum_render_ms` and `max_loop_gap_ms` in `/status` before and during the break. On 2026-12-28 firmware 5.1.0 had a 796 ms longest gap and averaged 21 ms for other frames. If touch lags or `serial_crc_errors` rises, first draw the stage every 50 ms instead of 33 ms, then lower the bars.
 - [ ] 30 minutes of music. `min_free_heap` stays stable. Firmware 5.1.0 had about 130 KB.
+- [ ] 5.2.0 app with 5.1.0 firmware, and 5.1.0 app with 5.2.0 firmware.
 
 The unfinished checks from 5.1.0 and earlier below are still pending too.
 
