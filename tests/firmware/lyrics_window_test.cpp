@@ -120,6 +120,9 @@ int main() {
     e.add(3, "one");
     CHECK(!e.breakAt(0).active);  // A short intro.
     CHECK(!e.breakAt(9).active);  // The last line stays.
+    LyricsWindow b;  // 5 s are a break, 4.9 s are not.
+    b.add(1, "one"); b.add(10, ""); b.add(15, "two"); b.add(20, ""); b.add(24.9f, "three");
+    CHECK(b.breakAt(10).active && b.breakAt(10).length == 5 && !b.breakAt(20).active);
   }
   CHECK(wrapped("") == "|");
   CHECK(wrapped("short") == "short|");

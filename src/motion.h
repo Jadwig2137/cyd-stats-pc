@@ -19,8 +19,8 @@ class Motion {
     readings(s);
     selection(s);
     fills(s);
-    media(s);
     lyrics(s);
+    media(s);
     spectrum(s, passed);
     banner(s);
     if (pressed_.running()) {
@@ -40,7 +40,7 @@ class Motion {
   }
 
  private:
-  static constexpr uint32_t kPauseMs = 2500, kValueMs = 700, kSlideMs = 260;
+  static constexpr uint32_t kPauseMs = 2500, kValueMs = 700, kSlideMs = 260, kStageMs = 400;
 
   // Runs from 1 down to 0, fast at first.
   struct Fade {
@@ -162,11 +162,25 @@ class Motion {
   void lyrics(UiState &s) {
     const bool visible = s.screen == Screen::Media && s.lyricsView;
     const uint32_t line = hash(s.currentLine);
-    if (!visible) line_.on = false;
+    // The stage has no lines that could move.
+    if (!visible || s.stage != Stage::None) line_.on = false;
     else if (lyricsSeen_ && line != lineKey_) line_.start(now_);
     s.lineLag = left(line_, 380);
+    if (!visible) stageFade_.on = false;
+    else if (lyricsSeen_ && s.stage != stage_) {
+      fromStage_ = stage_;
+      stageFade_.start(now_);
+      // The large cover comes and goes like the cover of a new track.
+      if (s.stage == Stage::Cover || stage_ == Stage::Cover) {
+        titles_.start(now_);
+        if (s.cover) coverFade_.start(now_);
+      }
+    }
+    s.stageLag = left(stageFade_, kStageMs);
+    s.fromStage = fromStage_;
     lyricsSeen_ = visible;
     lineKey_ = line;
+    stage_ = s.stage;
   }
 
   // Quick to rise and slower to fall, like the needle of a level meter.
@@ -199,7 +213,7 @@ class Motion {
   }
 
   Glide readings_[10], tab_, section_, toggles_[UiState::kMaxSettings], rows_[PluginPage::kMaxRows];
-  Fade filling_, titles_, coverFade_, accentFade_, jump_, line_, banner_, pressed_;
+  Fade filling_, titles_, coverFade_, accentFade_, jump_, line_, stageFade_, banner_, pressed_;
   float levels_[32] = {};
   float part_ = 0, partJump_ = 0, partShift_ = 0;
   uint32_t now_ = 0, fillKey_ = 0, track_ = 0, coverVersion_ = 0, lineKey_ = 0;
@@ -207,6 +221,7 @@ class Motion {
   int8_t settingsKey_ = -1;
   uint8_t button_ = 0;
   Screen bannerScreen_ = Screen::Home;
+  Stage stage_ = Stage::None, fromStage_ = Stage::None;
   bool started_ = false, moving_ = false, mediaSeen_ = false, coverSeen_ = false, lyricsSeen_ = false, bannerSeen_ = false;
   PluginAlert alert_{};
 };

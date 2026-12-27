@@ -12,6 +12,13 @@ inline void drawScreen(Canvas &c, const UiState &s) {
 
 // The lowest part of the lyrics view that the spectrum can change.
 inline int spectrumTop(Look look) { return look == Look::Levels ? 170 : look == Look::Gauges ? 172 : 180; }
+inline int spectrumTop(const UiState &s) {
+  if (s.stage == Stage::None && s.stageLag == 0) return spectrumTop(s.look);
+  const int top = s.look == Look::Levels ? LevelsLook::barsBottom(s) - LevelsLook::barsHeight(s)
+                : s.look == Look::Gauges ? GaugesLook::barsBottom(s) - GaugesLook::barsHeight(s)
+                                         : BigTypeLook::barsBottom(s) - BigTypeLook::barsHeight(s);
+  return top / 10 * 10;
+}
 
 enum class TouchKind : uint8_t { None, Page, Banner, Previous, PlayPause, Next, Lyrics, Section, Setting };
 struct TouchAction {

@@ -76,6 +76,7 @@ class LyricsWindow {
       pause.active = true;
       return pause;
     }
+    // The app merges consecutive empty lines, so the current one is where the break began.
     // The window starts one line early, so its first line is the start of the song.
     const float start = current > 0 ? lines_[current].seconds : 0;
     const float left = lines_[next].seconds - position;
