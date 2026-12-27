@@ -392,6 +392,13 @@ const char *lyricsMessage() {
   return millis() - trackChangedAt < LYRICS_SEARCH_MS ? "" : "No synced lyrics";
 }
 
+// What the track and its position call for right now.
+StageView currentStage() {
+  const StageInput input = {media.title.length() > 0, lyricsState != LYRICS_OFF, lyricsState == LYRICS_READY,
+                            millis() - trackChangedAt < LYRICS_SEARCH_MS};
+  return musicStage(input, lyrics.breakAt(liveMediaPosition()));
+}
+
 const char *themeApiName(Look look) { return look == Look::Gauges ? "dark_neon" : look == Look::Levels ? "monochrome" : "cyberpunk"; }
 const char *layoutApiName(Layout layout) { return layout == Layout::Performance ? "performance" : layout == Layout::Media ? "media" : "balanced"; }
 
@@ -459,6 +466,11 @@ void updateUi() {
   ui.previousLine = lyrics.text(lines.previous); ui.nextLine = lyrics.text(lines.next);
   ui.currentLine = ui.lyricsMessage ? lyricsMessage() : lyrics.text(lines.current);
   if (isLive && !displayConfig.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
+  ui.bars = mediaOverUsb && !displayConfig.reducedMotion;
+  if (lyricsViewActive()) {
+    const StageView view = currentStage();
+    ui.stage = view.stage; ui.dots = view.dots;
+  }
 
   const PluginSnapshot &snapshot = plugins.snapshot();
   ui.page = snapshot.page.present ? &snapshot.page : nullptr;
@@ -473,7 +485,9 @@ void updateUi() {
 // Draws the screen in memory and sends the tiles that changed. The rows above top stay as they are.
 void paintScreen(int top) {
   uint32_t startedAt = millis();
+  const Stage before = ui.stage;
   updateUi();
+  if (ui.stage != before) top = 0;  // The bottom rows alone cannot show a new stage.
   tft.startWrite();
   uint32_t sent = painter.paint(canvas, [](Canvas &c) { drawScreen(c, ui); },
     [](int x, int y, int width, int height, const uint16_t *pixels) {
@@ -1081,12 +1095,14 @@ void loop() {
   // The clock, the track position, the age of old data and the Wi-Fi state all change by the second.
   if (now - lastTick >= 1000) { lastTick = now; renderScheduler.request(); }
   if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) renderScheduler.request();
+  // A break ends shortly before its line, so no new line announces that.
+  if (lyricsViewActive() && currentStage().stage != ui.stage) renderScheduler.request();
   // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
   const uint32_t pace = inMotion ? max((uint32_t)Motion::kFrameMs, renderScheduler.lastRenderMs * 3 / 2) : 80;
   if (!backlightOff && (inMotion || renderScheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); handleSerial(); }
   if (millis() - lastSpectrumFade >= 50) { lastSpectrumFade = millis(); spectrum.fade(lastSpectrumFade); }
   // The spectrum repaints only the bottom of the screen, unless the lines above it are moving too.
   if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= Motion::kFrameMs) {
-    lastSpectrumStep = millis(); paintScreen(spectrumTop(ui.look)); handleSerial();
+    lastSpectrumStep = millis(); paintScreen(spectrumTop(ui)); handleSerial();
   }
 }

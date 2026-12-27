@@ -333,9 +333,29 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (isLive && !displayConfig.reducedMotion)", self.function("void updateUi()"))
         loop = self.function("void loop()")
         step = loop.split("if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion", 1)[1]
-        self.assertIn("paintScreen(spectrumTop(ui.look)); handleSerial();", step)
+        self.assertIn("paintScreen(spectrumTop(ui)); handleSerial();", step)
         self.assertNotIn("lastDisplayUpdate", step)
         self.assertIn("now - lastDisplayUpdate >= pace", loop)
+
+    def test_stage_changes_between_packets(self):
+        # A break ends one second before a line, so no new line announces it.
+        self.assertIn("if (lyricsViewActive() && currentStage().stage != ui.stage) renderScheduler.request();", self.function("void loop()"))
+        collect = self.function("void updateUi()")
+        self.assertIn("ui.bars = mediaOverUsb && !displayConfig.reducedMotion;", collect)
+        stage = self.function("StageView currentStage()")
+        self.assertIn("lyrics.breakAt(liveMediaPosition())", stage)
+        self.assertIn("millis() - trackChangedAt < LYRICS_SEARCH_MS", stage)
+
+    def test_partial_paint_never_leaves_an_old_stage(self):
+        # The loop picks the rows before the screen is collected, so they may belong to the stage before.
+        paint = self.function("void paintScreen(int top)")
+        remembered = paint.index("const Stage before = ui.stage;")
+        collected = paint.index("updateUi();")
+        widened = paint.index("if (ui.stage != before) top = 0;")
+        self.assertLess(remembered, collected)
+        self.assertLess(collected, widened)
+        self.assertLess(widened, paint.index("painter.paint("))
+        self.assertLess(widened, paint.index("if (top)"))
 
     def test_status_lists_music_capabilities(self):
         status = self.function("void populateStatus(JsonDocument &doc)")
