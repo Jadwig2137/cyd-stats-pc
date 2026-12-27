@@ -20,11 +20,13 @@ class BigTypeLook {
   static int settingHeight(int count) { return (kNavTop - 1 - kSettingsTop) / count; }
   // The spectrum of the lyrics view: where it stands and how tall a bar can get.
   static int barsBottom(const UiState &s) { return s.stageSize(202, 180, 202); }
-  static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - 140, s.stageSize(22, 106, 62)); }
+  static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - kBarsTop, s.stageSize(22, 106, 202 - kBarsTop)); }
 
  private:
   static constexpr uint16_t kBlack = rgb(0x000000), kWhite = rgb(0xFFFFFF), kGrey = rgb(0xA3A3A3), kLine = rgb(0x3A3A3A);
   static constexpr uint16_t kRed = rgb(0xFF5A40), kYellow = rgb(0xFFC64F), kGreen = rgb(0x8FE0A8);
+  // From the top of the large cover to the progress bar, and where bars below both may begin.
+  static constexpr int kCoverTop = 10, kProgressDrop = 117, kBarsTop = kCoverTop + kProgressDrop + 13;
 
   static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kYellow; }
 
@@ -122,7 +124,7 @@ class BigTypeLook {
     snprintf(up, sizeof(up), "up %s", (const char *)rate(s.up));
     snprintf(write, sizeof(write), "write %s", (const char *)rate(s.write));
     if (s.layout == Layout::Media && !s.offline()) {
-      track(c, s, 10);
+      track(c, s, kCoverTop);
       c.rect(0, 145, 320, 1, kLine);
       cell(c, s, 0, cpuName, percentText(s.cpu), celsius(s.cpuTemp), s.cpuAlert);
       cell(c, s, 1, gpuName, percentText(s.gpu), celsius(s.gpuTemp), s.gpuWarning());
@@ -209,14 +211,14 @@ class BigTypeLook {
     }
     c.text(136, y + 70 + drop, 172, kBarlow17, bright, s.title[0] ? s.artist : "Play something on the PC");
     c.text(136, y + 90 + drop, 172, kBarlow13, dim, s.album);
-    progress(c, s, 12, y + 117, 208);
+    progress(c, s, 12, y + kProgressDrop, 208);
     char times[52];
     snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
-    c.text(228, y + 112, 80, kBarlow13, kGrey, times, Align::Right);
+    c.text(228, y + kProgressDrop - 5, 80, kBarlow13, kGrey, times, Align::Right);
   }
 
   static void media(Canvas &c, const UiState &s) {
-    track(c, s, 10);
+    track(c, s, kCoverTop);
     c.text(238, 100, 70, kBarlow16, accent(s), "Lyrics", Align::Right);
     for (int i = 0; i < 3; i++) {
       if (s.pressOf(i)) c.roundRect(31 + i * 107, 150, 44, 44, 22, mix(kBlack, rgb(0x6A6A6A), s.pressOf(i)));
@@ -241,7 +243,7 @@ class BigTypeLook {
 
   static void lyrics(Canvas &c, const UiState &s) {
     const bool large = s.stage == Stage::Cover;
-    large ? track(c, s, s.bars ? 10 : 40) : smallTrack(c, s);
+    large ? track(c, s, s.bars ? kCoverTop : 40) : smallTrack(c, s);
     const float lag = s.linesLag();
     if (lag < 1 && !large && c.touches(66, 114)) {
       const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
@@ -260,7 +262,7 @@ class BigTypeLook {
       c.unclip();
     }
     const int bottom = barsBottom(s), tallest = barsHeight(s);
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; s.bars && i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255;
       c.rect(12 + i * 298 / 32, bottom - height, 7, height, kWhite);
     }

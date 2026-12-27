@@ -180,6 +180,7 @@ static const std::vector<Shot> shots = {
   {"plugins_message", [](UiState &s) { s.screen = Screen::Plugins; s.pluginMessage = "Turn on a plugin in the app"; }},
   {"settings", [](UiState &s) { addSettings(s, 0); }},
   {"settings_banner", [](UiState &s) { addSettings(s, 1); s.banner = &finished; }},
+  {"settings_display_banner", [](UiState &s) { addSettings(s, 0); s.banner = &needsYou; }},
   {"settings_alerts", [](UiState &s) { addSettings(s, 1); }},
   {"settings_device", [](UiState &s) { addSettings(s, 2); }},
 };
@@ -236,6 +237,44 @@ static void checkSmallUpdates() {
       CHECK(panel == whole(s));
     }
   }
+}
+
+// Levels that are left over from USB must not show up over Wi-Fi.
+static void checkNoBars() {
+  for (Look look : looks) for (Stage stage : {Stage::None, Stage::Break, Stage::Cover}) {
+    UiState s = live(look), silent;
+    stageOf(s, stage);
+    silent = s;
+    memset(silent.spectrum, 0, sizeof(silent.spectrum));
+    CHECK(whole(s) != whole(silent));
+    s.bars = silent.bars = false;
+    CHECK(whole(s) == whole(silent));
+  }
+}
+
+// True when a text on a plain ground stands there uncut, ending at x = right.
+static bool shows(const Panel &panel, const char *text, const Font &font, int right, int y, uint16_t ink, uint16_t ground) {
+  const int width = Canvas::textWidth(font, text);
+  for (int band = 0; band < 240; band += Canvas::kBand) {
+    canvas.begin(band);
+    canvas.rect(0, band, 320, Canvas::kBand, ground);
+    canvas.text(right - width, y, width, font, ink, text);
+    for (int row = y > band ? y : band; row < y + font.size && row < band + Canvas::kBand; row++) {
+      if (memcmp(canvas.row(row) + right - width, &panel[row * 320 + right - width], width * 2)) return false;
+    }
+  }
+  return true;
+}
+
+// A mix can be longer than 100 minutes.
+static void checkLongTime() {
+  UiState s = live(Look::Levels);
+  coverOf(s);
+  s.position = 6042;
+  s.duration = 7200;
+  CHECK(shows(whole(s), "100:42", kArchivo13, 312, 10, rgb(0x14161B), s.accent));
+  s.look = Look::Gauges;
+  CHECK(shows(whole(s), "100:42", kRubik13, 308, 94, rgb(0xA9C4BB), rgb(0x0F2421)));
 }
 
 static void checkSpectrumTop() {
@@ -399,6 +438,15 @@ static void checkTouch() {
     s.lyricsView = true;
     CHECK(is(touchAction(s, 160, 175), TouchKind::Lyrics));
 
+    addSettings(s, 0);
+    CHECK(s.settingCount == 6);
+    const int rowsTop = levels ? 38 : look == Look::Gauges ? 40 : 35, rowHeight = levels ? 33 : look == Look::Gauges ? 26 : 28;
+    for (int i = 0; i < 6; i++) CHECK(is(touchAction(s, 200, rowsTop + rowHeight / 2 + i * rowHeight), TouchKind::Setting, i));
+    s.banner = &needsYou;  // Only Levels has to move its rows together.
+    const int tight = levels ? 25 : rowHeight;
+    for (int i = 0; i < 6; i++) CHECK(is(touchAction(s, 200, rowsTop + tight / 2 + i * tight), TouchKind::Setting, i));
+    s.banner = nullptr;
+
     addSettings(s, 1);
     for (int i = 0; i < 3; i++) CHECK(is(touchAction(s, levels ? 93 + i * 91 : look == Look::Gauges ? 59 + i * 101 : 30 + i * 78, 18), TouchKind::Section, i));
     const int top = levels ? 38 : look == Look::Gauges ? 40 : 35;
@@ -441,6 +489,8 @@ int main(int count, char **arguments) {
   checkText();
   checkTransitions();
   checkSmallUpdates();
+  checkNoBars();
+  checkLongTime();
   checkSpectrumTop();
   checkStage();
   checkMotion();

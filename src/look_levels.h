@@ -22,12 +22,14 @@ class LevelsLook {
   // The spectrum of the lyrics view: where it stands and how tall a bar can get.
   static int barsBottom(const UiState &s) { return s.banner ? s.stageSize(192, 168, 192) : s.stageSize(240, 216, 240); }
   static int barsHeight(const UiState &s) {
-    return s.barsWithin(barsBottom(s) - 134, s.banner ? s.stageSize(20, 94, 58) : s.stageSize(66, 142, 106));
+    return s.barsWithin(barsBottom(s) - kBarsTop, s.banner ? s.stageSize(20, 94, 192 - kBarsTop) : s.stageSize(66, 142, 240 - kBarsTop));
   }
 
  private:
   static constexpr uint16_t kInk = rgb(0x14161B), kPaper = rgb(0xFFFDF7), kStone = rgb(0xECE8DC), kLine = rgb(0xCFCABB);
   static constexpr uint16_t kGrey = rgb(0x565A66), kWhite = rgb(0xFFFFFF), kYellow = rgb(0xFFD84A), kRed = rgb(0xD9230F);
+  // From the top of the large cover to the progress bar, and where bars below both may begin.
+  static constexpr int kCoverTop = 8, kProgressDrop = 116, kBarsTop = kCoverTop + kProgressDrop + 10;
 
   static uint16_t ground(const UiState &s) { return s.accent ? s.accent : rgb(0xFFC64F); }
 
@@ -113,8 +115,8 @@ class LevelsLook {
     }
     if (s.layout == Layout::Media) {
       c.rect(kRail, 0, 272, 132, ground(s));
-      track(c, s, 8, 136);
-      progress(c, s, 124, 8);
+      track(c, s, kCoverTop, 136);
+      progress(c, s, kCoverTop + kProgressDrop, 8);
       columns(c, s, 132, s.banner ? 192 : 240);
       return;
     }
@@ -175,7 +177,7 @@ class LevelsLook {
   static void media(Canvas &c, const UiState &s) {
     const uint16_t color = ground(s);
     c.rect(kRail, 0, 272, 240, color);
-    track(c, s, 8, 136);
+    track(c, s, kCoverTop, 136);
     progress(c, s, 128, 28);
     c.text(56, 134, 70, kArchivo15, kInk, timeText(s.position));
     c.text(242, 134, 70, kArchivo15, kInk, timeText(s.duration), Align::Right);
@@ -208,10 +210,12 @@ class LevelsLook {
     const bool large = s.stage == Stage::Cover;
     c.rect(kRail, 0, 272, 240, color);
     if (large) {
-      const int y = s.bars ? 8 : s.banner ? 34 : 58;
-      track(c, s, y, 90);
-      c.text(272, y + 2, 40, kArchivo13, kInk, timeText(s.position), Align::Right);
-      progress(c, s, y + 116, 6);
+      const int y = s.bars ? kCoverTop : s.banner ? 34 : 58;
+      const Text time = timeText(s.position);
+      const int width = Canvas::textWidth(kArchivo13, time);
+      track(c, s, y, 126 - width);  // The time shares its row with the note.
+      c.text(312 - width, y + 2, width, kArchivo13, kInk, time);
+      progress(c, s, y + kProgressDrop, 6);
     } else smallTrack(c, s);
     const float lag = s.linesLag();
     if (lag < 1 && !large && c.touches(66, 104)) {
@@ -231,11 +235,12 @@ class LevelsLook {
       c.unclip();
     }
     const int bottom = barsBottom(s), tallest = barsHeight(s);
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; s.bars && i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255, x = kRail + i * 17 / 2;
       c.rect(x, bottom - height, kRail + (i + 1) * 17 / 2 - x, height, kInk);
     }
-    drawDots(c, s, 184, s.bars ? bottom + 12 : s.banner ? 128 : 152, s.bars ? 12 : 18, kInk, mix(color, kWhite, 14), color);
+    // A paler shade would hardly show on a pale cover colour, so a dot that is out keeps its outline.
+    drawDots(c, s, 184, s.bars ? bottom + 12 : s.banner ? 128 : 152, s.bars ? 12 : 18, kInk, kInk, color, 2);
   }
 
   struct Block { uint16_t fill, ink; };

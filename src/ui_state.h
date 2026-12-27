@@ -248,10 +248,13 @@ inline void drawChart(Canvas &c, const PluginRow &row, int x, int y, int width, 
   }
 }
 
-// The time left in a break, centred on (x, y). The right dot goes out first.
-inline void drawDots(Canvas &c, const UiState &s, int x, int y, int size, uint16_t lit, uint16_t out, uint16_t ground) {
+// The time left in a break, centred on (x, y). The right dot goes out first. A dot
+// that is out has the colour out. With a ring it is an outline of that thickness.
+inline void drawDots(Canvas &c, const UiState &s, int x, int y, int size, uint16_t lit, uint16_t out, uint16_t ground, int ring = 0) {
   for (int i = 0; s.dots && i < 3; i++) {
-    c.roundRect(x + (i - 1) * 2 * size - size / 2, y - size / 2, size, size, size / 2, arriving(i < s.dots ? lit : out, ground, s.stageLag));
+    const int left = x + (i - 1) * 2 * size - size / 2, top = y - size / 2, inner = size - 2 * ring;
+    c.roundRect(left, top, size, size, size / 2, arriving(i < s.dots ? lit : out, ground, s.stageLag));
+    if (ring && i >= s.dots) c.roundRect(left + ring, top + ring, inner, inner, inner / 2, ground);
   }
 }
 

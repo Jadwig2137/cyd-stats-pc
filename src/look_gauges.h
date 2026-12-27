@@ -20,12 +20,14 @@ class GaugesLook {
   static int settingHeight(int count) { return 160 / count; }
   // The spectrum of the lyrics view: where it stands and how tall a bar can get.
   static int barsBottom(const UiState &s) { return s.stageSize(202, 180, 202); }
-  static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - 136, s.stageSize(30, 106, 66)); }
+  static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - kBarsTop, s.stageSize(30, 106, 202 - kBarsTop)); }
 
  private:
   static constexpr uint16_t kGround = rgb(0x0F2421), kCard = rgb(0x1B3A35), kTrack = rgb(0x2A514A);
   static constexpr uint16_t kCream = rgb(0xFBF3DF), kMuted = rgb(0xA9C4BB), kMint = rgb(0x7FE3B4), kApricot = rgb(0xFFB37A);
   static constexpr uint16_t kCoral = rgb(0xFF8F7F), kAlarm = rgb(0x4A2622), kAlarmTrack = rgb(0x70403A);
+  // From the top of the large cover to the progress bar, and where bars below both may begin.
+  static constexpr int kCoverTop = 6, kProgressDrop = 118, kBarsTop = kCoverTop + kProgressDrop + 12;
 
   static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kApricot; }
 
@@ -234,16 +236,16 @@ class GaugesLook {
   static void lyrics(Canvas &c, const UiState &s) {
     const bool large = s.stage == Stage::Cover;
     if (large) {
-      const int y = s.bars ? 6 : 40;
+      const int y = s.bars ? kCoverTop : 40;
       track(c, s, y, 116);
       c.text(256, y + 88, 52, kRubik13, kMuted, timeText(s.position), Align::Right);
-      progress(c, s, y + 118);
+      progress(c, s, y + kProgressDrop);
     } else {
       smallTrack(c, s);
       if (s.linesGone() < 1) lines(c, s);
     }
     const int bottom = barsBottom(s), tallest = barsHeight(s);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; s.bars && i < 16; i++) {
       const int level = s.spectrum[2 * i] > s.spectrum[2 * i + 1] ? s.spectrum[2 * i] : s.spectrum[2 * i + 1];
       const int height = (level * tallest + 127) / 255;
       c.roundRect(15 + i * 37 / 2, bottom - height, 12, height, 4, kMint);
