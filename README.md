@@ -107,6 +107,8 @@ Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the 
 
 If the bars stay empty, play some music, open **Sources → Spectrum sound** and choose the output marked `playing now`, then **Save settings**. The app then always listens to that output. While it is unplugged, the app chooses by itself again. When the output stays silent for 15 seconds of music, **Activity** says so.
 
+The bars do not depend on the volume. The app makes up for quiet music within a few seconds, which matters for Sonar because its outputs pass the music on at their own volume. A muted output stays empty.
+
 Other sounds on the same output also move the bars. The analysis is local: the app sends 32 levels to the display, never audio. It listens only while music plays and a display connected over USB supports the spectrum, and stops about 5 seconds later. It works over USB only. Over Wi-Fi the area stays empty because HTTP is too slow for it. **Reduced motion** hides the spectrum.
 
 ### Cover colour

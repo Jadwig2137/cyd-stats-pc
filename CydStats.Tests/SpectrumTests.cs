@@ -274,6 +274,44 @@ public class SpectrumTests
     }
 
     [Fact]
+    public async Task QuietOutputsFillTheBarsToo()
+    {
+        async Task<byte[]> Play(float volume)
+        {
+            await using var run = new Session(new FakeOutput());
+            var capture = await run.Capture(0);
+            capture.Send(Encode(Array.ConvertAll(Sine(440, 48000, count: 4096), x => x * volume), Mono48));
+            return run.Spectrum.Levels(1000)!;
+        }
+        var loud = await Play(1);
+        // Sonar at a volume of 4% delivers the music 48 dB quieter.
+        foreach (float volume in new[] { 0.1f, 0.004f, 0.0005f })
+            Assert.All((await Play(volume)).Zip(loud), pair => Assert.InRange(pair.First - pair.Second, -25, 25));
+        Assert.All(await Play(0), level => Assert.Equal(0, level));
+    }
+
+    [Fact]
+    public async Task FollowsTheVolume()
+    {
+        await using var run = new Session(new FakeOutput());
+        var capture = await run.Capture(0);
+        var sine = Sine(440, 48000, count: 4096);
+        byte Play(int now, float volume)
+        {
+            capture.Send(Encode(Array.ConvertAll(sine, x => x * volume), Mono48));
+            return run.Spectrum.Levels(now)![12];
+        }
+        int now = 1000;
+        for (; now < 3000; now += 50) Assert.InRange(Play(now, 0.5f), 200, 240);
+        // A short quiet part stays quiet, a lower volume is made up for within seconds.
+        for (; now < 6000; now += 50) if (now > 4000) Assert.InRange(Play(now, 0.02f), 60, 170); else Play(now, 0.02f);
+        for (; now < 9500; now += 50) Play(now, 0.02f);
+        Assert.InRange(Play(now, 0.02f), 200, 240);
+        // Turned up again it is right at once.
+        Assert.InRange(Play(now + 50, 0.5f), 200, 240);
+    }
+
+    [Fact]
     public async Task SaysOnceThatTheOutputIsSilent()
     {
         await using var run = new Session(new FakeOutput());

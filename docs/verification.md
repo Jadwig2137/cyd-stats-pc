@@ -4,8 +4,9 @@
 
 Verified on Windows, without a board and without starting the app window by hand:
 
-- Full C# suite: **763 passed**.
+- Full C# suite: **765 passed**.
 - Sound output list on the development PC: 7 outputs, 2 of them marked as playing, in 0.4 s.
+- Spectrum on the development PC with real music: SteelSeries Sonar Media at -48 dB, the speakers behind it and the automatic choice all fill the bars, with average peaks of 185 to 194 out of 255.
 - Python tests: **114 of 116 passed**. The other two need the `requests` package and the Japanese dictionary, which were not installed for this run. They do not cover the display.
 - Firmware host tests: **9 of 9 passed**. The new one, `looks`, draws 25 states in each of the three looks. After every change the partial update gave the same picture as a full redraw. The same holds for 400 random jumps, some in the middle of a movement, and every movement ends on the resting picture.
 - All screens were rendered on the PC by the firmware code and checked by eye.

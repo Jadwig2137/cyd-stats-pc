@@ -40,6 +40,10 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     public const int Bands = 32;
     const double Lowest = 40, Highest = 16000, Range = 65; // Hz, Hz, dB
     const double Tilt = 1.5;            // dB per octave around 1 kHz, music gets quieter towards the treble.
+    // Virtual outputs such as those of SteelSeries Sonar apply their volume before the sound can be heard here,
+    // so music can arrive 50 dB too quiet. The loudest band of the last seconds is lifted to Full.
+    const double Full = -10, Faintest = -100, MostBoost = 80, BoostPerMs = 0.02; // dB
+    const int LoudForMs = 4000;
     const float FallPerMs = 255f / 600;
     const int QuietAfterMs = 100;       // Packets arrive about every 30 ms while anything plays.
     const int ForgetAfterMs = 2000;     // Sound from before a longer gap between calls is not shown.
@@ -54,7 +58,9 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     byte[] target = new byte[Bands];
     int position;
     bool fresh;
-    long heard, last, sounded;
+    long heard, last, sounded, loudAt;
+    double loudest;                     // dB
+    readonly double[] bands = new double[Bands];
     bool listening, silent; // Listening is false until the first call after a capture has started.
     long wantedUntil = long.MinValue;
     TaskCompletionSource wanted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -65,7 +71,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     public byte[]? Levels(long now)
     {
         var levels = Measure(now, out bool silence);
-        if (silence) log("Spectrum: No sound on the output the app listens to. Choose another one under Sources → Spectrum sound.");
+        if (silence) log("Spectrum: No sound on the output the app listens to. Check that it is not muted or choose another one under Sources → Spectrum sound.");
         return levels;
     }
 
@@ -93,7 +99,11 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
                 heard = now;
                 ring.AsSpan(position).CopyTo(recent);
                 ring.AsSpan(0, position).CopyTo(recent.AsSpan(ring.Length - position));
-                target = Analyze(recent, format.SampleRate);
+                Measure(recent, format.SampleRate, bands);
+                double top = bands.Max();
+                if (top >= loudest) (loudest, loudAt) = (top, now);
+                else if (top > Faintest && now - loudAt > LoudForMs) loudest = Math.Max(top, loudest - passed * BoostPerMs);
+                target = Scale(bands, loudest > Faintest ? Math.Clamp(Full - loudest, 0, MostBoost) : 0);
             }
             // Loopback sends nothing during silence.
             else if (now - heard > QuietAfterMs)
@@ -205,6 +215,7 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
             Array.Clear(target);
             Array.Clear(shown);
             listening = false;
+            loudest = double.NegativeInfinity;
             format = mix;
         }
         return true;
@@ -257,12 +268,22 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
     // Levels of the last window of mono samples.
     public static byte[] Analyze(ReadOnlySpan<float> samples, int sampleRate)
     {
+        var decibels = new double[Bands];
+        Measure(samples, sampleRate, decibels);
+        return Scale(decibels, 0);
+    }
+
+    static byte[] Scale(double[] decibels, double boost) =>
+        Array.ConvertAll(decibels, x => (byte)Math.Round(Math.Clamp(255 * (1 + (x + boost) / Range), 0, 255)));
+
+    // A full scale sine is 0 dB.
+    static void Measure(ReadOnlySpan<float> samples, int sampleRate, double[] result)
+    {
         // Zero padding puts bins at most 6 Hz apart, so even the lowest band (8 Hz wide) has its own.
         const int Padding = 4;
         int size = Window(sampleRate), points = size * Padding;
         if (samples.Length > size) samples = samples[^size..];
         int start = size - samples.Length;
-        var levels = new byte[Bands];
         var bins = ArrayPool<Complex>.Shared.Rent(points);
         try
         {
@@ -279,12 +300,10 @@ public sealed class Spectrum(Action<string> log, Func<long>? time = null, Func<s
                 for (int bin = (int)Math.Ceiling(low / step); bin < end; bin++)
                     power = Math.Max(power, bins[bin].X * bins[bin].X + bins[bin].Y * bins[bin].Y);
                 // A full scale sine is 0 dB: half its amplitude per bin, half of that after the Hann window.
-                double decibels = 10 * Math.Log10(power * 16 * Padding * Padding + 1e-12) + Tilt * Math.Log2(low / 1000);
-                levels[band] = (byte)Math.Round(Math.Clamp(255 * (1 + decibels / Range), 0, 255));
+                result[band] = 10 * Math.Log10(power * 16 * Padding * Padding + 1e-15) + Tilt * Math.Log2(low / 1000);
             }
         }
         finally { ArrayPool<Complex>.Shared.Return(bins); }
-        return levels;
     }
 
     // Mixers such as SteelSeries Sonar play music on another output than the default one, where all is quiet.
