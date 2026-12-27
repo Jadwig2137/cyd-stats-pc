@@ -519,6 +519,12 @@ void openPage(uint8_t page) {
   if (backlightOff) currentPage = page;
   else setPage(page);
 }
+// Asked after each packet, before it can wake the light, and on every loop pass.
+void followMusic() {
+  if (otaInProgress) return;  // Packets still arrive over USB during an update.
+  const int page = musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic);
+  if (page != MusicFollow::kStay) openPage(page);
+}
 
 int nextPercentThreshold(int value) { value += 5; return value > 100 ? 50 : value; }
 String addMinutes(String value, int increment) {
@@ -661,6 +667,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
   lastStatMillis = millis(); lastSender = senderLabel;
+  followMusic();
   renderScheduler.request();
   if (backlightOff && !sleepDue()) setBacklight(true);
   return true;
@@ -1067,8 +1074,7 @@ void loop() {
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); handleSerial(); }
   if (stale()) invalidatePluginSession();
   if (otaInProgress) return;
-  const int musicPage = musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic);
-  if (musicPage != MusicFollow::kStay) openPage(musicPage);
+  followMusic();
   checkTouch(); updateBacklight(); now = millis();
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);

@@ -344,8 +344,17 @@ class FirmwareSourceTests(unittest.TestCase):
 
     def test_music_opens_and_leaves_media(self):
         self.assertIn('media.follows = incomingMedia["follow"] | false;', self.source)
+        follow = self.function("void followMusic()")
+        self.assertIn("if (otaInProgress) return;", follow)
+        self.assertIn("musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic)", follow)
+        self.assertEqual(self.source.count("musicFollow.update("), 1)
         loop = self.function("void loop()")
-        self.assertIn("musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic)", loop)
+        self.assertLess(loop.index("if (otaInProgress) return;"), loop.index("followMusic();"))
+        self.assertLess(loop.index("followMusic();"), loop.index("checkTouch();"))
+        # After each packet too, so waking paints the right page at once.
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        self.assertLess(apply.index("lastStatMillis = millis();"), apply.index("followMusic();"))
+        self.assertLess(apply.index("followMusic();"), apply.index("setBacklight(true)"))
         # Only tabs count as a choice of page.
         self.assertIn("case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;", self.function("void checkTouch()"))
         self.assertEqual(self.source.count("musicFollow.tabTapped()"), 1)
