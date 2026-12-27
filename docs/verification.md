@@ -12,8 +12,8 @@ Verified on Windows, without a board and without starting the app window by hand
   - RAM: 86,188 / 327,680 bytes (26.3%). The decoded cover takes another 25,088 bytes of heap.
   - Application flash: 1,524,061 / 1,966,080 bytes (77.5%).
   - `firmware.bin`: 1,530,640 bytes; SHA-256 `04A08F28CBAD832E5C984850DA00759740A4F18C989FFDB876BA1F8FE0B77849`.
-- Only 3 of the 86 sources of the IR library are compiled now. The IR functions in the firmware kept their names and sizes. Sending was not tried with a real device.
-- `publish.ps1` with its self-test: **exit code 0**. This was before the animations and the shorter IR build. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `4EEA69A26A8F2B6FE7FD7C549729314F5C121718369EDB4A25E05A99383CE9AA`.
+- Only 3 of the 86 sources of the IR library are compiled now. The IR functions in the firmware kept their names and sizes. Sending was not tried with a real device. The firmware also builds from a folder with only the files that the app copies.
+- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `D4C5C7F18E2423F82EF813F08803DB9EDF021039808EF7D887F3156C2F05CA52`.
 
 On a real board, before the animations were added, the user saw no flicker.
 
