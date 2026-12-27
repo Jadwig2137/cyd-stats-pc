@@ -13,7 +13,7 @@ class LevelsLook {
     else if (s.screen == Screen::Plugins) plugins(c, s);
     else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
     else settings(c, s);
-    if (s.banner) banner(c, *s.banner, bannerTop(s));
+    if (const PluginAlert *alert = s.banner ? s.banner : s.leavingBanner) banner(c, *alert, bannerTop(s), (int)((240 - bannerTop(s)) * s.bannerLag));
     rail(c, s);
   }
 
@@ -30,20 +30,17 @@ class LevelsLook {
     static const Icon icons[] = {Icon::Home, Icon::Plugins, Icon::Media, Icon::Settings};
     c.rect(0, 0, kRail, 240, kInk);
     c.text(0, 8, kRail, kArchivo15, kWhite, s.clock, Align::Center);
-    for (int i = 0; i < 4; i++) {
-      const bool on = i == (int)s.screen;
-      if (on) c.rect(0, kTabTop + i * kTabHeight, kRail, kTabHeight, kYellow);
-      c.icon(icons[i], 14, kTabTop + i * kTabHeight + 13, 20, on ? kInk : rgb(0xB9BCC6));
-    }
+    c.rect(0, kTabTop + (int)(((int)s.screen + s.screenLag) * kTabHeight), kRail, kTabHeight, kYellow);
+    for (int i = 0; i < 4; i++) c.icon(icons[i], 14, kTabTop + i * kTabHeight + 13, 20, mix(rgb(0xB9BCC6), kInk, UiState::near(i, (int)s.screen, s.screenLag)));
     if (s.link != Link::Live) c.rect(0, 216, kRail, 24, kRed);
     c.text(0, 222, kRail, kArchivo13, kWhite, s.link == Link::Waiting ? "Wait" : s.linkText(), Align::Center);
   }
 
-  static void banner(Canvas &c, const PluginAlert &alert, int y) {
+  static void banner(Canvas &c, const PluginAlert &alert, int y, int hidden) {
     const uint16_t mark = alert.level == PluginAlertLevel::Finished ? rgb(0x5ED6AC) : alert.level == PluginAlertLevel::Slow ? rgb(0xFF9F55) : kYellow;
-    const int height = 240 - y, middle = y + height / 2;
+    const int height = 240 - y, middle = y + height / 2 + hidden;
     const bool tall = height > 60;
-    c.rect(kRail, y, 320 - kRail, height, kInk);
+    c.rect(kRail, y + hidden, 320 - kRail, height, kInk);
     c.icon(alertIcon(alert.level), 60, middle - 14, 28, mark);
     const Font &title = tall ? kArchivo22 : kArchivo15;
     if (!alert.detail[0]) return c.text(100, middle - title.size / 2, 212, title, kWhite, alert.title);
@@ -54,7 +51,7 @@ class LevelsLook {
   static void column(Canvas &c, const UiState &s, int index, int top, int bottom, const char *name, float value, const char *detail, bool warning) {
     static const uint16_t fills[] = {rgb(0x6EA8FF), rgb(0xFF9F55), rgb(0xC9A1FF), rgb(0x5ED6AC)};
     static const uint16_t tracks[] = {rgb(0xD9E7FF), rgb(0xFFE4CD), rgb(0xEFE3FF), rgb(0xD3F4E7)};
-    const int x = kRail + index * 68, height = bottom - top, level = height * percent(value) / 100;
+    const int x = kRail + index * 68, height = bottom - top, level = (int)s.fill(value, height);
     const uint16_t fill = s.offline() ? rgb(0xC4C1B8) : warning ? kRed : fills[index];
     // White text must stay on red, so a warning fills the whole column.
     c.rect(x, top, 68, height - level, s.offline() ? kStone : warning ? rgb(0xB01A0A) : tracks[index]);
@@ -142,22 +139,26 @@ class LevelsLook {
 
   static void cover(Canvas &c, const UiState &s, int x, int y, bool halved) {
     const int size = halved ? 56 : 112;
-    if (s.cover) return c.image(x, y, s.cover, UiState::kCoverSize, halved);
-    c.rect(x, y, size, size, kInk);
-    c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kPaper);
+    if (!s.cover || s.coverFade > 0) {
+      c.rect(x, y, size, size, kInk);
+      c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kPaper);
+    }
+    if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved, 0, 32 - (uint32_t)(32 * s.coverFade));
   }
 
   static void track(Canvas &c, const UiState &s) {
     cover(c, s, 56, 8, false);
     c.text(178, 10, 136, kArchivo13, kInk, s.mediaNote());
-    if (c.touches(26, 60)) {
+    const int drop = (int)(10 * s.titleLag);
+    const uint16_t ink = arriving(kInk, ground(s), s.titleLag);
+    if (c.touches(26, 70)) {
       const WrappedText title(s.title[0] ? s.title : "Nothing playing", 138, kArchivo22, kArchivo15);
       const int step = title.font->size + 2;
-      c.text(178, title.second[0] ? 32 : 42, 138, *title.font, kInk, title.first);
-      if (title.second[0]) c.text(178, 32 + step, 138, *title.font, kInk, title.second);
+      c.text(178, (title.second[0] ? 32 : 42) + drop, 138, *title.font, ink, title.first);
+      if (title.second[0]) c.text(178, 32 + step + drop, 138, *title.font, ink, title.second);
     }
-    c.text(178, 86, 138, kArchivo15, kInk, s.title[0] ? s.artist : "Play something");
-    c.text(178, 106, 138, kArchivo13, kInk, s.album);
+    c.text(178, 86 + drop, 138, kArchivo15, ink, s.title[0] ? s.artist : "Play something");
+    c.text(178, 106 + drop, 138, kArchivo13, ink, s.album);
   }
 
   static void progress(Canvas &c, const UiState &s, int y, int height) {
@@ -174,8 +175,10 @@ class LevelsLook {
     c.text(56, 134, 70, kArchivo15, kInk, timeText(s.position));
     c.text(242, 134, 70, kArchivo15, kInk, timeText(s.duration), Align::Right);
     const int y = s.banner ? 160 : 184;
+    if (s.pressOf(0)) c.rect(kRail, 156, 68, 84, mix(color, kWhite, s.pressOf(0)));
+    if (s.pressOf(2)) c.rect(184, 156, 68, 84, mix(color, kWhite, s.pressOf(2)));
     c.icon(Icon::Previous, 68, y, 28, kInk);
-    c.rect(116, 156, 68, 84, kInk);
+    c.rect(116, 156, 68, 84, mix(kInk, kGrey, s.pressOf(1)));
     c.icon(s.playing ? Icon::Pause : Icon::Play, 136, y, 28, kWhite);
     c.icon(Icon::Next, 204, y, 28, kInk);
     c.rect(252, 170, 1, 56, kInk);
@@ -186,22 +189,29 @@ class LevelsLook {
     const uint16_t color = ground(s);
     c.rect(kRail, 0, 272, 240, color);
     cover(c, s, 56, 8, true);
-    c.text(120, 11, 192, kArchivo22, kInk, s.title[0] ? s.title : "Nothing playing");
-    c.text(120, 38, 130, kArchivo13, kInk, s.title[0] ? s.artist : "Play something");
+    const int drop = (int)(10 * s.titleLag);
+    c.text(120, 11 + drop, 192, kArchivo22, arriving(kInk, color, s.titleLag), s.title[0] ? s.title : "Nothing playing");
+    c.text(120, 38 + drop, 130, kArchivo13, arriving(kInk, color, s.titleLag), s.title[0] ? s.artist : "Play something");
     c.text(252, 38, 60, kArchivo13, kInk, timeText(s.position), Align::Right);
     const int fill = s.progress(192);
     c.rect(120 + fill, 57, 192 - fill, 7, mix(color, kWhite, 14));
     c.rect(120, 57, fill, 7, kInk);
-    c.text(56, 74, 256, kArchivo13, kInk, s.previousLine);
-    if (c.touches(90, 62)) {
+    const int lift = (int)(18 * s.lineLag);
+    c.clip(69, 24);
+    c.text(56, 74 + lift, 256, kArchivo13, arriving(kInk, color, s.lineLag), s.previousLine);
+    c.clip(93, 56);
+    if (c.touches(93, 56)) {
       const WrappedText line(s.currentLine, 256, s.lyricsMessage ? kArchivo15 : kArchivo26, s.lyricsMessage ? kArchivo15 : kArchivo22);
-      const int step = line.font->size + 2;
+      const uint16_t ink = arriving(kInk, color, s.lineLag);
+      const int step = line.font->size + 2, y = 120 + 2 * lift;
       if (line.second[0]) {
-        c.text(56, 120 - step, 256, *line.font, kInk, line.first);
-        c.text(56, 120, 256, *line.font, kInk, line.second);
-      } else c.text(56, 119 - line.font->size / 2, 256, *line.font, kInk, line.first);
+        c.text(56, y - step, 256, *line.font, ink, line.first);
+        c.text(56, y, 256, *line.font, ink, line.second);
+      } else c.text(56, y - 1 - line.font->size / 2, 256, *line.font, ink, line.first);
     }
-    c.text(56, 153, 256, kArchivo13, kInk, s.nextLine);
+    c.clip(149, 21);
+    c.text(56, 153 + lift, 256, kArchivo13, arriving(kInk, color, s.lineLag), s.nextLine);
+    c.unclip();
     const int base = s.banner ? 192 : 240, tallest = s.banner ? 20 : 66;
     for (int i = 0; i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255, x = kRail + i * 17 / 2;
@@ -242,10 +252,10 @@ class LevelsLook {
     c.text(58, 11, 190, kArchivo15, kInk, page.title);
     c.text(250, 12, 62, kArchivo13, s.offline() ? kRed : kGrey, s.offline() ? "Offline" : place, Align::Right);
     const RowPlaces places(page, 36, 204, 68);
-    for (int i = 0; i < page.rowCount; i++) row(c, page.rows[i], places.y[i], places.height[i], i > 0);
+    for (int i = 0; i < page.rowCount; i++) row(c, page.rows[i], places.y[i], places.height[i], i > 0, page.rows[i].percent + s.rowLag[i], s);
   }
 
-  static void row(Canvas &c, const PluginRow &row, int y, int height, bool ruled) {
+  static void row(Canvas &c, const PluginRow &row, int y, int height, bool ruled, float percent, const UiState &s) {
     if (!c.touches(y, height)) return;
     const int middle = y + height / 2;
     int x = 58, width = 254;
@@ -275,9 +285,9 @@ class LevelsLook {
         c.text(x + width / 2, middle - 13, width / 2, kArchivo26, color, row.value(), Align::Right);
         break;
       case PluginRowType::Progress: {
-        const int fill = width * row.percent / 100;
+        const int fill = (int)s.fill(percent, width);
         c.text(x, middle - 12, width - 50, kArchivo13, kInk, row.label());
-        c.text(x + width - 48, middle - 13, 48, kArchivo15, color, percentText(row.percent), Align::Right);
+        c.text(x + width - 48, middle - 13, 48, kArchivo15, color, percentText(percent), Align::Right);
         c.rect(x + fill, middle + 4, width - fill, 8, kStone);
         c.rect(x, middle + 4, fill, 8, color);
         break;
@@ -298,7 +308,10 @@ class LevelsLook {
     static const char *names[] = {"Display", "Alerts", "Device"};
     for (int i = 0; i < 3; i++) {
       const int x = kRail + i * 91, width = i < 2 ? 91 : 90;
-      c.rect(x, 0, width, kSettingsTop, i == s.section ? kYellow : kStone);
+      if (!i) {
+        c.rect(kRail, 0, 272, kSettingsTop, kStone);
+        c.rect(kRail + (int)((s.section + s.sectionLag) * 91), 0, 91, kSettingsTop, kYellow);
+      }
       c.text(x, 12, width, kArchivo15, kInk, names[i], Align::Center);
     }
     if (!s.settingCount) return;
@@ -310,7 +323,8 @@ class LevelsLook {
       const Font &label = info ? kArchivo13 : kArchivo15;
       c.text(58, middle - label.size / 2, 160, label, info ? kGrey : kInk, setting.label);
       if (setting.kind == SettingKind::Toggle) {
-        c.rect(258, middle - 11, 52, 22, setting.on ? kInk : kStone);
+        const float on = setting.on ? 1 - setting.lag : setting.lag;
+        c.rect(258, middle - 11, 52, 22, mix(kStone, kInk, (uint32_t)(32 * on)));
         c.text(258, middle - 7, 52, kArchivo15, setting.on ? kWhite : kInk, setting.value, Align::Center);
       } else {
         const int left = 58 + Canvas::textWidth(label, setting.label) + 8;

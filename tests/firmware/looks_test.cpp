@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "looks.h"
+#include "motion.h"
 #include "tile_painter.h"
 
 #define CHECK(condition) \
@@ -106,7 +107,7 @@ static UiState live(Look look) {
 static void addSettings(UiState &s, int section) {
   static const Setting rows[3][6] = {
     {{"Look", "Big type", SettingKind::Choice, false}, {"Home layout", "Balanced", SettingKind::Choice, false},
-     {"Smooth values", "On", SettingKind::Toggle, true}, {"Reduced motion", "Off", SettingKind::Toggle, false},
+     {"Animations", "On", SettingKind::Toggle, true}, {"Reduced motion", "Off", SettingKind::Toggle, false},
      {"Brightness", "100%", SettingKind::Choice, false}},
     {{"Alerts", "On", SettingKind::Toggle, true}, {"CPU above", "90%", SettingKind::Choice, false},
      {"GPU above", "90%", SettingKind::Choice, false}, {"RAM above", "90%", SettingKind::Choice, false},
@@ -200,6 +201,90 @@ static void checkSmallUpdates() {
   }
 }
 
+static bool atRest(const UiState &s) {
+  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.bannerLag + s.coverFade + s.press;
+  for (float lag : s.rowLag) sum += fabsf(lag);
+  for (const Setting &setting : s.settings) sum += setting.lag;
+  return sum == 0 && !s.leavingBanner;
+}
+
+// Jumps between all screens at any moment, also in the middle of a movement and across the millis() overflow.
+static void checkMotion() {
+  TilePainter painter;
+  Panel panel(320 * 240, 0);
+  Motion motion;
+  uint32_t now = UINT32_MAX - 20000;
+  uint32_t random = 7;
+  const auto next = [&](uint32_t limit) { return (random = random * 1103515245u + 12345u) / 65536 % limit; };
+  for (int step = 0; step < 400; step++) {
+    UiState target = live(looks[step / 40 % 3]);
+    shots[next(shots.size())].change(target);
+    if (target.link != Link::Waiting) {
+      target.cpu = next(101);
+      target.down = next(9000000);
+      target.position = next(244);
+      target.accent = next(3) ? (uint16_t)rgb(0x7FC8FF) : target.accent;
+      target.coverVersion = next(2);
+    }
+    if (!next(4)) motion.press(next(3), now);
+    bool finished = false;
+    const int frames = next(3) ? 60 : 4;  // Some changes come before the last movement has ended.
+    for (int frame = 0; frame < frames; frame++) {
+      UiState s = target;
+      motion.apply(s, now, true);
+      for (int i = 0; i < 32; i++) CHECK(s.spectrum[i] <= 255);
+      CHECK(isnan(s.cpu) || (s.cpu >= 0 && s.cpu <= 100));
+      CHECK(s.empty >= 0 && s.empty <= 1 && s.lineLag <= 1 && s.bannerLag >= 0 && s.bannerLag <= 1);
+      paint(painter, s, panel);
+      if (frame % 8 == 0) CHECK(panel == whole(s));
+      if (!motion.moving()) {
+        CHECK(atRest(s));
+        CHECK(s.accent == target.accent && (isnan(s.cpu) || s.cpu == target.cpu));
+        memcpy(s.spectrum, target.spectrum, sizeof(s.spectrum));  // Levels follow the music on their own.
+        if (!finished) CHECK(whole(s) == whole(target));
+        finished = true;
+      } else CHECK(!finished);
+      now += 15 + next(60);
+    }
+    CHECK(finished || frames == 4);
+  }
+
+  // Switched off, nothing differs from the plain state.
+  UiState plain = live(Look::Gauges), s = plain;
+  plain.cpu = s.cpu = 3;
+  motion.apply(s, now, false);
+  CHECK(!motion.moving() && atRest(s) && s.cpu == 3 && !memcmp(s.spectrum, plain.spectrum, 32));
+}
+
+// A reading walks to its new value without passing it, and is there after 0.7 s.
+static void checkGlide() {
+  Motion motion;
+  UiState s = live(Look::BigType);
+  s.cpu = 20;
+  motion.apply(s, 1000, true);
+  CHECK(!motion.moving() && s.cpu == 20);
+  float last = 20;
+  for (uint32_t now = 1010; now < 1720; now += 10) {
+    s = live(Look::BigType);
+    s.cpu = 80;
+    motion.apply(s, now, true);
+    CHECK(s.cpu >= last && s.cpu <= 80 && s.cpu - last < 4);
+    last = s.cpu;
+  }
+  CHECK(last == 80 && !motion.moving());
+  s = live(Look::BigType);
+  s.cpu = NAN;
+  motion.apply(s, 1800, true);
+  CHECK(isnan(s.cpu) && !motion.moving());
+  // After a long sleep the old value is no starting point.
+  s = live(Look::BigType);
+  s.cpu = 50;
+  motion.apply(s, 1900, true);
+  s.cpu = 10;
+  motion.apply(s, 90000, true);
+  CHECK(s.cpu == 10 && !motion.moving());
+}
+
 static bool is(TouchAction action, TouchKind kind, int index = 0) { return action.kind == kind && action.index == index; }
 
 static void checkTouch() {
@@ -250,6 +335,8 @@ int main(int count, char **arguments) {
   checkText();
   checkTransitions();
   checkSmallUpdates();
+  checkMotion();
+  checkGlide();
   checkTouch();
   for (int look = 0; count > 1 && look < 3; look++) {
     for (const Shot &shot : shots) {

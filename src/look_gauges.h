@@ -13,7 +13,8 @@ class GaugesLook {
     else if (s.screen == Screen::Plugins) plugins(c, s);
     else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
     else settings(c, s);
-    s.banner ? banner(c, *s.banner) : nav(c, s.screen);
+    if (!s.banner || s.bannerLag > 0) nav(c, s);
+    if (const PluginAlert *alert = s.banner ? s.banner : s.leavingBanner) banner(c, *alert, 203 + (int)(37 * s.bannerLag));
   }
 
   static int settingHeight(int count) { return 160 / count; }
@@ -25,21 +26,18 @@ class GaugesLook {
 
   static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kApricot; }
 
-  static void nav(Canvas &c, Screen active) {
+  static void nav(Canvas &c, const UiState &s) {
     static const Icon icons[] = {Icon::Home, Icon::Plugins, Icon::Media, Icon::Settings};
-    for (int i = 0; i < 4; i++) {
-      const bool on = i == (int)active;
-      if (on) c.roundRect(i * 80 + 8, 208, 64, 28, 14, kCream);
-      c.icon(icons[i], i * 80 + 30, 212, 20, on ? kGround : kMuted);
-    }
+    c.roundRect((int)(((int)s.screen + s.screenLag) * 80) + 8, 208, 64, 28, 14, kCream);
+    for (int i = 0; i < 4; i++) c.icon(icons[i], i * 80 + 30, 212, 20, mix(kMuted, kGround, UiState::near(i, (int)s.screen, s.screenLag)));
   }
 
-  static void banner(Canvas &c, const PluginAlert &alert) {
+  static void banner(Canvas &c, const PluginAlert &alert, int y) {
     const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kMint : alert.level == PluginAlertLevel::Slow ? kApricot : kCoral;
-    c.roundRect(4, 203, 312, 35, 14, fill);
-    c.icon(alertIcon(alert.level), 14, 210, 20, kGround);
-    c.text(42, alert.detail[0] ? 206 : 213, 264, kRubik15, kGround, alert.title);
-    if (alert.detail[0]) c.text(42, 222, 264, kRubik13, kGround, alert.detail);
+    c.roundRect(4, y, 312, 35, 14, fill);
+    c.icon(alertIcon(alert.level), 14, y + 7, 20, kGround);
+    c.text(42, alert.detail[0] ? y + 3 : y + 10, 264, kRubik15, kGround, alert.title);
+    if (alert.detail[0]) c.text(42, y + 19, 264, kRubik13, kGround, alert.detail);
   }
 
   static void head(Canvas &c, const UiState &s) {
@@ -60,7 +58,7 @@ class GaugesLook {
     if (warning) color = kCoral;
     if (s.offline()) color = kMuted;
     c.arc(cx, cy, radius, thickness, 135, 270, warning ? kAlarmTrack : kTrack);
-    c.arc(cx, cy, radius, thickness, 135, 2.7f * percent(value), color);
+    c.arc(cx, cy, radius, thickness, 135, s.fill(value, 270), color);
     const uint16_t ink = s.offline() ? kMuted : kCream;
     if (small) {
       c.text(cx - 30, cy - 9, 60, kRubik15, ink, number(value), Align::Center);
@@ -154,23 +152,27 @@ class GaugesLook {
 
   static void cover(Canvas &c, const UiState &s, int x, int y, bool halved, int radius) {
     const int size = halved ? 56 : 112;
-    if (s.cover) return c.image(x, y, s.cover, UiState::kCoverSize, halved, radius);
-    c.roundRect(x, y, size, size, radius, kCard);
-    c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kMuted);
+    if (!s.cover || s.coverFade > 0) {
+      c.roundRect(x, y, size, size, radius, kCard);
+      c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kMuted);
+    }
+    if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved, radius, 32 - (uint32_t)(32 * s.coverFade));
   }
 
   static void track(Canvas &c, const UiState &s, int y, int albumWidth) {
     cover(c, s, 12, y, false, 12);
     c.text(136, y + 2, 108, kRubik13, s.link == Link::Live ? kMuted : kCoral, s.mediaNote());
     c.text(248, y, 60, kRubik17, kCream, s.clock, Align::Right);
-    if (c.touches(y + 16, 52)) {
+    const int drop = (int)(12 * s.titleLag);
+    const uint16_t bright = arriving(kCream, kGround, s.titleLag), dim = arriving(kMuted, kGround, s.titleLag);
+    if (c.touches(y + 16, 64)) {
       const WrappedText title(s.title[0] ? s.title : "Nothing playing", 172, kRubik21, kRubik17);
       const int step = title.font->size + 1;
-      c.text(136, title.second[0] ? y + 22 : y + 28, 172, *title.font, kCream, title.first);
-      if (title.second[0]) c.text(136, y + 22 + step, 172, *title.font, kCream, title.second);
+      c.text(136, (title.second[0] ? y + 22 : y + 28) + drop, 172, *title.font, bright, title.first);
+      if (title.second[0]) c.text(136, y + 22 + step + drop, 172, *title.font, bright, title.second);
     }
-    c.text(136, y + 68, 172, kRubik15, kCream, s.title[0] ? s.artist : "Play something");
-    c.text(136, y + 88, albumWidth, kRubik13, kMuted, s.album);
+    c.text(136, y + 68 + drop, 172, kRubik15, bright, s.title[0] ? s.artist : "Play something");
+    c.text(136, y + 88 + drop, albumWidth, kRubik13, dim, s.album);
   }
 
   static void media(Canvas &c, const UiState &s) {
@@ -178,37 +180,43 @@ class GaugesLook {
     c.roundRect(236, 100, 72, 24, 12, kCard);
     c.text(236, 105, 72, kRubik13, kCream, "Lyrics", Align::Center);
     c.text(4, 159, 58, kRubik15, kCream, timeText(s.position), Align::Center);
-    c.roundRect(66, 144, 44, 44, 22, kCard);
+    c.roundRect(66, 144, 44, 44, 22, mix(kCard, kMuted, s.pressOf(0)));
     c.icon(Icon::Previous, 78, 156, 20, kCream);
     c.arc(160, 166, 31, 6, -90, 360, kTrack);
-    c.arc(160, 166, 31, 6, -90, s.progress(720) / 2.0f, accent(s));
-    c.roundRect(135, 141, 50, 50, 25, accent(s));
+    c.arc(160, 166, 31, 6, -90, s.part() * 360, accent(s));
+    c.roundRect(135, 141, 50, 50, 25, mix(accent(s), rgb(0xFFFFFF), s.pressOf(1)));
     c.icon(s.playing ? Icon::Pause : Icon::Play, 150, 156, 20, kGround);
-    c.roundRect(210, 144, 44, 44, 22, kCard);
+    c.roundRect(210, 144, 44, 44, 22, mix(kCard, kMuted, s.pressOf(2)));
     c.icon(Icon::Next, 222, 156, 20, kCream);
     c.text(258, 159, 58, kRubik15, kMuted, timeText(s.duration), Align::Center);
   }
 
   static void lyrics(Canvas &c, const UiState &s) {
     cover(c, s, 12, 6, true, 8);
-    c.text(78, 13, 142, kRubik17, kCream, s.title[0] ? s.title : "Nothing playing");
-    c.text(78, 37, 122, kRubik13, kMuted, s.title[0] ? s.artist : "Play something");
+    const int drop = (int)(10 * s.titleLag);
+    c.text(78, 13 + drop, 142, kRubik17, arriving(kCream, kGround, s.titleLag), s.title[0] ? s.title : "Nothing playing");
+    c.text(78, 37 + drop, 122, kRubik13, arriving(kMuted, kGround, s.titleLag), s.title[0] ? s.artist : "Play something");
     c.arc(288, 34, 17, 5, -90, 360, kTrack);
-    c.arc(288, 34, 17, 5, -90, s.progress(720) / 2.0f, accent(s));
+    c.arc(288, 34, 17, 5, -90, s.part() * 360, accent(s));
     if (s.link == Link::Live) c.text(224, 28, 40, kRubik13, kMuted, timeText(s.position), Align::Right);
     else c.text(204, 28, 60, kRubik13, kCoral, s.linkText(), Align::Right);
-    c.text(12, 67, 296, kRubik13, kMuted, s.previousLine, Align::Center);
+    c.clip(63, 22);
+    c.text(12, 67 + (int)(18 * s.lineLag), 296, kRubik13, arriving(kMuted, kGround, s.lineLag), s.previousLine, Align::Center);
+    c.unclip();
     c.roundRect(8, 85, 304, 60, 14, kCard);
+    c.clip(85, 60);
     if (c.touches(85, 60)) {
       const WrappedText line(s.currentLine, 284, s.lyricsMessage ? kRubik17 : kRubik21, kRubik17);
-      const uint16_t color = s.lyricsMessage ? kMuted : accent(s);
-      const int step = line.font->size + 3;
+      const uint16_t color = arriving(s.lyricsMessage ? kMuted : accent(s), kCard, s.lineLag);
+      const int step = line.font->size + 3, y = 115 + (int)(36 * s.lineLag);
       if (line.second[0]) {
-        c.text(18, 116 - step, 284, *line.font, color, line.first, Align::Center);
-        c.text(18, 117, 284, *line.font, color, line.second, Align::Center);
-      } else c.text(18, 115 - line.font->size / 2, 284, *line.font, color, line.first, Align::Center);
+        c.text(18, y + 1 - step, 284, *line.font, color, line.first, Align::Center);
+        c.text(18, y + 2, 284, *line.font, color, line.second, Align::Center);
+      } else c.text(18, y - line.font->size / 2, 284, *line.font, color, line.first, Align::Center);
     }
-    c.text(12, 151, 296, kRubik13, kMuted, s.nextLine, Align::Center);
+    c.clip(145, 27);
+    c.text(12, 151 + (int)(18 * s.lineLag), 296, kRubik13, arriving(kMuted, kGround, s.lineLag), s.nextLine, Align::Center);
+    c.unclip();
     for (int i = 0; i < 16; i++) {
       const int level = s.spectrum[2 * i] > s.spectrum[2 * i + 1] ? s.spectrum[2 * i] : s.spectrum[2 * i + 1];
       const int height = (level * 30 + 127) / 255;
@@ -246,12 +254,13 @@ class GaugesLook {
     if (!cards) c.roundRect(8, 30, 304, places.y[page.rowCount - 1] + places.height[page.rowCount - 1] - 26, 12, kCard);
     for (int i = 0; i < page.rowCount; i++) {
       if (cards) c.roundRect(8, places.y[i] - 4, 304, places.height[i] - 5, 14, kCard);
-      cards ? card(c, page.rows[i], places.y[i] - 4, places.height[i] - 5) : row(c, page.rows[i], places.y[i], places.height[i]);
+      const float percent = page.rows[i].percent + s.rowLag[i];
+      cards ? card(c, page.rows[i], places.y[i] - 4, places.height[i] - 5, percent, s) : row(c, page.rows[i], places.y[i], places.height[i], percent, s);
     }
   }
 
-  static void card(Canvas &c, const PluginRow &item, int y, int height) {
-    if (item.type != PluginRowType::Pair || !hasIcon(item.icon)) return row(c, item, y, height);
+  static void card(Canvas &c, const PluginRow &item, int y, int height, float percent, const UiState &s) {
+    if (item.type != PluginRowType::Pair || !hasIcon(item.icon)) return row(c, item, y, height, percent, s);
     if (!c.touches(y, height)) return;
     const uint16_t color = role(item.color);
     c.roundRect(17, y + height / 2 - 16, 32, 32, 16, color);
@@ -260,7 +269,7 @@ class GaugesLook {
     c.text(60, y + height / 2 + 4, 240, kRubik13, color, item.value());
   }
 
-  static void row(Canvas &c, const PluginRow &row, int y, int height) {
+  static void row(Canvas &c, const PluginRow &row, int y, int height, float percent, const UiState &s) {
     if (!c.touches(y, height)) return;
     const uint16_t color = role(row.color);
     int x = 20, width = 280;
@@ -277,9 +286,9 @@ class GaugesLook {
         c.text(x + width / 2, middle - 11, width / 2, kRubik21, color, row.value(), Align::Right);
         break;
       case PluginRowType::Progress: {
-        const int fill = width * row.percent / 100;
+        const int fill = (int)s.fill(percent, width);
         c.text(x, middle - 13, width - 50, kRubik13, kCream, row.label());
-        c.text(x + width - 48, middle - 13, 48, kRubik13, color, percentText(row.percent), Align::Right);
+        c.text(x + width - 48, middle - 13, 48, kRubik13, color, percentText(percent), Align::Right);
         c.roundRect(x, middle + 5, width, 6, 3, kTrack);
         if (fill > 5) c.roundRect(x, middle + 5, fill, 6, 3, color);
         else c.rect(x, middle + 5, fill, 6, color);
@@ -300,8 +309,8 @@ class GaugesLook {
   static void settings(Canvas &c, const UiState &s) {
     static const char *names[] = {"Display", "Alerts", "Device"};
     c.roundRect(8, 5, 304, 28, 14, kCard);
-    c.roundRect(8 + s.section * 101, 5, 102, 28, 14, kCream);
-    for (int i = 0; i < 3; i++) c.text(8 + i * 101, 11, 102, kRubik15, i == s.section ? kGround : kMuted, names[i], Align::Center);
+    c.roundRect(8 + (int)((s.section + s.sectionLag) * 101), 5, 102, 28, 14, kCream);
+    for (int i = 0; i < 3; i++) c.text(8 + i * 101, 11, 102, kRubik15, mix(kMuted, kGround, UiState::near(i, s.section, s.sectionLag)), names[i], Align::Center);
     c.roundRect(8, kSettingsTop, 304, 160, 14, kCard);
     if (!s.settingCount) return;
     const int height = settingHeight(s.settingCount);
@@ -311,8 +320,9 @@ class GaugesLook {
       const bool info = setting.kind == SettingKind::Info;
       c.text(20, middle - 8, 150, kRubik15, info ? kMuted : kCream, setting.label);
       if (setting.kind == SettingKind::Toggle) {
-        c.roundRect(262, middle - 10, 38, 20, 10, setting.on ? kMint : kTrack);
-        c.roundRect(setting.on ? 282 : 264, middle - 8, 16, 16, 8, setting.on ? kGround : kMuted);
+        const float on = setting.on ? 1 - setting.lag : setting.lag;
+        c.roundRect(262, middle - 10, 38, 20, 10, mix(kTrack, kMint, (uint32_t)(32 * on)));
+        c.roundRect(264 + (int)(18 * on), middle - 8, 16, 16, 8, mix(kMuted, kGround, (uint32_t)(32 * on)));
       } else {
         const int left = 20 + Canvas::textWidth(kRubik15, setting.label) + 8;
         c.text(left, middle - (info ? 7 : 8), 300 - left, info ? kRubik13 : kRubik15, info ? kCream : kApricot, setting.value, Align::Right);

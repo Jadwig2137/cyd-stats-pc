@@ -19,6 +19,7 @@ struct Setting {
   char value[48];
   SettingKind kind;
   bool on;
+  float lag;  // How far a toggle still is from its place, 1..0.
 };
 
 // Everything a screen shows. Numbers that are not known are NAN, texts are never null.
@@ -50,6 +51,7 @@ struct UiState {
   float position = NAN, duration = NAN;
   uint16_t accent = 0;              // Taken from the cover, 0 = none.
   const uint16_t *cover = nullptr;  // kCoverSize squared, null = none.
+  uint32_t coverVersion = 0;        // Changes with every new picture.
 
   bool lyricsView = false, lyricsMessage = false;
   const char *previousLine = "", *currentLine = "", *nextLine = "";
@@ -62,17 +64,39 @@ struct UiState {
   uint8_t section = 0, settingCount = 0;
   Setting settings[kMaxSettings] = {};
 
+  // Movement, set by Motion. All of it is 0 on a screen at rest. A lag is the distance
+  // that is still missing, in the unit of the thing that moves.
+  float vramLag = 0, screenLag = 0, sectionLag = 0, partLag = 0, rowLag[PluginPage::kMaxRows] = {};
+  float empty = 0;      // 1 = bars and rings are still empty.
+  float titleLag = 0, lineLag = 0, bannerLag = 0;  // 1 = just changed.
+  float coverFade = 0;  // 1 = the cover is still invisible.
+  float press = 0;      // 1 = pressedButton (0..2) was touched just now.
+  uint8_t pressedButton = 0;
+  const PluginAlert *leavingBanner = nullptr;  // Still sliding out, no longer there for a touch.
+
   bool offline() const { return link == Link::Offline; }
-  float vram() const { return vramTotal ? (float)((double)vramUsed * 100 / (double)vramTotal) : NAN; }
+  float vram() const { return vramTotal ? (float)((double)vramUsed * 100 / (double)vramTotal) + vramLag : NAN; }
   bool gpuWarning() const { return gpuAlert || gpuHot; }
   const char *linkText() const { return link == Link::Waiting ? "Waiting" : link == Link::Offline ? "Offline" : usb ? "USB" : "Wi-Fi"; }
   // The small line above a track title.
   const char *mediaNote() const { return link != Link::Live ? linkText() : source[0] ? source : playing ? "Playing" : paused ? "Paused" : ""; }
-  int progress(int width) const {
+  // The played part of the track, 0..1.
+  float part() const {
     if (!title[0] || isnan(position) || isnan(duration) || duration <= 0) return 0;
-    const float part = position / duration;
-    return (int)(width * (part < 0 ? 0 : part > 1 ? 1 : part));
+    const float part = position / duration + partLag;
+    return part < 0 ? 0 : part > 1 ? 1 : part;
   }
+  int progress(int width) const { return (int)(width * part()); }
+  // How much of a bar or ring of this length a percentage fills.
+  float fill(float value, float length) const {
+    return isnan(value) || value <= 0 ? 0 : (value > 100 ? 100 : value) / 100 * length * (1 - empty);
+  }
+  // How strongly something at place i counts as selected, 0..32, while the mark slides by.
+  static uint32_t near(int i, int selected, float lag) {
+    const float distance = fabsf(selected + lag - i);
+    return distance >= 1 ? 0 : (uint32_t)(32 * (1 - distance));
+  }
+  uint32_t pressOf(int button) const { return button == pressedButton ? (uint32_t)(press * 32) : 0; }
 };
 
 // Short texts for one drawing call.
@@ -81,7 +105,8 @@ struct Text {
   operator const char *() const { return value; }
 };
 
-inline int percent(float value) { return isnan(value) ? 0 : value < 0 ? 0 : value > 100 ? 100 : (int)lroundf(value); }
+// A colour that comes out of the ground while something moves in. lag as in UiState.
+inline uint16_t arriving(uint16_t color, uint16_t ground, float lag) { return lag > 0 ? mix(color, ground, (uint32_t)(lag * 32)) : color; }
 
 inline Text number(float value) {
   Text out;

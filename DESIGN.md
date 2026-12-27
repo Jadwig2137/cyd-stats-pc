@@ -12,7 +12,7 @@ The display has three looks. They show the same pages, data and settings, and di
 
 ## Rules for all looks
 
-- **Nothing blinks and nothing slides.** Pages change at once. Alerts are steady. The only moving parts are the optional 250 ms number smoothing and the spectrum; **Reduced motion** turns both off.
+- **Nothing blinks, and pages change at once.** Things move inside a page, never the page itself. See [Movement](#movement).
 - **A warning is never colour alone.** The label changes too: `CPU high`, `GPU high`, `GPU hot`, `RAM high`.
 - **Old data looks old.** Without a connection the readings on Home turn grey and a red message says how old they are. Media and Plugins show `Offline`.
 - **Unknown is `--`**, never zero.
@@ -67,6 +67,25 @@ Lowest contrasts, calculated from the RGB565 values:
 
 Digits have equal widths, so a changing number does not move its neighbours. The small sizes of Rubik are the exception: its `1` is so narrow that equal widths tear numbers apart.
 
+## Movement
+
+| What changes | What moves | Time |
+| :--- | :--- | :--- |
+| New readings on Home | Numbers, bars, rings and columns glide to the new value | 0.7 s |
+| Home or a plugin page opens | Bars and rings fill up. The numbers are right from the start. | 0.7 s |
+| Tab, settings section, toggle | The mark slides over | 0.26 s |
+| Next lyric line | All three lines rise into place | 0.38 s |
+| New track | Title and artist rise, the cover fades in, the cover colour blends over, the progress bar runs back | 0.35 to 0.5 s |
+| Alert | The banner slides in and out | 0.26 s |
+| Playback button | It lights up and fades | 0.35 s |
+| Spectrum | Bars rise quickly and fall more slowly | always |
+
+Every movement starts fast and slows down. A page never slides, because sending the whole screen takes about 31 ms on this panel and the movement would stutter.
+
+`src/motion.h` adds temporary offsets to `UiState` after `updateUi()` has collected it. All offsets are zero at rest, so a finished movement leaves exactly the picture that a screen without movement shows. Positions depend on the time and not on the number of frames. Frames are at least 33 ms apart and leave a third of the time to the rest of the program.
+
+**Animations** off stops all of this. **Reduced motion** also hides the spectrum.
+
 ## Drawing without flicker
 
 Nothing is ever erased on the panel.
@@ -81,11 +100,13 @@ Measured on the PC with test data, share of the screen's pixels sent:
 
 | Event | Big type | Gauges | Levels |
 | :--- | :--- | :--- | :--- |
-| New readings on Home | 16% | 12% | 13% |
-| One spectrum step in Lyrics | 8% | 8% | 16% |
+| New readings on Home, average frame | 9% | 7% | 10% |
+| Tab mark, toggle or section, average frame | up to 4% | up to 6% | up to 4% |
+| Next lyric line, average frame | 24% | 26% | 30% |
+| New track in Media, average frame | 20% | 23% | 51% |
 | One second passes in Lyrics | under 1% | under 1% | under 1% |
 
-Repaints are at least 80 ms apart. The spectrum repaints the lower bands every 50 ms.
+A new track costs the most in Levels because the cover colour is its background. At rest, repaints are at least 80 ms apart.
 
 Memory: 19 KB for the band, 2 KB for the hashes and 25 KB for the decoded cover. The cover JPEG is decoded once on arrival and is not kept.
 

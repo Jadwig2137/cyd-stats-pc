@@ -15,6 +15,7 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_platformio_trims_irremote_to_nec(self):
         self.assertIn("-D_IR_ENABLE_DEFAULT_=false", self.platformio_source)
         self.assertIn("-DSEND_NEC=true", self.platformio_source)
+        self.assertIn("extra_scripts = pre:tools/trim_ir_library.py", self.platformio_source)
 
     def test_top_processes_dropped_from_telemetry_struct_and_parser(self):
         self.assertNotIn("topProcesses", self.source)
@@ -41,7 +42,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("ArduinoOTA.end();", shutdown.split("WiFi.disconnect(true)", 1)[0])
 
     def test_page_changes_are_immediate(self):
-        self.assertIn("paintScreen(); lastDisplayUpdate = millis();", self.function("void redrawNow()"))
+        self.assertIn("lastDisplayUpdate = millis(); paintScreen();", self.function("void redrawNow()"))
         self.assertIn("currentPage = page; redrawNow();", self.function("void setPage(uint8_t page)"))
 
     def test_only_the_tile_painter_sends_pixels(self):
@@ -66,9 +67,13 @@ class FirmwareSourceTests(unittest.TestCase):
         ):
             self.assertIn(symbol, self.scheduler_source)
 
-    def test_temperatures_are_smoothed_like_loads(self):
-        self.assertIn("displayed.cpuTemp = approach(", self.source)
-        self.assertIn("ui.cpuTemp = displayed.cpuTemp;", self.source)
+    def test_all_movement_goes_through_the_motion_engine(self):
+        update = self.function("void updateUi()")
+        self.assertIn("ui.cpuTemp = stats.cpuTemp;", update)
+        self.assertTrue(update.rstrip().endswith("motion.apply(ui, millis(), displayConfig.animations && !displayConfig.reducedMotion);"))
+        # A partial paint must not end a movement above it.
+        self.assertIn("if (top) { inMotion |= motion.moving(); return; }", self.function("void paintScreen(int top)"))
+        self.assertIn("inMotion || renderScheduler.hasPending()", self.function("void loop()"))
 
     def test_plugins_replaced_trends(self):
         for token in ("HISTORY_SIZE", "trendGroup", '"TREND WINDOW"', "drawTrends", "extended_trends"):
@@ -188,7 +193,7 @@ class FirmwareSourceTests(unittest.TestCase):
         rows = self.function("void fillSettings()")
         changes = self.function("bool changeSetting(uint8_t row)")
         for label in (
-            '"Look"', '"Home layout"', '"Smooth values"', '"Reduced motion"', '"Brightness"',
+            '"Look"', '"Home layout"', '"Animations"', '"Reduced motion"', '"Brightness"',
             '"CPU alert"', '"GPU alert"', '"GPU temperature"', '"RAM alert"', '"Defaults"',
             '"Scheduled sleep"', '"Sleep start"', '"Sleep end"', '"Connection"', '"Firmware"', '"Free memory"',
         ):
@@ -282,7 +287,7 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_lyrics_switch_between_packets(self):
         # A spectrum step repaints only the bottom, so it must not mark a new line as shown.
         paint = self.function("void paintScreen(int top)")
-        self.assertLess(paint.index("if (top) return;"), paint.index("shownLyric = "))
+        self.assertLess(paint.index("if (top) {"), paint.index("shownLyric = "))
         self.assertIn(
             "if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) renderScheduler.request();",
             self.function("void loop()"),
@@ -320,10 +325,10 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_spectrum_has_its_own_pace_and_yields_to_serial(self):
         self.assertIn("if (isLive && !displayConfig.reducedMotion)", self.function("void updateUi()"))
         loop = self.function("void loop()")
-        step = loop.split("if (millis() - lastSpectrumStep >= 50) {", 1)[1]
-        self.assertIn("{ paintScreen(spectrumTop(ui.look)); handleSerial(); }", step)
+        step = loop.split("if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion", 1)[1]
+        self.assertIn("paintScreen(spectrumTop(ui.look)); handleSerial();", step)
         self.assertNotIn("lastDisplayUpdate", step)
-        self.assertIn("now - lastDisplayUpdate >= 80", loop)
+        self.assertIn("now - lastDisplayUpdate >= pace", loop)
 
     def test_status_lists_music_capabilities(self):
         status = self.function("void populateStatus(JsonDocument &doc)")

@@ -7,7 +7,8 @@ CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows P
 New in 5.1:
 
 - **Three looks.** The display is redesigned from scratch. Choose **Big type**, **Gauges** or **Levels** in its settings or under **Display → Look** in the app.
-- **Much less flicker.** The display draws each screen in memory and sends only the parts that changed. Nothing is erased first.
+- **No flicker.** The display draws each screen in memory and sends only the parts that changed. Nothing is erased first.
+- **Smooth animations.** Readings glide, lyric lines rise, and tabs, toggles and alerts slide. Turn them off with **Animations** in the display settings.
 
 ![The three looks: Home, Lyrics and Plugins](docs/looks.png)
 

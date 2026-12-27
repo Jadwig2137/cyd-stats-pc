@@ -6,17 +6,21 @@ Verified on Windows, without a board and without starting the app window by hand
 
 - Full C# suite: **753 passed**.
 - Python tests: **114 of 116 passed**. The other two need the `requests` package and the Japanese dictionary, which were not installed for this run. They do not cover the display.
-- Firmware host tests: **9 of 9 passed**. The new one, `looks`, draws 25 states in each of the three looks. After every change the partial update gave the same picture as a full redraw.
+- Firmware host tests: **9 of 9 passed**. The new one, `looks`, draws 25 states in each of the three looks. After every change the partial update gave the same picture as a full redraw. The same holds for 400 random jumps, some in the middle of a movement, and every movement ends on the resting picture.
 - All screens were rendered on the PC by the firmware code and checked by eye.
 - Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
-  - RAM: 85,316 / 327,680 bytes (26.0%). The decoded cover takes another 25,088 bytes of heap.
-  - Application flash: 1,519,053 / 1,966,080 bytes (77.3%).
-  - `firmware.bin`: 1,525,632 bytes; SHA-256 `44C17307F84B64E3C40D8102FE39F7E5C3C0C420CBB6B1C4BA602CEDF3FE9BFD`.
-- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `4EEA69A26A8F2B6FE7FD7C549729314F5C121718369EDB4A25E05A99383CE9AA`.
+  - RAM: 86,188 / 327,680 bytes (26.3%). The decoded cover takes another 25,088 bytes of heap.
+  - Application flash: 1,524,061 / 1,966,080 bytes (77.5%).
+  - `firmware.bin`: 1,530,640 bytes; SHA-256 `04A08F28CBAD832E5C984850DA00759740A4F18C989FFDB876BA1F8FE0B77849`.
+- Only 3 of the 86 sources of the IR library are compiled now. The IR functions in the firmware kept their names and sizes. Sending was not tried with a real device.
+- `publish.ps1` with its self-test: **exit code 0**. This was before the animations and the shorter IR build. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `4EEA69A26A8F2B6FE7FD7C549729314F5C121718369EDB4A25E05A99383CE9AA`.
+
+On a real board, before the animations were added, the user saw no flicker.
 
 **PENDING** on a real board. None of these has a result yet:
 
-- [ ] Flicker: watch Home, Media and Lyrics in each look while readings and music change.
+- [ ] Animations: smooth and without flicker in each look, most of all a new track in Levels. Touch, lyrics and the spectrum keep working meanwhile.
+- [ ] **Animations** off and **Reduced motion** on each stop all movement.
 - [ ] Drawing time: `average_render_ms` and `max_render_ms` in `/status`, in each look. An older version averaged 62 ms (see the note further down).
 - [ ] Colours, readability and viewing angle of each look, most of all the bright Levels.
 - [ ] Touch: every tab, playback button, settings section and row in each look, and the banner.

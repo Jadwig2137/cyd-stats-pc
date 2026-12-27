@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "looks.h"
+#include "motion.h"
 #include "tile_painter.h"
 #include "render_scheduler.h"
 #include "touch_gate.h"
@@ -123,7 +124,7 @@ struct Telemetry {
   float networkRx = NAN, networkTx = NAN, diskRead = NAN, diskWrite = NAN;
   uint64_t memoryUsed = 0, memoryTotal = 0, gpuMemoryUsed = 0, gpuMemoryTotal = 0;
   uint32_t uptime = 0;
-} stats, displayed;
+} stats;
 
 struct Media {
   String title, artist, album, source, state, artworkId;
@@ -168,10 +169,9 @@ unsigned long lastStatMillis = 0;
 unsigned long lastTick = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
 unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
 TouchGate touchGate;
-unsigned long lastAnimationStep = 0, telemetryAnimationStarted = 0, lastSpectrumStep = 0;
+unsigned long lastSpectrumStep = 0, lastSpectrumFade = 0;
 bool timeSynced = false, backlightOff = false;
 bool otaInProgress = false;
-bool telemetryAnimationActive = false;
 String lastSender = "-";
 uint8_t currentPage = 0, settingsSection = 0;
 int currentBrightness = 255, lastLdrRaw = 0, lastTargetBrightness = 255;
@@ -179,6 +179,9 @@ RenderScheduler renderScheduler;
 Canvas canvas;
 TilePainter painter;
 UiState ui;               // What the panel shows. Its texts are valid only while painting.
+Motion motion;
+bool inMotion = false;    // Something above the spectrum has not reached its place yet.
+uint32_t coverVersion = 0;
 int8_t shownLyric = -1;
 uint32_t serialRejectedFrames = 0, serialCrcErrors = 0;
 
@@ -333,7 +336,7 @@ void saveArtwork(const uint8_t *data, size_t length, const String &id) {
     TJpgDec.setJpgScale(scale);
     lastJpegResult = TJpgDec.drawJpg((size - lastJpegWidth / scale) / 2, (size - lastJpegHeight / scale) / 2, data, length);
   }
-  coverReady = lastJpegResult == JDR_OK && lastJpegBlocks > 0;
+  coverReady = lastJpegResult == JDR_OK && lastJpegBlocks > 0; coverVersion++;
   renderScheduler.request();
 }
 
@@ -383,7 +386,7 @@ void fillSettings() {
   if (settingsSection == 0) {
     addSetting("Look", displayConfig.look == Look::Gauges ? "Gauges" : displayConfig.look == Look::Levels ? "Levels" : "Big type");
     addSetting("Home layout", displayConfig.layout == Layout::Performance ? "Performance" : displayConfig.layout == Layout::Media ? "Media" : "Balanced");
-    addToggle("Smooth values", displayConfig.animations);
+    addToggle("Animations", displayConfig.animations);
     addToggle("Reduced motion", displayConfig.reducedMotion);
     addSetting("Brightness", displayConfig.autoBrightness ? String("Auto") : String(displayConfig.manualBrightness) + "%");
   } else if (settingsSection == 1) {
@@ -415,7 +418,7 @@ void updateUi() {
   strlcpy(ui.usbText, serialAuthenticated ? "USB: connected" : "USB: waiting", sizeof(ui.usbText));
   strlcpy(ui.sender, lastSender.c_str(), sizeof(ui.sender));
 
-  ui.cpu = displayed.cpu; ui.cpuTemp = displayed.cpuTemp; ui.gpu = displayed.gpu; ui.gpuTemp = displayed.gpuTemp; ui.memory = displayed.memoryPct;
+  ui.cpu = stats.cpu; ui.cpuTemp = stats.cpuTemp; ui.gpu = stats.gpu; ui.gpuTemp = stats.gpuTemp; ui.memory = stats.memoryPct;
   ui.memoryUsed = stats.memoryUsed; ui.memoryTotal = stats.memoryTotal; ui.vramUsed = stats.gpuMemoryUsed; ui.vramTotal = stats.gpuMemoryTotal;
   ui.down = stats.networkRx; ui.up = stats.networkTx; ui.read = stats.diskRead; ui.write = stats.diskWrite;
   ui.cpuAlert = isLive && cpuAlertActive(); ui.gpuAlert = isLive && gpuLoadAlertActive();
@@ -427,7 +430,7 @@ void updateUi() {
   ui.title = media.title.c_str(); ui.artist = media.artist.c_str(); ui.album = media.album.c_str(); ui.source = media.source.c_str();
   ui.playing = media.playing; ui.paused = media.state == "paused";
   ui.position = liveMediaPosition(); ui.duration = media.duration; ui.accent = media.accent;
-  ui.cover = artworkReady() ? cover : nullptr;
+  ui.cover = artworkReady() ? cover : nullptr; ui.coverVersion = coverVersion;
 
   ui.lyricsView = lyricsView; ui.lyricsMessage = lyricsState != LYRICS_READY;
   const LyricsSelection lines = lyrics.select(ui.position);
@@ -442,6 +445,7 @@ void updateUi() {
 
   ui.section = settingsSection;
   if (currentPage == 3) fillSettings();
+  motion.apply(ui, millis(), displayConfig.animations && !displayConfig.reducedMotion);
 }
 
 // Draws the screen in memory and sends the tiles that changed. The rows above top stay as they are.
@@ -455,7 +459,9 @@ void paintScreen(int top) {
       for (int row = 0; row < height; row++) tft.pushPixels(pixels + row * Canvas::kWidth, width);
     }, top);
   tft.endWrite();
-  if (top) return;  // The lyric lines above were not repainted.
+  // A partial paint leaves the lyric lines above as they were, and their movement unfinished.
+  if (top) { inMotion |= motion.moving(); return; }
+  inMotion = motion.moving();
   shownLyric = lyrics.select(ui.position).current;
   renderScheduler.record(millis() - startedAt, sent == Canvas::kWidth * Canvas::kHeight);
 }
@@ -480,7 +486,7 @@ uint16_t readFilteredTouch(uint8_t command) {
 void requestMediaControl(const char *action);
 void redrawNow() {
   renderScheduler.take();
-  paintScreen(); lastDisplayUpdate = millis();
+  lastDisplayUpdate = millis(); paintScreen();
 }
 void setPage(uint8_t page) {
   if (page == currentPage) return;
@@ -538,9 +544,9 @@ void checkTouch() {
   switch (action.kind) {
     case TouchKind::Page: setPage(action.index); break;
     case TouchKind::Banner: alertBanner.tap(); redrawNow(); break;
-    case TouchKind::Previous: requestMediaControl("previous"); break;
-    case TouchKind::PlayPause: requestMediaControl("play_pause"); break;
-    case TouchKind::Next: requestMediaControl("next"); break;
+    case TouchKind::Previous: motion.press(0, millis()); redrawNow(); requestMediaControl("previous"); break;
+    case TouchKind::PlayPause: motion.press(1, millis()); redrawNow(); requestMediaControl("play_pause"); break;
+    case TouchKind::Next: motion.press(2, millis()); redrawNow(); requestMediaControl("next"); break;
     case TouchKind::Lyrics: setLyricsView(!lyricsView); redrawNow(); break;
     case TouchKind::Section: settingsSection = action.index; redrawNow(); break;
     case TouchKind::Setting: if (changeSetting(action.index)) { saveDisplayConfig(); redrawNow(); } break;
@@ -604,7 +610,6 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   bool trackChanged = media.title != nextTitle || media.artist != nextArtist;
   if (trackChanged) trackChangedAt = millis();
   bool wasStale = stale();
-  bool wasBoot = lastStatMillis == 0;
   if (!pluginSessionValid || wasStale || pluginTelemetryOverUsb != fromUsb || (!fromUsb && lastSender != senderLabel)) {
     plugins.startSession();
     pluginSessionValid = true;
@@ -627,9 +632,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
   lastStatMillis = millis(); lastSender = senderLabel;
-  if (wasBoot || !displayConfig.animations || displayConfig.reducedMotion) displayed = stats;
   renderScheduler.request();
-  telemetryAnimationStarted = millis(); telemetryAnimationActive = displayConfig.animations && !displayConfig.reducedMotion;
   if (backlightOff && !sleepDue()) setBacklight(true);
   return true;
 }
@@ -1012,13 +1015,6 @@ void setupServer() {
   server.begin(); serverStarted = true;
 }
 
-float approach(float current, float target, float fraction) { if (isnan(target)) return NAN; if (isnan(current)) return target; return current + (target - current) * fraction; }
-void advanceAnimations() {
-  if (!displayConfig.animations || displayConfig.reducedMotion) { displayed = stats; return; }
-  displayed.cpu = approach(displayed.cpu, stats.cpu, 0.35f); displayed.cpuTemp = approach(displayed.cpuTemp, stats.cpuTemp, 0.35f);
-  displayed.gpu = approach(displayed.gpu, stats.gpu, 0.35f); displayed.gpuTemp = approach(displayed.gpuTemp, stats.gpuTemp, 0.35f); displayed.memoryPct = approach(displayed.memoryPct, stats.memoryPct, 0.35f);
-}
-
 void reconnectWiFi() {
   static unsigned long lastReconnect = 0; if (transportMode == "usb_only" || WiFi.status() == WL_CONNECTED || millis() - lastReconnect < 10000 || !strlen(ssid)) return;
   lastReconnect = millis(); WiFi.disconnect(); WiFi.begin(ssid, password);
@@ -1043,18 +1039,15 @@ void loop() {
   checkTouch(); updateBacklight(); now = millis();
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
-  if (telemetryAnimationActive && now - lastAnimationStep >= 50) {
-    lastAnimationStep = now; advanceAnimations();
-    if (currentPage == 0) renderScheduler.request();
-    if (now - telemetryAnimationStarted >= 250) { displayed = stats; telemetryAnimationActive = false; }
-  } else if (!telemetryAnimationActive && (!displayConfig.animations || displayConfig.reducedMotion)) displayed = stats;
   // The clock, the track position, the age of old data and the Wi-Fi state all change by the second.
   if (now - lastTick >= 1000) { lastTick = now; renderScheduler.request(); }
   if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) renderScheduler.request();
-  if (!backlightOff && renderScheduler.hasPending() && now - lastDisplayUpdate >= 80) { redrawNow(); handleSerial(); }
-  // The spectrum has its own pace and repaints only the bottom of the screen.
-  if (millis() - lastSpectrumStep >= 50) {
-    lastSpectrumStep = millis(); spectrum.fade(lastSpectrumStep);
-    if (lyricsViewActive() && !backlightOff && !displayConfig.reducedMotion) { paintScreen(spectrumTop(ui.look)); handleSerial(); }
+  // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
+  const uint32_t pace = inMotion ? max((uint32_t)Motion::kFrameMs, renderScheduler.lastRenderMs * 3 / 2) : 80;
+  if (!backlightOff && (inMotion || renderScheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); handleSerial(); }
+  if (millis() - lastSpectrumFade >= 50) { lastSpectrumFade = millis(); spectrum.fade(lastSpectrumFade); }
+  // The spectrum repaints only the bottom of the screen, unless the lines above it are moving too.
+  if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= Motion::kFrameMs) {
+    lastSpectrumStep = millis(); paintScreen(spectrumTop(ui.look)); handleSerial();
   }
 }

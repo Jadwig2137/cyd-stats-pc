@@ -29,16 +29,28 @@ class Canvas {
  public:
   static constexpr int kWidth = 320, kHeight = 240, kBand = 30;
 
-  void begin(int top) { top_ = top; }
+  void begin(int top) {
+    top_ = top;
+    unclip();
+  }
+  // Limits drawing to these screen rows until unclip().
+  void clip(int y, int height) {
+    from_ = y > top_ ? y : top_;
+    to_ = y + height < top_ + kBand ? y + height : top_ + kBand;
+  }
+  void unclip() {
+    from_ = top_;
+    to_ = top_ + kBand;
+  }
   const uint16_t *row(int y) const { return &pixels_[(y - top_) * kWidth]; }
-  bool touches(int y, int height) const { return y < top_ + kBand && y + height > top_; }
+  bool touches(int y, int height) const { return y < to_ && y + height > from_; }
 
   void rect(int x, int y, int width, int height, uint16_t color) {
     int x1 = x + width, y1 = y + height;
     if (x < 0) x = 0;
     if (x1 > kWidth) x1 = kWidth;
-    if (y < top_) y = top_;
-    if (y1 > top_ + kBand) y1 = top_ + kBand;
+    if (y < from_) y = from_;
+    if (y1 > to_) y1 = to_;
     for (; y < y1; y++) {
       uint16_t *line = at(0, y);
       for (int i = x; i < x1; i++) line[i] = color;
@@ -104,8 +116,8 @@ class Canvas {
     const float ex = cosf((start + sweep) * kRadians), ey = sinf((start + sweep) * kRadians);
     const float inner = radius - half - 1, inner2 = inner > 0 ? inner * inner : 0, outer2 = reach * reach;
     int y0 = (int)(cy - reach), y1 = (int)(cy + reach) + 1, x0 = (int)(cx - reach), x1 = (int)(cx + reach) + 1;
-    if (y0 < top_) y0 = top_;
-    if (y1 > top_ + kBand - 1) y1 = top_ + kBand - 1;
+    if (y0 < from_) y0 = from_;
+    if (y1 > to_ - 1) y1 = to_ - 1;
     for (int y = y0; y <= y1; y++) {
       for (int x = x0; x <= x1; x++) {
         // The centre lies between pixels, so the ring is symmetric.
@@ -128,8 +140,8 @@ class Canvas {
   void line(float x0, float y0, float x1, float y1, uint16_t color) {
     const float dx = x1 - x0, dy = y1 - y0, length2 = dx * dx + dy * dy;
     int top = (int)(y0 < y1 ? y0 : y1) - 2, bottom = (int)(y0 > y1 ? y0 : y1) + 2;
-    if (top < top_) top = top_;
-    if (bottom > top_ + kBand - 1) bottom = top_ + kBand - 1;
+    if (top < from_) top = from_;
+    if (bottom > to_ - 1) bottom = to_ - 1;
     for (int y = top; y <= bottom; y++) {
       for (int x = (int)(x0 < x1 ? x0 : x1) - 2; x <= (int)(x0 > x1 ? x0 : x1) + 2; x++) {
         float t = length2 > 0 ? ((x - x0) * dx + (y - y0) * dy) / length2 : 0;
@@ -142,7 +154,7 @@ class Canvas {
   }
 
   // A square picture of `size` source pixels, drawn at full or half size.
-  void image(int x, int y, const uint16_t *source, int size, bool halved, int radius = 0) {
+  void image(int x, int y, const uint16_t *source, int size, bool halved, int radius = 0, uint32_t alpha = 32) {
     const int shown = halved ? size / 2 : size;
     if (!touches(y, shown)) return;
     for (int j = 0; j < shown; j++) {
@@ -152,7 +164,7 @@ class Canvas {
         uint16_t color = line[i];
         if (halved) color = mix(mix(line[2 * i], line[2 * i + 1], 16), mix(line[2 * i + size], line[2 * i + 1 + size], 16), 16);
         const int fromX = i < shown - 1 - i ? i : shown - 1 - i, fromY = j < shown - 1 - j ? j : shown - 1 - j;
-        blend(x + i, y + j, color, fromX < radius && fromY < radius ? corner(radius, fromX, fromY) : 32);
+        blend(x + i, y + j, color, fromX < radius && fromY < radius ? corner(radius, fromX, fromY) * alpha / 32 : alpha);
       }
     }
   }
@@ -161,7 +173,7 @@ class Canvas {
   uint16_t *at(int x, int y) { return &pixels_[(y - top_) * kWidth + x]; }
 
   void blend(int x, int y, uint16_t color, uint32_t alpha) {
-    if (!alpha || x < 0 || x >= kWidth || y < top_ || y >= top_ + kBand) return;
+    if (!alpha || x < 0 || x >= kWidth || y < from_ || y >= to_) return;
     uint16_t *pixel = at(x, y);
     *pixel = alpha >= 32 ? color : mix(*pixel, color, alpha);
   }
@@ -213,5 +225,5 @@ class Canvas {
   }
 
   uint16_t pixels_[kWidth * kBand];
-  int top_ = 0;
+  int top_ = 0, from_ = 0, to_ = kBand;
 };

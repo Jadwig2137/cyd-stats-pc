@@ -13,7 +13,8 @@ class BigTypeLook {
     else if (s.screen == Screen::Plugins) plugins(c, s);
     else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
     else settings(c, s);
-    s.banner ? banner(c, *s.banner) : nav(c, s.screen);
+    if (!s.banner || s.bannerLag > 0) nav(c, s);
+    if (const PluginAlert *alert = s.banner ? s.banner : s.leavingBanner) banner(c, *alert, kNavTop + (int)(36 * s.bannerLag));
   }
 
   static int settingHeight(int count) { return (kNavTop - 1 - kSettingsTop) / count; }
@@ -24,22 +25,22 @@ class BigTypeLook {
 
   static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kYellow; }
 
-  static void nav(Canvas &c, Screen active) {
+  static void nav(Canvas &c, const UiState &s) {
     static const char *names[] = {"Home", "Plugins", "Media", "Settings"};
     c.rect(0, kNavTop, 320, 1, kLine);
     for (int i = 0; i < 4; i++) {
-      const bool on = i == (int)active;
-      if (on) c.rect(i * 80 + 12, kNavTop, 56, 3, kWhite);
-      c.text(i * 80, 215, 80, on ? kBarlow17 : kBarlow16, on ? kWhite : kGrey, names[i], Align::Center);
+      const uint32_t near = UiState::near(i, (int)s.screen, s.screenLag);
+      c.text(i * 80, 215, 80, near > 16 ? kBarlow17 : kBarlow16, mix(kGrey, kWhite, near), names[i], Align::Center);
     }
+    c.rect((int)(((int)s.screen + s.screenLag) * 80) + 12, kNavTop, 56, 3, kWhite);
   }
 
-  static void banner(Canvas &c, const PluginAlert &alert) {
+  static void banner(Canvas &c, const PluginAlert &alert, int y) {
     const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kGreen : alert.level == PluginAlertLevel::Slow ? kYellow : kWhite;
-    c.rect(0, kNavTop, 320, 36, fill);
-    c.icon(alertIcon(alert.level), 12, 212, 20, kBlack);
-    c.text(40, alert.detail[0] ? 207 : 214, 272, kBarlow17, kBlack, alert.title);
-    if (alert.detail[0]) c.text(40, 224, 272, kBarlow13, kBlack, alert.detail);
+    c.rect(0, y, 320, 36, fill);
+    c.icon(alertIcon(alert.level), 12, y + 8, 20, kBlack);
+    c.text(40, alert.detail[0] ? y + 3 : y + 10, 272, kBarlow17, kBlack, alert.title);
+    if (alert.detail[0]) c.text(40, y + 20, 272, kBarlow13, kBlack, alert.detail);
   }
 
   static void linkMark(Canvas &c, const UiState &s) {
@@ -83,22 +84,21 @@ class BigTypeLook {
     if (!isnan(temperature)) c.text(x + 88, y + 7, 60, kBarlow17, strong, celsius(temperature), Align::Right);
     c.text(x + 10, y + 20, 136, kBarlow80, strong, number(value));
     if (!isnan(value)) c.text(x + 118, y + height - 38, 30, kBarlow22, weak, "%", Align::Right);
-    bar(c, x + 12, y + height - 9, 136, value, strong, warning ? rgb(0xA83221) : kLine);
+    bar(c, x + 12, y + height - 9, 136, s.fill(value, 136), strong, warning ? rgb(0xA83221) : kLine);
   }
 
   // The performance layout shows four of these.
-  static void quarter(Canvas &c, int x, int y, const char *name, float value, const char *detail, bool warning) {
+  static void quarter(Canvas &c, const UiState &s, int x, int y, const char *name, float value, const char *detail, bool warning) {
     const uint16_t strong = warning ? kBlack : kWhite, weak = warning ? kBlack : kGrey;
     if (warning) c.rect(x, y, 160, 57, kRed);
     c.text(x + 12, y + 6, 70, kBarlow17, weak, name);
     c.text(x + 12, y + 27, 60, kBarlow13, strong, detail);
     c.text(x + 60, y + 3, 72, kBarlow44, strong, number(value), Align::Right);
     if (!isnan(value)) c.text(x + 134, y + 21, 14, kBarlow17, weak, "%", Align::Right);
-    bar(c, x + 12, y + 47, 136, value, strong, warning ? rgb(0xA83221) : kLine);
+    bar(c, x + 12, y + 47, 136, s.fill(value, 136), strong, warning ? rgb(0xA83221) : kLine);
   }
 
-  static void bar(Canvas &c, int x, int y, int width, float value, uint16_t color, uint16_t track) {
-    const int fill = width * percent(value) / 100;
+  static void bar(Canvas &c, int x, int y, int width, int fill, uint16_t color, uint16_t track) {
     c.rect(x + fill, y, width - fill, 4, track);
     c.rect(x, y, fill, 4, color);
   }
@@ -128,10 +128,10 @@ class BigTypeLook {
       return;
     }
     if (s.layout == Layout::Performance && !s.offline()) {
-      quarter(c, 0, 31, cpuName, s.cpu, celsius(s.cpuTemp), s.cpuAlert);
-      quarter(c, 160, 31, gpuName, s.gpu, celsius(s.gpuTemp), s.gpuWarning());
-      quarter(c, 0, 88, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), false);
-      quarter(c, 160, 88, s.memoryAlert ? "RAM high" : "RAM", s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+      quarter(c, s, 0, 31, cpuName, s.cpu, celsius(s.cpuTemp), s.cpuAlert);
+      quarter(c, s, 160, 31, gpuName, s.gpu, celsius(s.gpuTemp), s.gpuWarning());
+      quarter(c, s, 0, 88, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), false);
+      quarter(c, s, 160, 88, s.memoryAlert ? "RAM high" : "RAM", s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryAlert);
       c.rect(0, 88, 320, 1, kLine);
       cell(c, s, 0, "Download", rate(s.down), "per second");
       cell(c, s, 1, "Upload", rate(s.up), "per second");
@@ -168,11 +168,11 @@ class BigTypeLook {
 
   static void cover(Canvas &c, const UiState &s, int x, int y, bool halved) {
     const int size = halved ? 56 : 112;
-    if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved);
-    else {
+    if (!s.cover || s.coverFade > 0) {
       c.rect(x, y, size, size, rgb(0x1C1C1C));
       c.icon(Icon::Media, x + size / 2 - 14, y + size / 2 - 14, 28, kGrey);
     }
+    if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved, 0, 32 - (uint32_t)(32 * s.coverFade));
     if (!halved) return;
     const uint16_t frame = s.playing ? accent(s) : kLine;
     c.rect(x, y, size, 1, frame);
@@ -192,18 +192,20 @@ class BigTypeLook {
     cover(c, s, 12, 10, false);
     c.text(136, 12, 110, kBarlow13, s.link == Link::Live ? kGrey : kYellow, s.mediaNote());
     c.text(250, 9, 58, kBarlow17, kWhite, s.clock, Align::Right);
-    if (c.touches(24, 60)) {
+    const int drop = (int)(12 * s.titleLag);
+    const uint16_t bright = arriving(kWhite, kBlack, s.titleLag), dim = arriving(kGrey, kBlack, s.titleLag);
+    if (c.touches(24, 72)) {
       const WrappedText title(s.title[0] ? s.title : "Nothing playing", 172, kBarlow30, kBarlow22);
       // A long title in the large font would take two tall lines, so it always wraps in the small one.
-      if (!title.second[0]) c.text(136, 35, 172, *title.font, kWhite, title.first);
+      if (!title.second[0]) c.text(136, 35 + drop, 172, *title.font, bright, title.first);
       else {
         const WrappedText small(s.title, 172, kBarlow22, kBarlow22);
-        c.text(136, 30, 172, kBarlow22, kWhite, small.first);
-        c.text(136, 53, 172, kBarlow22, kWhite, small.second);
+        c.text(136, 30 + drop, 172, kBarlow22, bright, small.first);
+        c.text(136, 53 + drop, 172, kBarlow22, bright, small.second);
       }
     }
-    c.text(136, 80, 172, kBarlow17, kWhite, s.title[0] ? s.artist : "Play something on the PC");
-    c.text(136, 100, 172, kBarlow13, kGrey, s.album);
+    c.text(136, 80 + drop, 172, kBarlow17, bright, s.title[0] ? s.artist : "Play something on the PC");
+    c.text(136, 100 + drop, 172, kBarlow13, dim, s.album);
     progress(c, s, 12, 127, 208);
     char times[52];
     snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
@@ -213,6 +215,9 @@ class BigTypeLook {
   static void media(Canvas &c, const UiState &s) {
     track(c, s);
     c.text(238, 100, 70, kBarlow16, accent(s), "Lyrics", Align::Right);
+    for (int i = 0; i < 3; i++) {
+      if (s.pressOf(i)) c.roundRect(31 + i * 107, 150, 44, 44, 22, mix(kBlack, rgb(0x6A6A6A), s.pressOf(i)));
+    }
     c.icon(Icon::Previous, 39, 158, 28, kWhite);
     c.icon(s.playing ? Icon::Pause : Icon::Play, 146, 158, 28, kWhite);
     c.icon(Icon::Next, 253, 158, 28, kWhite);
@@ -220,24 +225,29 @@ class BigTypeLook {
 
   static void lyrics(Canvas &c, const UiState &s) {
     cover(c, s, 12, 8, true);
-    c.text(78, 8, 230, kBarlow22, kWhite, s.title[0] ? s.title : "Nothing playing");
-    c.text(78, 32, 230, kBarlow16, kGrey, s.title[0] ? s.artist : "Play something on the PC");
+    const int drop = (int)(10 * s.titleLag);
+    c.text(78, 8 + drop, 230, kBarlow22, arriving(kWhite, kBlack, s.titleLag), s.title[0] ? s.title : "Nothing playing");
+    c.text(78, 32 + drop, 230, kBarlow16, arriving(kGrey, kBlack, s.titleLag), s.title[0] ? s.artist : "Play something on the PC");
     progress(c, s, 78, 58, 150);
     char times[52];
     snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
     const bool isLive = s.link == Link::Live;
     c.text(232, 53, 76, kBarlow13, isLive ? kGrey : kYellow, isLive ? times : s.linkText(), Align::Right);
-    c.text(12, 74, 296, kBarlow16, kGrey, s.previousLine);
-    if (c.touches(90, 68)) {
+    c.clip(68, 24);
+    c.text(12, 74 + (int)(18 * s.lineLag), 296, kBarlow16, arriving(kGrey, kBlack, s.lineLag), s.previousLine);
+    c.clip(92, 62);
+    if (c.touches(92, 62)) {
       const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
-      const uint16_t color = s.lyricsMessage ? kGrey : accent(s);
-      const int step = line.font->size;
+      const uint16_t color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, s.lineLag);
+      const int step = line.font->size, y = 124 + (int)(34 * s.lineLag);
       if (line.second[0]) {
-        c.text(12, 124 - step, 296, *line.font, color, line.first);
-        c.text(12, 125, 296, *line.font, color, line.second);
-      } else c.text(12, 124 - step / 2, 296, *line.font, color, line.first);
+        c.text(12, y - step, 296, *line.font, color, line.first);
+        c.text(12, y + 1, 296, *line.font, color, line.second);
+      } else c.text(12, y - step / 2, 296, *line.font, color, line.first);
     }
-    c.text(12, 159, 296, kBarlow16, kGrey, s.nextLine);
+    c.clip(154, 25);
+    c.text(12, 159 + (int)(18 * s.lineLag), 296, kBarlow16, arriving(kGrey, kBlack, s.lineLag), s.nextLine);
+    c.unclip();
     for (int i = 0; i < 32; i++) {
       const int height = (s.spectrum[i] * 22 + 127) / 255;
       c.rect(12 + i * 298 / 32, 202 - height, 7, height, kWhite);
@@ -269,12 +279,12 @@ class BigTypeLook {
     c.rect(0, 34, 320, 1, kLine);
     const RowPlaces places(page, 38, 164, 54);
     for (int i = 0; i < page.rowCount; i++) {
-      row(c, page.rows[i], places.y[i], places.height[i]);
+      row(c, page.rows[i], places.y[i], places.height[i], page.rows[i].percent + s.rowLag[i], s);
       if (i + 1 < page.rowCount && places.height[i] >= 30 && page.rows[i].type == PluginRowType::Pair) c.rect(12, places.y[i] + places.height[i] - 1, 296, 1, kLine);
     }
   }
 
-  static void row(Canvas &c, const PluginRow &row, int y, int height) {
+  static void row(Canvas &c, const PluginRow &row, int y, int height, float percent, const UiState &s) {
     if (!c.touches(y, height)) return;
     const uint16_t color = role(row.color);
     const bool large = height >= 40;
@@ -294,8 +304,8 @@ class BigTypeLook {
         break;
       case PluginRowType::Progress:
         c.text(x, middle - 13, width - 50, kBarlow16, kWhite, row.label());
-        c.text(x + width - 46, middle - 13, 46, kBarlow17, color, percentText(row.percent), Align::Right);
-        bar(c, x, middle + 7, width, row.percent, color, kLine);
+        c.text(x + width - 46, middle - 13, 46, kBarlow17, color, percentText(percent), Align::Right);
+        bar(c, x, middle + 7, width, s.fill(percent, width), color, kLine);
         break;
       case PluginRowType::Pair: {
         const Font &value = kBarlow17;
@@ -312,8 +322,8 @@ class BigTypeLook {
 
   static void settings(Canvas &c, const UiState &s) {
     static const char *names[] = {"Display", "Alerts", "Device"};
-    for (int i = 0; i < 3; i++) c.text(12 + i * 78, 9, 72, kBarlow17, i == s.section ? kWhite : kGrey, names[i]);
-    c.rect(12 + s.section * 78, 31, Canvas::textWidth(kBarlow17, names[s.section]), 3, kWhite);
+    for (int i = 0; i < 3; i++) c.text(12 + i * 78, 9, 72, kBarlow17, mix(kGrey, kWhite, UiState::near(i, s.section, s.sectionLag)), names[i]);
+    c.rect(12 + (int)((s.section + s.sectionLag) * 78), 31, Canvas::textWidth(kBarlow17, names[s.section]), 3, kWhite);
     c.text(250, 9, 58, kBarlow17, kGrey, s.clock, Align::Right);
     c.rect(0, 34, 320, 1, kLine);
     if (!s.settingCount) return;

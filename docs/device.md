@@ -82,9 +82,11 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** look, home layout, smooth values, reduced motion, and brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`)
+- **Display:** look, home layout, animations, reduced motion, and brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`)
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB`, IP and Wi-Fi signal, or `Reconnecting`), firmware version, and free memory with the OTA state (`OTA on`, or `OTA off` in `usb_only` mode or when no telemetry token is configured)
+
+**Animations** covers all movement, such as gliding numbers, sliding tabs and rising lyric lines. **Reduced motion** turns it off too and also hides the spectrum.
 
 On-device changes persist across restarts. Choose **Display → Sync from CYD** in the Windows app to copy them to the PC.
 
