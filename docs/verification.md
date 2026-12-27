@@ -14,7 +14,7 @@ Verified on Windows, without a board and without starting the app window by hand
   - Application flash: 1,524,365 / 1,966,080 bytes (77.5%).
   - `firmware.bin`: 1,530,944 bytes; SHA-256 `7BC41507EE3D44ACBF8F24B9DAB8E0C4C4BA3F811F278B4FE146ACB91D127313`.
 - Only 3 of the 86 sources of the IR library are compiled now. The IR functions in the firmware kept their names and sizes. Sending was not tried with a real device. The firmware also builds from a folder with only the files that the app copies.
-- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,622,703 bytes; SHA-256 `D4C5C7F18E2423F82EF813F08803DB9EDF021039808EF7D887F3156C2F05CA52`.
+- `publish.ps1` with its self-test: **exit code 0**. `publish/CydStats.exe`: 104,626,799 bytes; SHA-256 `6193BE70A8C892CC986180BFC98A84B0545EF3F65A428FD615E54DC813CF6D3E`.
 
 On a real board, before the animations were added, the user saw no flicker.
 
