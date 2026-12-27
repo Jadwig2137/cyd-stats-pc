@@ -119,7 +119,7 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
         await OpenCode("a", "finished", "demo");
         await Expect("demo=Finished", "finished Finished demo False");
         clock.Ms += 290_000;
-        await Expect("demo=Finished", "finished Finished demo False");
+        await Expect("demo=Finished", ""); // The page keeps it longer than the banner.
         clock.Ms += 10_000;
         await Expect("No active agents", "");
         await OpenCode("a", "failed", "demo");
@@ -208,6 +208,51 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
     }
 
     [Fact]
+    public async Task FinishedBannerIsShortButThePageKeepsIt()
+    {
+        // Turns that follow each other within five minutes must not keep the banner on all the time.
+        for (int turn = 0; turn < 3; turn++)
+        {
+            await Claude("a", "UserPromptSubmit", "demo");
+            await Expect("demo=Working", "");
+            await Claude("a", "Stop", "demo");
+            await Expect("demo=Finished", "finished Finished demo False");
+            clock.Ms += 25_000;
+            await Expect("demo=Finished", "finished Finished demo False");
+            clock.Ms += 5_000;
+            await Expect("demo=Finished", "");
+            clock.Ms += 150_000;
+            await Expect("demo=Finished", "");
+        }
+    }
+
+    [Fact]
+    public async Task EndedBannerDoesNotComeBack()
+    {
+        await Claude("a", "Stop", "one");
+        await Expect("one=Finished", "finished Finished one False");
+        clock.Ms += 40_000;
+        await Claude("b", "Stop", "two");
+        await Expect("two=Finished one=Finished", "finished Finished two False");
+        await Claude("b", "UserPromptSubmit", "two");
+        await Expect("one=Finished two=Working", "");
+    }
+
+    [Fact]
+    public async Task FailedBannerStaysFiveMinutes()
+    {
+        await Claude("a", "StopFailure", "one");
+        await Claude("b", "Stop", "two");
+        await Expect("two=Finished one=Failed", "finished Finished two False");
+        clock.Ms += 40_000;
+        await Expect("two=Finished one=Failed", "finished Failed one False");
+        clock.Ms += 250_000;
+        await Expect("two=Finished one=Failed", "finished Failed one False");
+        clock.Ms += 10_000;
+        await Expect("No active agents", "");
+    }
+
+    [Fact]
     public async Task InterruptDuringToolCallsClears()
     {
         await Claude("a", "UserPromptSubmit", "demo");
@@ -241,7 +286,7 @@ public sealed class AgentStatusTests : IPluginSources, IAsyncLifetime
         await Claude("a", "PermissionRequest", "demo", child: "late");
         await Expect("demo=Needs you", alert);
         await Claude("a", "PostToolUse", "demo", child: "late");
-        await Expect("demo=Finished", "finished Finished demo False");
+        await Expect("demo=Finished", ""); // The banner time also counts from the stop.
         clock.Ms += 100_000; // Five minutes after the stop, not after the answer.
         await Expect("No active agents", "");
 

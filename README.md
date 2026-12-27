@@ -134,7 +134,7 @@ On the display, plugins take turns on the **Plugins** page. Plugins with nothing
 
 ### Alerts
 
-On Home, Media and Settings an alert appears as a banner at the bottom. Tap it to hide it. The Plugins page never shows it. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes.
+On Home, Media and Settings an alert appears as a banner at the bottom. Tap it to hide it. The Plugins page never shows it. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes, those of coding agents after 30 seconds. A failed run stays for 5 minutes.
 
 Urgent alerts can wake the display during scheduled sleep. The built-in plugins may do this. Other plugins need a permission that you see before installing. Finished alerts never wake it.
 
