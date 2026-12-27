@@ -31,6 +31,7 @@
     "layout": "balanced",
     "animations": true,
     "reduced_motion": false,
+    "follow_music": true,
     "brightness_mode": "auto",
     "manual_brightness": 70,
     "alert_thresholds": {

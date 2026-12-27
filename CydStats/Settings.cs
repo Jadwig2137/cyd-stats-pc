@@ -143,6 +143,7 @@ public sealed class Display
     public string Layout { get; set; } = "balanced";
     public bool Animations { get; set; } = true;
     public bool ReducedMotion { get; set; }
+    public bool FollowMusic { get; set; } = true;
     public string BrightnessMode { get; set; } = "auto";
     public int ManualBrightness { get; set; } = 70;
     public int? TrendSeconds { get; set; }

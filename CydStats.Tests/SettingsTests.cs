@@ -163,4 +163,12 @@ public class SettingsTests
         Assert.Equal(seconds, (int)body["trend_seconds"]!);
         Assert.Equal(75, (int)body["alert_thresholds"]!["gpu_temperature_c"]!);
     }
+
+    [Fact]
+    public void FollowMusicIsOnUnlessTurnedOff()
+    {
+        Assert.True((bool)JsonNode.Parse(new Display().Payload())!["follow_music"]!);
+        Assert.False((bool)JsonNode.Parse(new Display { FollowMusic = false }.Payload())!["follow_music"]!);
+        Assert.True(Wire.Parse<Display>("{}").FollowMusic); // Files and displays from 5.1.
+    }
 }
