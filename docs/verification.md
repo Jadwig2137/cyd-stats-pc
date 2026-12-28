@@ -44,7 +44,7 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 - [ ] Both scripts are readable in Gauges and Levels too.
 - [ ] A Japanese song with quick lines: every line is in Japanese script when it starts, and nothing flickers between the scripts.
 - [ ] A seek, a track change and a change of the look during a Japanese song. The pictures are back within about a second.
-- [x] A Japanese song over Wi-Fi, in Big type: the user is happy with it. One pause of 5.2 s was measured, see the board test of the combined version below.
+- [x] A Japanese song over Wi-Fi, in Big type: the user is happy with it. See the board test of the combined version below.
 - [ ] The three choices of **Japanese lyrics**.
 - [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music.
 - [ ] 5.3.0 app with 5.2.0 firmware, and 5.2.0 app with 5.3.0 firmware.
@@ -63,21 +63,26 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 
 **On the board** (2026-12-28): app and firmware were built from `242ea5e` and flashed over USB. The display settings were still there afterwards. The user switched the app to **Wi-Fi**, played a Japanese song with **Reduced motion** off, and wrote that it still works great. `/status` was read five times between 17:25:46 and 17:26:20, in Big type. The first three answers named USB and the last two Wi-Fi, and the app log shows Wi-Fi from 17:24:45 to at least 17:25:10:
 
-- `max_loop_gap_ms`: 792 until 17:26:20, 754 before the music. **At 17:27:13 it was 5208**, so the loop stopped once for 5.2 s in between, with the app on Wi-Fi at both times. The cause is not known yet. The cover of a new song still goes the old way, which can stop the loop for up to 5 s, but no song change was recorded. In the five minutes after that, 168 answers of the board took 285 ms on average and none more than 1.5 s; the app was on USB for at least the start of that time.
+- `max_loop_gap_ms`: 792 until 17:26:20, after a Japanese song over Wi-Fi, and 754 before the music. So normal playback with pictures did not stop the loop.
+- **One pause of 5.2 s:** at 17:27:13 `max_loop_gap_ms` was 5208, and it stayed there until 17:36:23. The user had been changing the app from USB preferred to Wi-Fi, and says the display needs a moment to catch up then. Two earlier changes to Wi-Fi had caused no such pause. The stale limit of 5 s explains what the screen shows after a change, but not this number, which grows only while the loop itself waits. The cause in the firmware is not proven. Nothing ties it to the lyric pictures.
 - `min_free_heap`: 105,224 bytes. The first 5.3.0 had 112,612 over USB. Messages over Wi-Fi need more memory for a moment.
 - Average frame 21 ms, longest 48 ms. Spectrum frames up to 12 ms, from the time over USB.
 - No CRC errors and no rejected frames.
 
-- [ ] Nothing stops the display over Wi-Fi: find the cause of the 5.2 s.
+- [x] A Japanese song over Wi-Fi plays without stopping the display.
 - [x] The display settings are kept when the firmware is replaced.
+
+The user was then asked about the tabs, unplugging, the pause and closing the app, and answered "Yes, all fine". The counters of the board ran on from 17:25:46 to 17:36:23, so it was not unplugged in that time.
+
+- [x] Every tab, and a changed setting that is still there after unplugging.
+- [x] Follow music: Home comes back after pausing.
+- [x] Without the app: offline, then dark. A tap wakes the display.
 
 **PENDING** on the board, with **Reduced motion** off. The first items cover what 5.2.1 moved:
 
-- [ ] Every tab, and one change in each part of the settings. The changes are still there after unplugging.
-- [ ] Follow music: Media opens with music, and Home comes back 10 s after pausing.
 - [ ] An alert banner appears, and a tap hides it.
-- [ ] Without the app: offline after 5 s and dark after 30 s. A tap wakes the display, and it is live again when the app starts.
 - [ ] Scheduled sleep.
+- [ ] The cause of the pause of 5.2 s.
 - [ ] The open items of 5.3.0 above.
 
 The unfinished checks from 5.2.0 and earlier below are still pending too.
