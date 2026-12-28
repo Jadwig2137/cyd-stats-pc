@@ -1162,6 +1162,23 @@ static void picturesFollowTheSong() {
   CHECK(!strcmp(r.d.ui.currentLine, "Mittsu") && r.d.ui.currentPicture && r.d.ui.currentPicture->width == 120);
   // The order follows the live position too.
   CHECK(has(ordered(r), "\"need\":[[14,0],[14,1],[12,1],[13,1]]}"));
+
+  // Also in the dark, where nothing is painted: the lines are there when the light comes on.
+  Rig night;
+  night.playMusic();
+  night.lines = r.lines;
+  night.ids = r.ids;
+  openLyrics(night);
+  night.run(100);
+  night.d.config.sleepEnabled = true;
+  night.setClock(23, 30);
+  CHECK(night.dark() && !strcmp(night.d.ui.currentLine, "Futatsu"));
+  night.packet.position = 20;
+  night.run(1500);
+  CHECK(night.dark() && !strcmp(night.d.ui.currentLine, "Futatsu"));
+  CHECK(has(ordered(night), "\"need\":[[13,0],") && give(night, lyricPicture(13, 1, 0, 120, 28)));
+  night.setClock(12, 0);
+  CHECK(!night.dark() && night.d.ui.currentPicture && night.d.ui.currentPicture->width == 120);
 }
 
 static void picturesBelongToALook() {

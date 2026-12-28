@@ -169,41 +169,65 @@ static void checkDrawing() {
   CHECK(pixel(13, 40) == 0 && pixel(13, 41) == 0xFFFF && pixel(13, 42) == 0);
 }
 
-struct Raw {
-  int status;
-  size_t currentSize;
-  uint8_t buf[1436];
+static std::string base64(const Bytes &data) {
+  static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  for (size_t i = 0; i < data.size(); i += 3) {
+    const size_t left = data.size() - i;
+    const uint32_t three = data[i] << 16 | (left > 1 ? data[i + 1] << 8 : 0) | (left > 2 ? data[i + 2] : 0);
+    out += digits[three >> 18];
+    out += digits[three >> 12 & 63];
+    out += left > 1 ? digits[three >> 6 & 63] : '=';
+    out += left > 2 ? digits[three & 63] : '=';
+  }
+  return out;
+}
+
+struct Request {
+  std::string body;
+  const std::string &arg(const char *name) const {
+    CHECK(!strcmp(name, "plain"));
+    return body;
+  }
 };
 
-static void checkUpload() {
-  LyricUpload upload;
-  Raw raw = {0, 0, {}};
-  const auto part = [&](int status, size_t size, uint8_t fill, bool authorized = true) {
-    raw.status = status;
-    raw.currentSize = size;
-    memset(raw.buf, fill, size);
-    upload.take(raw, authorized, 0, 1);
+static void checkHttp() {
+  Bytes got;
+  int calls = 0;
+  const auto status = [&](const std::string &body, bool authorized = true, bool accept = true) {
+    Request request = {body};
+    got.clear();
+    return lyricHttpStatus(request, authorized, [&](const uint8_t *data, size_t length) {
+      calls++;
+      got.assign(data, data + length);
+      return accept;
+    });
   };
-  CHECK(!upload.data());
-  part(1, 10, 1);
-  CHECK(!upload.data());
-  part(0, 0, 0);
-  part(1, 1436, 1);
-  part(1, 1436, 2);
-  part(1, LyricPictures::kMaxMessage - 2 * 1436, 3);
-  part(2, 0, 0);
-  CHECK(upload.length() == LyricPictures::kMaxMessage && upload.data()[0] == 1 && upload.data()[1436] == 2 && upload.data()[upload.length() - 1] == 3);
-  part(1, 1, 4);  // One byte too many drops everything.
-  CHECK(!upload.data() && !upload.length());
-  part(0, 0, 0, false);
-  part(1, 10, 1, false);
-  CHECK(!upload.data());
-  part(0, 0, 0);
-  part(1, 5, 1);
-  part(0, 0, 0);  // A new request starts over.
-  CHECK(upload.data() && !upload.length());
-  upload.clear();
-  CHECK(!upload.data());
+  // Every byte value and every length of the last group. A zero in the middle is no end.
+  Bytes all;
+  for (int i = 0; i < 256; i++) all.push_back((uint8_t)(i * 7));
+  for (int i = 0; i < 3; i++, all.push_back(0)) CHECK(status(base64(all)) == 200 && got == all);
+  Bytes largest(LyricPictures::kMaxMessage, 0xFF);
+  CHECK(status(base64(largest)) == 200 && got == largest);
+  CHECK(status(base64(all), true, false) == 400 && calls == 5);
+
+  // None of these reaches the display.
+  CHECK(status(base64(all), false) == 401);
+  largest.resize(largest.size() + 3);
+  CHECK(status(base64(largest)) == 413);
+  for (const char *text : {"", "=", "====", "A===", "AAA", "AAAAA", "AA=A", "AA==AAAA", "AAA*", "AA A", "AAA\n", "AA\xC3\xA9", "AA-_"}) CHECK(status(text) == 400);
+  CHECK(calls == 5);
+
+  // The whole way into the store.
+  LyricPictures store;
+  LyricsWindow window;
+  window.add(0, "Hitotsu", 7);
+  store.want(window, 0);
+  Request request = {base64(message(7, LyricPictures::kCurrent))};
+  const auto receive = [&](const uint8_t *data, size_t length) { return store.receive(data, length); };
+  CHECK(lyricHttpStatus(request, true, receive) == 200 && store.find(7, LyricPictures::kCurrent));
+  request.body = base64(Bytes(20, 1));
+  CHECK(lyricHttpStatus(request, true, receive) == 400);
 }
 
 int main() {
@@ -211,6 +235,6 @@ int main() {
   checkStore();
   checkWalk();
   checkDrawing();
-  checkUpload();
+  checkHttp();
   puts("lyric_pictures_test passed");
 }

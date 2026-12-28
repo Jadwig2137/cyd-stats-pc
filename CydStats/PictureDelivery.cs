@@ -7,7 +7,7 @@ namespace CydStats;
 // the lines are drawn on a thread of their own. Without a picture the display shows romaji.
 public sealed class PictureDelivery : IDisposable
 {
-    const int Soon = 50, Idle = 1000, Deadline = 1500, Kept = 64;
+    const int Soon = 50, Idle = 1000, Deadline = 1500, Kept = 64, Tries = 3;
     // The largest picture takes 42 ms on the wire, and the gap between two spectrum frames is often shorter
     // because Windows wakes the loop late. A frame that comes up to 20 ms later does not show, a missing line does.
     const int Enough = 25;
@@ -19,7 +19,8 @@ public sealed class PictureDelivery : IDisposable
     readonly BlockingCollection<Action> jobs = [];
     // Oldest first. A chorus and a jump back in the song find their pictures here.
     readonly List<(Key Key, Task<byte[]> Picture)> drawn = [];
-    readonly HashSet<Key> unusable = [];
+    // A transfer error is refused too, so only a picture that never gets through is given up.
+    readonly Dictionary<Key, int> refused = [];
     List<Key> queue = [];
     Thread? thread;
     Task<byte[]>? pending;
@@ -51,7 +52,7 @@ public sealed class PictureDelivery : IDisposable
         if (connection != link.Connection)
         {
             Drop();
-            unusable.Clear();
+            refused.Clear();
             connection = link.Connection;
         }
         held = false;
@@ -60,7 +61,7 @@ public sealed class PictureDelivery : IDisposable
         foreach (var (id, kind) in order.Need)
         {
             var key = new Key(id, kind, order.Set, order.Width, order.Size, order.Height, order.Small, order.Center);
-            if (unusable.Contains(key) || queue.Contains(key) || pending != null && key == sending
+            if (refused.GetValueOrDefault(key) >= Tries || queue.Contains(key) || pending != null && key == sending
                 || lines.FirstOrDefault(x => x.Id == id)?.Original is not { } text) continue;
             queue.Add(key);
             if (Find(key) != null) continue;
@@ -99,7 +100,7 @@ public sealed class PictureDelivery : IDisposable
             {
                 queue.RemoveAt(at);
                 if (picture == null) continue; // Pushed out by newer ones. The display will order it again.
-                unusable.Add(key);
+                refused[key] = Tries;
                 // The exception could contain the line.
                 if (!failed) log($"Lyrics: a line could not be drawn ({picture.Exception!.InnerException!.GetType().Name}).");
                 failed = true;
@@ -119,8 +120,9 @@ public sealed class PictureDelivery : IDisposable
     {
         link.Poll();
         if (!task.IsCompleted && clock() - started < Deadline) return;
-        // The display would refuse it again. A lost one stays in its next order.
-        if (task.Exception?.InnerException is InvalidDataException) unusable.Add(sending);
+        // The display orders a refused or lost one again.
+        if (task.IsCompletedSuccessfully) refused.Remove(sending);
+        else if (task.Exception?.InnerException is InvalidDataException) refused[sending] = refused.GetValueOrDefault(sending) + 1;
         Drop();
     }
 

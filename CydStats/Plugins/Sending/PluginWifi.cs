@@ -8,10 +8,17 @@ internal static class PluginWifi
 {
     const int MaxReply = 16384;
 
-    public static byte[] Request(string host, Op type, byte[] body, string token) => type == Op.StatusRequest
-        ? Encoding.ASCII.GetBytes($"GET /status HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
-        : [..Encoding.ASCII.GetBytes($"POST {(type == Op.Lyric ? "/api/v2/media/lyric" : "/api/v2/plugin")} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n" +
-            $"Authorization: Bearer {token}\r\nContent-Type: {(type == Op.Lyric ? "application/octet-stream" : "application/json")}\r\nContent-Length: {body.Length}\r\n\r\n"), ..body];
+    public static byte[] Request(string host, Op type, byte[] body, string token) => type switch
+    {
+        Op.StatusRequest => Encoding.ASCII.GetBytes($"GET /status HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+        // The web server of the display blocks for seconds when it receives raw bytes.
+        Op.Lyric => Post(host, "/api/v2/media/lyric", "text/plain", Encoding.ASCII.GetBytes(Convert.ToBase64String(body)), token),
+        _ => Post(host, "/api/v2/plugin", "application/json", body, token)
+    };
+
+    static byte[] Post(string host, string path, string content, byte[] body, string token) =>
+        [..Encoding.ASCII.GetBytes($"POST {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n" +
+            $"Authorization: Bearer {token}\r\nContent-Type: {content}\r\nContent-Length: {body.Length}\r\n\r\n"), ..body];
 
     public static Task<byte[]> Exchange(string host, byte[] request, CancellationToken ct) => Exchange(host, 80, request, ct);
 

@@ -96,7 +96,6 @@ struct SerialReceiver {
   uint8_t *payload = nullptr;
 } serialReceiver;
 
-LyricUpload lyricUpload;
 size_t artworkLength = 0;
 uint8_t *incomingArtworkData = nullptr;
 size_t incomingArtworkLength = 0;
@@ -383,16 +382,11 @@ void handleTelemetry() {
   server.send(200, "application/json", telemetryReply(String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion()));
 }
 
-void handleLyricRaw() {
-  lyricUpload.take(server.raw(), hasBearerToken(configuredTelemetryToken()), RAW_START, RAW_WRITE);
-}
-
 void handleLyric() {
-  const bool authorized = hasBearerToken(configuredTelemetryToken());
-  const bool stored = authorized && lyricUpload.data() && display.receiveLyric(lyricUpload.data(), lyricUpload.length());
-  lyricUpload.clear();
-  if (!authorized) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
-  else if (stored) server.send(200, "application/json", "{\"status\":\"ok\"}");
+  const int status = lyricHttpStatus(server, hasBearerToken(configuredTelemetryToken()), [](const uint8_t *data, size_t length) { return display.receiveLyric(data, length); });
+  if (status == 200) server.send(200, "application/json", "{\"status\":\"ok\"}");
+  else if (status == 401) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
+  else if (status == 413) server.send(413, "application/json", "{\"error\":\"too large\"}");
   else server.send(400, "application/json", "{\"error\":\"invalid lyric\"}");
 }
 
@@ -758,7 +752,7 @@ void setupServer() {
     static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type", "Content-Length"}; server.collectHeaders(headers, 4);
     server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
     server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
-    server.on("/api/v2/plugin", HTTP_POST, handlePlugin); server.on("/api/v2/media/lyric", HTTP_POST, handleLyric, handleLyricRaw);
+    server.on("/api/v2/plugin", HTTP_POST, handlePlugin); server.on("/api/v2/media/lyric", HTTP_POST, handleLyric);
     server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
     server.on("/ir/led", HTTP_GET, handleLedIr); server.on("/ir/led", HTTP_POST, handleLedIr);
     server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;

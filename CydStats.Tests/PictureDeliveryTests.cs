@@ -39,7 +39,7 @@ public class PictureDeliveryTests
         {
             int body = request.AsSpan().IndexOf("\r\n\r\n"u8) + 4;
             Requests.Add(Encoding.ASCII.GetString(request, 0, body));
-            return Begin(Op.Lyric, request[body..]);
+            return Begin(Op.Lyric, Convert.FromBase64String(Encoding.ASCII.GetString(request, body, request.Length - body)));
         }
     }
 
@@ -106,7 +106,7 @@ public class PictureDeliveryTests
         {
             Assert.StartsWith("POST /api/v2/media/lyric HTTP/1.1\r\n", rig.Device.Requests[0]);
             Assert.Contains("\r\nAuthorization: Bearer secret\r\n", rig.Device.Requests[0]);
-            Assert.Contains("\r\nContent-Type: application/octet-stream\r\nContent-Length: 2400\r\n", rig.Device.Requests[0]);
+            Assert.Contains("\r\nContent-Type: text/plain\r\nContent-Length: 3200\r\n", rig.Device.Requests[0]);
         }
     }
 
@@ -168,8 +168,35 @@ public class PictureDeliveryTests
         Assert.Equal(3, rig.Device.Pictures.Count);
     }
 
+    // A transfer error or a moment without free memory is refused like a damaged picture.
+    [Theory]
+    [InlineData("usb_only")]
+    [InlineData("wifi_only")]
+    public async Task APictureRefusedOnceIsSentAgain(string mode)
+    {
+        using var rig = new Rig(mode);
+        rig.Device.Reply = Order(1, (Id(0), 0));
+        foreach (bool refuses in new[] { true, true, false })
+        {
+            rig.Device.Refuses = refuses;
+            await rig.Telemetry();
+            await rig.Pump();
+            await rig.Pump();
+        }
+        Assert.Equal(3, rig.Device.Pictures.Count);
+        Assert.Equal(1, rig.Drawn);
+        // A success counts from the beginning again.
+        rig.Device.Refuses = true;
+        await rig.Telemetry();
+        await rig.Pump();
+        await rig.Pump();
+        await rig.Telemetry();
+        await rig.Pump();
+        Assert.Equal(5, rig.Device.Pictures.Count);
+    }
+
     [Fact]
-    public async Task ARefusedPictureIsNotSentAgain()
+    public async Task APictureThatIsAlwaysRefusedIsGivenUp()
     {
         using var rig = new Rig();
         rig.Device.Reply = Order(1, (Id(0), 0));
@@ -180,7 +207,7 @@ public class PictureDeliveryTests
             await rig.Pump();
             await rig.Pump();
         }
-        Assert.Single(rig.Device.Pictures);
+        Assert.Equal(3, rig.Device.Pictures.Count);
     }
 
     [Fact]

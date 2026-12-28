@@ -123,7 +123,7 @@ The firmware exposes these local-network endpoints:
 - `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
 - `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
 - `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) cover upload identified by `X-Artwork-ID`: `image/jpeg` up to 24 KB, or `image/x-rgb565` with exactly 25,088 bytes
-- `POST /api/v2/media/lyric`: authenticated (`telemetry_token`) picture of a lyric line as `application/octet-stream`, see [lyric pictures](#lyric-pictures-usb-type-14-and-http)
+- `POST /api/v2/media/lyric`: authenticated (`telemetry_token`) picture of a lyric line as Base64 in `text/plain`, see [lyric pictures](#lyric-pictures-usb-type-14-and-http)
 - `POST /api/v2/plugin`: authenticated (`telemetry_token`) plugin page and alert, limited to 4096 bytes
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
@@ -185,7 +185,7 @@ The display orders pictures in its answer to telemetry, over USB and Wi-Fi:
 | `center` | `true` when two rows are centred on each other |
 | `need` | Up to 7 pairs of `id` and kind, the most urgent first. Kind 0 is the current line, kind 1 a line above or below. |
 
-The app answers with one message for each picture, `LYRIC` = 14 over USB or `POST /api/v2/media/lyric` over Wi-Fi. Numbers are little endian:
+The app answers with one message for each picture, `LYRIC` = 14 over USB or `POST /api/v2/media/lyric` over Wi-Fi. Over Wi-Fi the message is Base64 text, because the web server of the board blocks for seconds when it receives raw bytes. Numbers are little endian:
 
 | Bytes | Content |
 | --- | --- |
@@ -196,7 +196,7 @@ The app answers with one message for each picture, `LYRIC` = 14 over USB or `POS
 | 8 | Height in pixels, at most `height`, or `small + 2` for kind 1 |
 | from 9 | Rows with 2 bits of coverage per pixel, the first pixel in the highest bits. Each row is padded to a whole byte. |
 
-Every message is answered. The display accepts and ignores a picture that it no longer needs or that belongs to another `set`, and refuses a damaged one. It keeps 3 current lines and 4 small ones, always two lines in advance.
+Every message is answered. The display accepts and ignores a picture that it no longer needs or that belongs to another `set`, and refuses a damaged one. The app sends a refused picture up to three times. It keeps 3 current lines and 4 small ones, always two lines in advance.
 
 ### Spectrum frame (USB type 12)
 

@@ -1,38 +1,41 @@
 #pragma once
 
-#include <stdlib.h>
-#include <string.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include "lyric_pictures.h"
 
-// Collects the body of a picture sent over Wi-Fi. The memory is taken only while one arrives.
-class LyricUpload {
- public:
-  // Called for every part. start and write are the names the web server has for the first call and for data.
-  template <typename Raw, typename Status>
-  void take(const Raw &raw, bool authorized, Status start, Status write) {
-    if (raw.status == start) {
-      clear();
-      if (authorized) data_ = (uint8_t *)malloc(LyricPictures::kMaxMessage);
-    } else if (raw.status == write && data_) {
-      if (raw.currentSize > LyricPictures::kMaxMessage - length_) clear();
-      else {
-        memcpy(data_ + length_, raw.buf, raw.currentSize);
-        length_ += raw.currentSize;
-      }
-    }
+// Decodes Base64 in place. Returns the number of bytes, 0 for anything that is not complete Base64.
+inline size_t decodeBase64(char *text, size_t length) {
+  if (!length || length % 4) return 0;
+  const size_t padding = text[length - 1] != '=' ? 0 : text[length - 2] != '=' ? 1 : 2;
+  size_t size = 0;
+  uint32_t bits = 0;
+  for (size_t i = 0; i < length; i++) {
+    const char c = text[i];
+    uint32_t value = 0;
+    if (c >= 'A' && c <= 'Z') value = c - 'A';
+    else if (c >= 'a' && c <= 'z') value = c - 'a' + 26;
+    else if (c >= '0' && c <= '9') value = c - '0' + 52;
+    else if (c == '+') value = 62;
+    else if (c == '/') value = 63;
+    else if (i < length - padding) return 0;
+    bits = bits << 6 | value;
+    if (i % 4 != 3) continue;
+    text[size++] = (char)(bits >> 16);
+    text[size++] = (char)(bits >> 8);
+    text[size++] = (char)bits;
   }
+  return size - padding;
+}
 
-  // Null when the request had no usable body.
-  const uint8_t *data() const { return data_; }
-  size_t length() const { return length_; }
-  void clear() {
-    free(data_);
-    data_ = nullptr;
-    length_ = 0;
-  }
-
- private:
-  uint8_t *data_ = nullptr;
-  size_t length_ = 0;
-};
+// A picture sent over Wi-Fi, as Base64 text. WebServer reads text by its length. Its way for raw bytes waits
+// for full blocks of 1436 bytes instead, which holds up the whole display for seconds at the end of a body.
+template <typename Server, typename Receive>
+int lyricHttpStatus(Server &server, bool authorized, Receive receive) {
+  if (!authorized) return 401;
+  auto body = server.arg("plain");  // A copy.
+  if (body.length() > (LyricPictures::kMaxMessage + 2) / 3 * 4) return 413;
+  const size_t length = body.length() ? decodeBase64(&body[0], body.length()) : 0;
+  return length && receive((const uint8_t *)&body[0], length) ? 200 : 400;
+}

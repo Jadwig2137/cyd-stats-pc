@@ -294,11 +294,10 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("SERIAL_LYRIC = 14", self.source)
         self.assertLess(frame.index("if (!serialAuthenticated)"), frame.index("if (type == SERIAL_LYRIC)"))
         self.assertIn('sendSerialNack(sequence, "invalid lyric")', frame)
-        self.assertIn('server.on("/api/v2/media/lyric", HTTP_POST, handleLyric, handleLyricRaw);', self.source)
-        self.assertIn("lyricUpload.take(server.raw(), hasBearerToken(configuredTelemetryToken()), RAW_START, RAW_WRITE);", self.function("void handleLyricRaw()"))
-        handler = self.function("void handleLyric()")
-        self.assertIn("authorized && lyricUpload.data() && display.receiveLyric(", handler)
-        self.assertIn("lyricUpload.clear();", handler)
+        self.assertIn('server.on("/api/v2/media/lyric", HTTP_POST, handleLyric);', self.source)
+        self.assertIn("lyricHttpStatus(server, hasBearerToken(configuredTelemetryToken()), ", self.function("void handleLyric()"))
+        # The raw way of WebServer blocks the loop for seconds, so only the cover still uses it.
+        self.assertEqual(self.source.count("server.raw()"), 1)
 
     def test_lyrics_are_applied_only_after_validation(self):
         apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
