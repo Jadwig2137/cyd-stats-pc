@@ -161,7 +161,8 @@ class Motion {
 
   void lyrics(UiState &s) {
     const bool visible = s.screen == Screen::Media && s.lyricsView;
-    const uint32_t line = hash(s.currentLine);
+    // A picture that arrives late comes in like a new line.
+    const uint32_t line = hash(s.currentLine) ^ (s.currentPicture ? 1 : 0);
     // The stage has no lines that could move.
     if (!visible || s.stage != Stage::None) line_.on = false;
     else if (lyricsSeen_ && line != lineKey_) line_.start(now_);

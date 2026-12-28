@@ -57,6 +57,9 @@ struct UiState {
 
   bool lyricsView = false, lyricsMessage = false;
   const char *previousLine = "", *currentLine = "", *nextLine = "";
+  // The same lines in their original script, null = only the text is there.
+  const Picture *previousPicture = nullptr, *currentPicture = nullptr, *nextPicture = nullptr;
+  bool romaji = true;         // The text stands under the picture of the current line.
   uint8_t spectrum[32] = {};  // 0..255
   bool bars = false;          // The spectrum can be shown: it needs USB and no reduced motion.
   Stage stage = Stage::None;
@@ -277,3 +280,64 @@ struct WrappedText {
     }
   }
 };
+
+// How a look shows a line in its original script: neighbours in rows of their own, the picture with romaji between them.
+struct ScriptStyle {
+  int x, width;          // The current line.
+  int sideX, sideWidth;  // The lines above and below it.
+  Align align;
+  const Font &side, &large, &small;  // Lines above and below without a picture, romaji on one row, romaji on two.
+  int top, bottom;       // The screen rows that all of it may use.
+  int row, gap;          // The height of a neighbour and the space next to it.
+  int above, below;      // Space around the current line, for a card.
+  int rise;              // How far a new line travels.
+};
+
+struct ScriptLayout {
+  static constexpr int kGap = 2;  // Between the picture and its romaji.
+  int previous, card, cardHeight, next;  // Screen rows. previous is -1 when long romaji needs its place.
+  int romajiStep;
+  WrappedText romaji;
+
+  ScriptLayout(const UiState &s, const ScriptStyle &style)
+      : romaji(s.romaji ? s.currentLine : "", style.width, fits(s, style) ? style.large : style.small, style.small) {
+    const bool two = romaji.second[0];
+    romajiStep = romaji.font->size + 1;
+    cardHeight = style.above + s.currentPicture->height + style.below;
+    if (romaji.first[0]) cardHeight += kGap + (two ? 2 * romajiStep : romaji.font->size);
+    const int side = style.row + style.gap, total = cardHeight + (two ? side : 2 * side);
+    int y = style.top + (style.bottom - style.top - total) / 2;
+    if (y < style.top) y = style.top;
+    previous = two ? -1 : y;
+    card = two ? y : y + side;
+    next = card + cardHeight + style.gap;
+  }
+
+ private:
+  static bool fits(const UiState &s, const ScriptStyle &style) { return Canvas::textWidth(style.large, s.currentLine) <= style.width; }
+};
+
+// A line above or below the current one, as a picture if there is one. y is where its text would start.
+inline void sideLine(Canvas &c, int x, int y, int width, const Font &font, uint16_t color, const char *text, const Picture *picture, Align align = Align::Left) {
+  if (!picture) c.text(x, y, width, font, color, text, align);
+  else c.picture(align == Align::Center ? x + (width - picture->width) / 2 : x, y + (font.size - picture->height) / 2, *picture, color);
+}
+
+// Draws all three lines. The picture and its romaji move as one.
+inline void scriptLines(Canvas &c, const UiState &s, const ScriptStyle &style, const ScriptLayout &at, uint16_t color, uint16_t romaji, uint16_t dim) {
+  const int lift = (int)(18 * s.lineLag), drop = (style.row - style.side.size) / 2;
+  if (at.previous >= 0) {
+    if (lift) c.clip(at.previous, style.row);
+    sideLine(c, style.sideX, at.previous + drop + lift, style.sideWidth, style.side, dim, s.previousLine, s.previousPicture, style.align);
+  }
+  if (lift) c.clip(at.card, at.cardHeight);
+  const Picture &picture = *s.currentPicture;
+  int y = at.card + style.above + (int)(style.rise * s.lineLag);
+  c.picture(style.align == Align::Center ? style.x + (style.width - picture.width) / 2 : style.x, y, picture, color);
+  y += picture.height + ScriptLayout::kGap;
+  c.text(style.x, y, style.width, *at.romaji.font, romaji, at.romaji.first, style.align);
+  if (at.romaji.second[0]) c.text(style.x, y + at.romajiStep, style.width, *at.romaji.font, romaji, at.romaji.second, style.align);
+  if (lift) c.clip(at.next, style.bottom - at.next);
+  sideLine(c, style.sideX, at.next + drop + lift, style.sideWidth, style.side, dim, s.nextLine, s.nextPicture, style.align);
+  c.unclip();
+}

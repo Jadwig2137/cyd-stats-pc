@@ -245,7 +245,10 @@ class BigTypeLook {
     const bool large = s.stage == Stage::Cover;
     large ? track(c, s, s.bars ? kCoverTop : 40) : smallTrack(c, s);
     const float lag = s.linesLag();
-    if (lag < 1 && !large && c.touches(66, 114)) {
+    if (lag < 1 && !large && s.currentPicture && c.touches(66, 114)) {
+      const ScriptStyle style = {12, 296, 12, 296, Align::Left, kBarlow16, kBarlow16, kBarlow13, 66, 180, 18, 3, 0, 0, 34};
+      scriptLines(c, s, style, ScriptLayout(s, style), arriving(accent(s), kBlack, lag), arriving(kWhite, kBlack, lag), arriving(kGrey, kBlack, lag));
+    } else if (lag < 1 && !large && c.touches(66, 114)) {
       const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
       // The three lines stay close together, however tall the middle one is.
       const int step = line.font->size, tall = line.second[0] ? 2 * step : step;
@@ -253,12 +256,12 @@ class BigTypeLook {
       const int lift = (int)(18 * s.lineLag), middle = current + (int)(34 * s.lineLag);
       const uint16_t dim = arriving(kGrey, kBlack, lag), color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, lag);
       if (lift) c.clip(previous - 6, 24);
-      c.text(12, previous + lift, 296, kBarlow16, dim, s.previousLine);
+      sideLine(c, 12, previous + lift, 296, kBarlow16, dim, s.previousLine, s.previousPicture);
       if (lift) c.clip(current - 2, tall + 2);
       c.text(12, middle, 296, *line.font, color, line.first);
       if (line.second[0]) c.text(12, middle + step + 1, 296, *line.font, color, line.second);
       if (lift) c.clip(next - 4, 180 - next + 4);
-      c.text(12, next + lift, 296, kBarlow16, dim, s.nextLine);
+      sideLine(c, 12, next + lift, 296, kBarlow16, dim, s.nextLine, s.nextPicture);
       c.unclip();
     }
     const int bottom = barsBottom(s), tallest = barsHeight(s);
