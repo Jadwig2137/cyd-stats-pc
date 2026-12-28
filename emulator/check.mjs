@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import createDisplay from '../build/site/display.mjs';
 
 // The numbers of the enums Scene, Look and Slider.
-const DESKTOP = 0, OFF = 5, SCENES = 6;
+const DESKTOP = 0, OFF = 5, LOCKED = 6, SCENES = 7;
 const LEVELS = 2, LOOKS = 3;
 const CPU = 0;
 const WIDTH = 320, SIZE = WIDTH * 240 * 4;
@@ -82,7 +82,22 @@ assert(dark() && !asleep(), 'and goes dark');
 tap(160, 120);
 assert(!dark(), 'a tap wakes it');
 
+start(LOCKED);
+run(1000);
+const clock = picture();
+assert.match(link(), /^scene=locked&t=\d+&page=home/);
+assert.doesNotMatch(link(), /clock=/);
+tap(160, 120);
+run(100);
+assert(!picture().equals(clock), 'a tap shows the page under the clock');
+const under = link();
+assert.match(under, /&clock=hidden$/);
+run(31000);
+assert.doesNotMatch(link(), /clock=/, 'the clock comes back');
+open(under);
+assert.equal(link(), under);
+
 open('scene=desktop&sleep=1&sleep-from=14:00&sleep-to=15:00');
 run(200);
 assert(dark() && asleep(), 'the schedule covers 14:32');
-console.log('ok colours, tap, slider, brightness, dark and asleep');
+console.log('ok colours, tap, slider, brightness, dark, clock and asleep');
