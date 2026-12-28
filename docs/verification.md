@@ -21,11 +21,26 @@ Verified on Windows, on a branch, before the board was flashed:
 - 16 ms for an average frame, 46 ms for the longest, 785 ms for the longest gap in the loop. 5.1.0 had 21 ms and 796 ms.
 - **Reduced motion** was on. It hides the spectrum and stops all movement, so this test says nothing about either: not one spectrum frame had been drawn. The app sends pictures between the frames, and that has not been seen on the board.
 
+Second look on the same day, same build, with **Reduced motion** off. The user played music over USB, still in Big type, and called the lyrics view "Smooth now". `/status` was read at 13:19 and then about once a minute until 13:24:
+
+| | 13:19 | 13:24 |
+| :--- | ---: | ---: |
+| `last_spectrum_render_ms` | 6 | 9, between 7 and 12 in the other readings |
+| `max_spectrum_render_ms` | 7 | 14 |
+| `average_render_ms` | 17 | 19 |
+| `max_loop_gap_ms` | 785 | 785, so no longer gap came with the music |
+| `min_free_heap` | 112,612 | 112,612 |
+| `serial_crc_errors`, `serial_rejected_frames` | 0 | 0 |
+
+`/status` does not count pictures, and it was not written down whether the song was Japanese. So the numbers do not prove that pictures arrived during these minutes.
+
 - [x] Japanese lyrics in the look in use, Big type: the user is happy with them.
+- [x] The lyrics view moves smoothly with the spectrum, in Big type over USB.
 
-**PENDING**: not shown by this short test.
+**PENDING**: not shown by these short tests.
 
-- [ ] With **Reduced motion** off: spectrum, touch and the movement of the lines while pictures arrive, over USB.
+- [ ] Touch while the spectrum moves, and the spectrum during a song that is certainly Japanese, over USB.
+- [ ] A break with the large spectrum.
 - [ ] Both scripts are readable in Gauges and Levels too.
 - [ ] A Japanese song with quick lines: every line is in Japanese script when it starts, and nothing flickers between the scripts.
 - [ ] A seek, a track change and a change of the look during a Japanese song. The pictures are back within about a second.
@@ -52,12 +67,12 @@ Verified on Windows, before the board was flashed:
 **On the board** (2026-12-28): the user flashed 5.2.0 and used it with music. The app reported firmware 5.2.0 with 146,944 bytes free after connecting. The user reported that everything works. They had been asked to look at:
 
 - [x] Media opens with the music, and Home comes back 10 s after a pause.
-- [x] Tabs react quickly while the large spectrum moves.
-- [x] The large spectrum, the dots and the large cover in the look in use.
 - [x] A YouTube song with synced lyrics opens Media, an ordinary video does not.
 
-**PENDING**: not asked about or not measured.
+**PENDING**: not asked about, not measured or not certain.
 
+- [ ] Tabs react quickly while the large spectrum moves. This and the next item were ticked at first. Later on 2026-12-28 **Reduced motion** was found switched on, which hides the spectrum, so it is not certain that it was seen.
+- [ ] The large spectrum, the dots and the large cover in the look in use.
 - [ ] The same over Wi-Fi, and a short pause of 5 s.
 - [ ] Open Settings and start music. Settings stays.
 - [ ] The music stage in the other two looks.

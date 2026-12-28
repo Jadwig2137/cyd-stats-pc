@@ -8,7 +8,7 @@ Written on 2026-12-28. 5.2 is built, the rest is not. The versions are planned f
 | Web emulator | The display in a browser, for friends and ideas | Idea accepted, comes after 5.2. It is not a firmware version. |
 | 5.3 | Japanese lyrics in the original script | Built on a branch on 2026-12-28, first short look on the board went well: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
 | 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
-| 5.5 | Smooth lyrics | Idea from the user, no design yet |
+| 5.5 | Smooth lyrics | Optional polish, to be decided after some days of use |
 | v6 | Plugins with touch and pictures | Outline only |
 
 The display stands under the monitor. It is mostly watched, not touched.
@@ -85,6 +85,8 @@ Lines appear in the original script, with small romaji under the current line.
 ## 5.5: smooth lyrics
 
 The lines still jump from one to the next. They should move and change smoothly.
+
+**Update on 2026-12-28:** when the user reported the jumping, **Reduced motion** was probably on, which turns off all movement. After switching it off, the user called the lyrics view smooth. This version is therefore optional polish, with the next line gliding into the middle. Decide after some days of use.
 
 **Why they jump today:** the display only moves the new text a little.
 
