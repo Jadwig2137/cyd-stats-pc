@@ -1,5 +1,32 @@
 # Verification snapshot
 
+## 5.3.0 (2026-12-28)
+
+Verified on Windows, on a branch. The app was not published and the board was not flashed:
+
+- Full C# suite: **832 passed**, run in three groups at the same time. In an earlier run next to the host tests, `AStuckCaptureIsNotReplacedBeforeItEnds` failed once. It depends on timing, its code is the same as in 5.2.0, and it passed in four runs after that.
+- Firmware host tests: **12 of 12 passed**. The new one is `lyric_pictures`.
+- Python tests: **104 of 108 passed**, among them the 51 firmware source tests. The other four need the same missing packages as for 5.2.0.
+- All 102 screens that existed in 5.2.0 are the same, pixel by pixel.
+- The whole path without a board: the app code drew eight made-up lines, the firmware code ordered, received and painted them in all three looks. Nothing stayed missing. The result was checked by eye; [this picture](japanese-lyrics.png) is part of it.
+- Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
+  - RAM: 103,276 / 327,680 bytes (31.5%), 17,064 more than 5.2.0. The free heap should fall by the same amount.
+  - Application flash: 1,531,793 / 1,966,080 bytes (77.9%), 4,076 more than 5.2.0.
+  - `firmware.bin`: 1,538,368 bytes; SHA-256 `DE5F1F8E003E32A9043D7A373D6E62526F55A7EB78430E8F4C19D00FCFE4B3E0`.
+
+**PENDING** on a real board. None of these has a result yet:
+
+- [ ] Both scripts are readable from the usual place, in each look. Most of all the 15 and 16 px lines above and below.
+- [ ] A Japanese song with quick lines: every line is in Japanese script when it starts, and nothing flickers between the scripts.
+- [ ] A seek, a track change and a change of the look during a Japanese song. The pictures are back within about a second.
+- [ ] Spectrum and touch while lines change, over USB.
+- [ ] The same song over Wi-Fi.
+- [ ] The three choices of **Japanese lyrics**.
+- [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music. 5.2.0 had 146,944 bytes free after connecting.
+- [ ] 5.3.0 app with 5.2.0 firmware, and 5.2.0 app with 5.3.0 firmware.
+
+The unfinished checks from 5.2.0 and earlier below are still pending too.
+
 ## 5.2.0 (2026-12-28)
 
 Verified on Windows, before the board was flashed:

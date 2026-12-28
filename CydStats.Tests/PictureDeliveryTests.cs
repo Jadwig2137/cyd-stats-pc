@@ -46,7 +46,7 @@ public class PictureDeliveryTests
     sealed class Rig : IDisposable
     {
         public long Now = 1000;
-        public int Drawn;
+        public int Drawn, Size = 2400;
         public bool DrawingFails;
         public readonly Device Device = new();
         public readonly List<string> Log = [];
@@ -62,7 +62,7 @@ public class PictureDeliveryTests
             {
                 Drawn++;
                 if (DrawingFails) throw new InvalidOperationException("secret text");
-                var data = new byte[2400];
+                var data = new byte[Size];
                 BinaryPrimitives.WriteUInt32LittleEndian(data, id);
                 (data[4], data[5]) = ((byte)order.Set, (byte)kind);
                 return data;
@@ -107,6 +107,20 @@ public class PictureDeliveryTests
             Assert.Contains("\r\nAuthorization: Bearer secret\r\n", rig.Device.Requests[0]);
             Assert.Contains("\r\nContent-Type: application/octet-stream\r\nContent-Length: 2400\r\n", rig.Device.Requests[0]);
         }
+    }
+
+    // Windows often wakes the sender late, so the whole 50 ms between two spectrum frames are rarely left.
+    [Theory]
+    [InlineData(24, false)]
+    [InlineData(25, true)]
+    [InlineData(35, true)]
+    public async Task ALargePictureDoesNotWaitForAPerfectGap(int free, bool sent)
+    {
+        using var rig = new Rig { Size = 3857 };
+        rig.Device.Reply = Order(1, (Id(0), 0));
+        await rig.Telemetry();
+        await rig.Pump(free);
+        Assert.Equal(sent ? 1 : 0, rig.Device.Pictures.Count);
     }
 
     [Theory]

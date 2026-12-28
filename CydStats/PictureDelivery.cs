@@ -8,6 +8,9 @@ namespace CydStats;
 public sealed class PictureDelivery : IDisposable
 {
     const int Soon = 50, Idle = 1000, Deadline = 1500, Kept = 64;
+    // The largest picture takes 42 ms on the wire, and the gap between two spectrum frames is often shorter
+    // because Windows wakes the loop late. A frame that comes up to 20 ms later does not show, a missing line does.
+    const int Enough = 25;
     readonly Transport link;
     readonly Func<long> clock;
     readonly Action<string> log;
@@ -101,7 +104,7 @@ public sealed class PictureDelivery : IDisposable
                 failed = true;
                 continue;
             }
-            if (free < PluginDelivery.Room(picture.Result.Length)) return;
+            if (free < Math.Min(Enough, PluginDelivery.Room(picture.Result.Length))) return;
             queue.RemoveAt(at);
             (sending, started) = (key, clock());
             // Telemetry finds a lost connection by itself.

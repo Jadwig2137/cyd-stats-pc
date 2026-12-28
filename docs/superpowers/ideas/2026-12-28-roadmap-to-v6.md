@@ -6,7 +6,7 @@ Written on 2026-12-28. 5.2 is built, the rest is not. The versions are planned f
 | :--- | :--- | :--- |
 | 5.2 | Follow the music | Built and merged on 2026-12-28: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
 | Web emulator | The display in a browser, for friends and ideas | Idea accepted, comes after 5.2. It is not a firmware version. |
-| 5.3 | Japanese lyrics in the original script | Idea accepted, first memory test done |
+| 5.3 | Japanese lyrics in the original script | Built on a branch on 2026-12-28, not checked on the board: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
 | 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
 | 5.5 | Smooth lyrics | Idea from the user, no design yet |
 | v6 | Plugins with touch and pictures | Outline only |
@@ -59,9 +59,9 @@ Lines appear in the original script, with small romaji under the current line.
 
 - If a picture is missing or does not arrive in time, the romaji line is shown as today.
 - Titles and artists stay in romaji at first.
-- Lyrics for titles that the player gives only in romaji: if LRCLIB finds nothing, ask Apple's Japanese catalogue for the original title and search again. This sends title and artist to Apple, so it is a separate option and off by default. First check with real songs whether the catalogue finds them.
+- Asking Apple's Japanese catalogue for original titles is not planned. The user decided against sending titles to Apple on 2026-12-28.
 
-**Open:** whether the romaji can be turned off, what happens when it is too long for one row, and how the two scripts share the space in each look.
+**Decided on 2026-12-28:** the app chooses between both scripts, the original and romaji. Romaji that is too long takes two rows and the place of the previous line.
 
 ## 5.4: clock while the PC is locked
 
