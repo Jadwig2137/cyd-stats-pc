@@ -7,7 +7,7 @@ Written on 2026-12-28. 5.2, the web emulator, 5.3 and 5.4 are built, the rest is
 | 5.2 | Follow the music | Built and merged on 2026-12-28: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
 | Web emulator | The display in a browser, for friends and ideas | Built on 2026-12-28 and [online](https://jadwig2137.github.io/cyd-stats-pc/): [design](../specs/2026-12-28-web-emulator-design.md). It is not a firmware version. |
 | 5.3 | Japanese lyrics in the original script | Built as 5.3.0, merged and pushed to `main` on 2026-12-28, with some checks on the board open: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
-| 5.4 | Clock while the PC is locked | Built as 5.4.0 on a branch on 2026-12-28, waits for the board test: [v5.4 design](../specs/2026-12-28-v5.4-lock-clock-design.md) |
+| 5.4 | Clock while the PC is locked | Built as 5.4.0 on 2026-12-28, locking tried on the board: [v5.4 design](../specs/2026-12-28-v5.4-lock-clock-design.md) |
 | 5.5 | Smooth lyrics | Optional polish, to be decided after some days of use |
 | v6 | Plugins with touch and pictures | Outline only |
 

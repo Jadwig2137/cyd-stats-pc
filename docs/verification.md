@@ -2,7 +2,7 @@
 
 ## 5.4.0 (2026-12-28)
 
-Built on a branch. Nothing has been on the board yet. All tests ran on the finished code (`9545ae7`), on Windows:
+Built on a branch. All tests ran on the finished code (`9545ae7`), on Windows:
 
 - Full C# suite: **868 passed**.
 - Firmware host tests: **14 of 14 passed**.
@@ -18,9 +18,11 @@ Built on a branch. Nothing has been on the board yet. All tests ran on the finis
 
 **PENDING on GitHub**: the WebAssembly build and `emulator/check.mjs`. They need a push.
 
+**On the board** (2026-12-28): 5.4.0 was flashed over USB from the app, and the board reported firmware 5.4.0 with 116,964 bytes free. The user locked the PC three times, for 8, 9 and 17 s, and reported that it works. The app's log shows that each lock ended only with the unlock, so Windows does answer "locked" while the PC is locked.
+
 **PENDING on the board**
 
-- [ ] Lock and unlock. That Windows really answers "locked" while the PC is locked. **Activity** says why the state changed. If the clock goes away after 1 to 3 s, look for `no event, Windows said unlocked twice`.
+- [ ] The clock is back 30 s after a tap. The three locks were shorter.
 - [ ] Switching to another Windows user and back, and remote desktop.
 - [ ] Sleep and wake while locked.
 - [ ] Music while locked, and a tab tapped on the lyrics.
