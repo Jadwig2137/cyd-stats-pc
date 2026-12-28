@@ -2,7 +2,7 @@
 
 ## 5.4.0 (2026-12-28)
 
-Built on a branch. All tests ran on the finished code (`9545ae7`), on Windows:
+Merged as `b73ad82`. All tests ran on the finished code (`9545ae7`), on Windows:
 
 - Full C# suite: **868 passed**.
 - Firmware host tests: **14 of 14 passed**.
@@ -16,7 +16,7 @@ Built on a branch. All tests ran on the finished code (`9545ae7`), on Windows:
   - Application flash: 1,598,797 / 1,966,080 bytes (81.3%), 62,668 more. The three digit fonts take 59.6 KB of it.
 - The emulator page with a seventh button was looked at in a browser, on the online page with the button added in the tab: one row at 1100 x 620, three rows at 375 and 320 px.
 
-**PENDING on GitHub**: the WebAssembly build and `emulator/check.mjs`. They need a push.
+**On GitHub** (`b73ad82`): all five jobs passed, with the WebAssembly build and `emulator/check.mjs`. The scene **PC locked** was then tried on the online page: the clock in all three looks, a tap, the clock back after 30 s, and a link with `clock=hidden`. No errors in the console.
 
 **On the board** (2026-12-28): 5.4.0 was flashed over USB from the app, and the board reported firmware 5.4.0 with 116,964 bytes free. The user locked the PC three times, for 8, 9 and 17 s, and reported that it works. The app's log shows that each lock ended only with the unlock, so Windows does answer "locked" while the PC is locked.
 
