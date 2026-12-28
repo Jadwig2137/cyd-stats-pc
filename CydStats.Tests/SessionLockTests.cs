@@ -152,6 +152,37 @@ public class SessionLockTests
         Assert.Equal(asked, windows.Asked);
     }
 
+    // These lines have to explain on a real PC why the clock came or went.
+    [Fact]
+    public void LogsTheCauseOfEveryChangeOnce()
+    {
+        var windows = new FakeWindows { Answer = () => true };
+        using var session = windows.Open();
+        windows.Raise(SessionUnlock);
+        windows.Raise(SessionUnlock);
+        windows.Raise(SessionSwitchReason.SessionLock);
+        windows.Raise(ConsoleDisconnect);
+        windows.Raise(ConsoleConnect);
+        for (int i = 0; i < 5; i++) session.Refresh();
+        windows.Answer = () => false;
+        for (int i = 0; i < 5; i++) session.Refresh();
+        windows.Answer = () => true;
+        for (int i = 0; i < 5; i++) session.Refresh();
+        windows.Answer = () => null;
+        windows.Raise(RemoteConnect);
+        windows.Raise(RemoteDisconnect);
+        windows.Answer = () => false;
+        windows.Raise(ConsoleConnect);
+        Assert.Equal(["PC locked (app start, Windows says locked).",
+            "PC unlocked (SessionUnlock).",
+            "PC locked (SessionLock).",
+            "PC unlocked (no event, Windows said unlocked twice).",
+            "PC locked (no event, Windows says locked again).",
+            "PC unlocked (RemoteConnect, Windows says unknown).",
+            "PC locked (RemoteDisconnect).",
+            "PC unlocked (ConsoleConnect, Windows says unlocked)."], windows.Log);
+    }
+
     [Fact]
     public void HandlerIsRemovedAtTheEnd()
     {
@@ -210,7 +241,8 @@ public class SessionLockTests
         Music = { Spectrum = false }, Time = { WhileLocked = whileLocked } };
 
     // Runs the real loop for five simulated seconds. At is called whenever the clock has moved, during is called while a packet is sent.
-    static async Task<List<(long At, bool Locked)>> Loop(SessionLock? session, Settings settings, Action<long>? at = null, Action<long>? during = null)
+    static async Task<List<(long At, bool Locked)>> Loop(SessionLock? session, Settings settings, Action<long>? at = null, Action<long>? during = null,
+        Action<long>? attempt = null)
     {
         long now = 0;
         var packets = new List<(long, bool)>();
@@ -219,11 +251,15 @@ public class SessionLockTests
         {
             Session = session,
             Player = _ => Task.FromResult(new Track(new())),
-            Connect = command => new Transport(settings, command, factory: _ => new Board(locked =>
+            Connect = command => new Transport(settings, command, factory: _ =>
             {
-                packets.Add((now, locked));
-                during?.Invoke(now);
-            })),
+                attempt?.Invoke(now);
+                return new Board(locked =>
+                {
+                    packets.Add((now, locked));
+                    during?.Invoke(now);
+                });
+            }),
             Pace = new(() => now, async (ms, ct) =>
             {
                 // An event ends the pause.
@@ -284,6 +320,21 @@ public class SessionLockTests
     }
 
     [Fact]
+    public async Task MissingBoardIsSearchedOnlyOnceMoreForAChange()
+    {
+        var windows = new FakeWindows();
+        using var session = windows.Open();
+        windows.Answer = () => true;
+        var attempts = new List<long>();
+        await Loop(session, Quiet(), at: now =>
+        {
+            if (now == 1300) windows.Raise(SessionSwitchReason.SessionLock);
+            if (now == 3400) windows.Raise(SessionUnlock);
+        }, attempt: now => { attempts.Add(now); throw new IOException("CYD not found."); });
+        Assert.Equal([0, 1000, 1300, 2000, 3000, 3400, 4000], attempts);
+    }
+
+    [Fact]
     public async Task TurnedOffTheDisplayNeverHearsOfIt()
     {
         var windows = new FakeWindows();
@@ -317,10 +368,16 @@ public class SessionLockTests
         using var session = windows.Open();
         var packets = Channel.CreateUnbounded<(bool Locked, long At)>();
         var settings = Quiet();
+        int polls = 0;
         var sender = new Sender(settings, _ => { }, _ => { }, () => null)
         {
             Session = session,
-            Player = _ => Task.FromResult(new Track(new())),
+            // A finished poll would wake the sender too. The sender cancels a hanging one, which wakes nobody.
+            Player = async ct =>
+            {
+                if (Interlocked.Increment(ref polls) > 1) await Task.Delay(Timeout.Infinite, ct);
+                return new(new());
+            },
             Connect = command => new Transport(settings, command, factory: _ => new Board(locked =>
                 packets.Writer.TryWrite((locked, Environment.TickCount64))))
         };

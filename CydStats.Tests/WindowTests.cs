@@ -9,6 +9,29 @@ namespace CydStats.Tests;
 public class WindowTests
 {
     [Fact]
+    public void SenderOfTheWindowKnowsTheLock()
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var session = new SessionLock(() => true, _ => { }, _ => { });
+                var window = new MainWindow(true, session: session);
+                var sender = window.CreateSender(_ => { }); // Not started.
+                Assert.Same(session, sender.Session);
+                Assert.NotNull(sender.Plugins);
+                ((IDisposable)window.FindName("Tray")).Dispose();
+            }
+            catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
+        Assert.Null(error);
+    }
+
+    [Fact]
     public void RenderAllPagesAndReadDefaultsWithoutConnecting()
     {
         Exception? error = null;

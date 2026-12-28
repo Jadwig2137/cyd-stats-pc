@@ -10,6 +10,7 @@ public sealed class SessionLock : IDisposable
     readonly Lock gate = new();
     readonly Func<bool?> ask;
     readonly Action<SessionSwitchEventHandler> detach;
+    readonly Action<string>? log;
     volatile bool away, locked; // What the events say, and what the display is told.
     volatile int events;
     int contradictions;
@@ -23,6 +24,7 @@ public sealed class SessionLock : IDisposable
         Action<SessionSwitchEventHandler>? detach = null, Action<string>? log = null)
     {
         this.ask = ask ?? AskWindows;
+        this.log = log;
         this.detach = detach ?? (x => SystemEvents.SessionSwitch -= x);
         try { (attach ?? (x => SystemEvents.SessionSwitch += x))(Switched); }
         catch (Exception ex) when (ex is InvalidOperationException or ExternalException)
@@ -31,7 +33,7 @@ public sealed class SessionLock : IDisposable
             log?.Invoke("Clock while locked is unavailable: " + ex.Message);
             return;
         }
-        Update();
+        Update("app start");
     }
 
     void Switched(object sender, SessionSwitchEventArgs e)
@@ -40,20 +42,20 @@ public sealed class SessionLock : IDisposable
         {
             // After a disconnect the screen belongs to another user or to nobody.
             case SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect:
-                Set(true);
+                Set(true, e.Reason.ToString());
                 break;
             case SessionSwitchReason.SessionUnlock or SessionSwitchReason.SessionLogon:
-                Set(false);
+                Set(false, e.Reason.ToString());
                 break;
             // Back, but maybe still at the lock screen.
             case SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect:
-                Update();
+                Update(e.Reason.ToString());
                 break;
         }
     }
 
     // An answer of Windows is dropped if an event arrived during the question, because the event is newer.
-    void Set(bool value, int? asked = null)
+    void Set(bool value, string cause, int? asked = null)
     {
         lock (gate)
         {
@@ -64,13 +66,20 @@ public sealed class SessionLock : IDisposable
             if (locked == value) return;
             locked = value;
         }
-        Changed?.Invoke();
+        Report(value, cause);
     }
 
-    void Update()
+    void Update(string cause)
     {
         var (answer, asked) = Ask();
-        Set(answer == true, asked);
+        Set(answer == true, $"{cause}, Windows says {answer switch { true => "locked", false => "unlocked", _ => "unknown" }}", asked);
+    }
+
+    // The log has to explain later why the clock came or went.
+    void Report(bool value, string cause)
+    {
+        Changed?.Invoke();
+        log?.Invoke($"PC {(value ? "locked" : "unlocked")} ({cause}).");
     }
 
     // Called about once per second. While the events say locked, Windows may know better: an unlock can get lost.
@@ -78,16 +87,17 @@ public sealed class SessionLock : IDisposable
     {
         if (!away) return;
         var (answer, asked) = Ask();
+        bool value;
         lock (gate)
         {
             if (asked != events || answer == null) return;
             contradictions = answer == true ? 0 : contradictions + 1;
             // Right after the event Windows may still give the old answer once.
-            bool value = answer == true || locked && contradictions < 2;
+            value = answer == true || locked && contradictions < 2;
             if (locked == value) return;
             locked = value;
         }
-        Changed?.Invoke();
+        Report(value, value ? "no event, Windows says locked again" : "no event, Windows said unlocked twice");
     }
 
     (bool? Answer, int Asked) Ask()

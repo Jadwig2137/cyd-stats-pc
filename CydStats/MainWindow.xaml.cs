@@ -24,7 +24,8 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(false) { }
 
-    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null)
+    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null,
+        SessionLock? session = null)
     {
         this.agents = agents ?? (plugins == null ? CreateAgents() : null);
         this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker, Programs = programs.Read };
@@ -33,12 +34,12 @@ public partial class MainWindow : Window
         Ask = ShowPrompt;
         InitializeComponent();
         CreatePages();
+        this.session = session ?? (previewOnly ? null : new SessionLock(log: Log));
         if (previewOnly)
         {
             Fill(saved);
             return;
         }
-        session = new SessionLock(log: Log);
         using var run = Registry.CurrentUser.OpenSubKey(StartupKey);
         startup.IsChecked = run?.GetValue(StartupName) != null;
         minimize.IsChecked = !File.Exists(preference);
@@ -105,6 +106,8 @@ public partial class MainWindow : Window
         logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\n");
         logBox.ScrollToEnd();
     }
+    internal Sender CreateSender(Action<Live> update) =>
+        new(saved.Copy(), update, Log, () => temperatures.Temperature) { Plugins = plugins, Session = session };
     void Start()
     {
         if (active != null || quitting) return;
@@ -114,10 +117,10 @@ public partial class MainWindow : Window
             return;
         }
         var owner = active = new CancellationTokenSource();
-        var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
+        var service = runningSender = CreateSender(live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
-        }), Log, () => temperatures.Temperature) { Plugins = plugins, Session = session };
+        }));
         Toggle.Content = "Stop sender";
         Connection.Text = "Connecting";
         Log("Sender started.");
