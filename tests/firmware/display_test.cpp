@@ -783,7 +783,7 @@ static void lyricsBetweenPackets() {
     r.send();
     const uint32_t start = r.board.now, end = (uint32_t)((next - 1 - 10) * 1000);
     r.run(200);
-    CHECK(r.d.ui.stage == Stage::Break && r.d.ui.dots == 1);
+    CHECK(r.d.ui.stage == Stage::Break && r.d.ui.dots == 3);
     while (r.board.now - start < end - 10) r.pass();
     CHECK(r.d.ui.stage == Stage::Break);
     r.run(100);
@@ -1036,13 +1036,13 @@ static void stageChangeRepaintsAll() {
   other.lines = {{0, ""}, {60, "First"}};
   openLyrics(other);
   other.run(200);
-  CHECK(other.d.ui.stage == Stage::Break && other.d.ui.dots > 0);
+  CHECK(other.d.ui.stage == Stage::Break && other.d.ui.dots == 0);
   other.tapTrack();
-  CHECK(!other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == 0);
+  CHECK(!other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == StageView::kNoDots);
   other.tapTrack();
   CHECK(other.d.ui.stage == Stage::Break);
   other.tapTab(0);
-  CHECK(other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == 0);
+  CHECK(other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == StageView::kNoDots);
 }
 
 static void usbIsReadAfterPaint() {

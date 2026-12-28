@@ -1,5 +1,17 @@
 # Verification snapshot
 
+## 5.4.1 (2026-12-28)
+
+The dots in a break count up to the next line, from none to three, instead of going out one by one. Nothing else changed.
+
+- Firmware host tests: **14 of 14 passed**. Before the change, the new checks failed as they should.
+- Firmware source tests: 41 passed.
+- Looked at in pictures of all three looks: no dot, two dots, three dots.
+
+**PENDING on the board**
+
+- [ ] A song with an intro or a marked break: the dots fill from the left, and all three are lit just before the line.
+
 ## 5.4.0 (2026-12-28)
 
 Merged as `b73ad82`. All tests ran on the finished code (`9545ae7`), on Windows:

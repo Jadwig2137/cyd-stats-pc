@@ -74,6 +74,8 @@ V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, th
 
 The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, Japanese script needs 5.3.0, and the clock while locked needs 5.4.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
 
+5.4.1 changes only the direction of the [dots in a break](#lyrics), which needs its firmware.
+
 | App | Firmware | Result |
 | --- | --- | --- |
 | 5.4.0 | 5.3.0 | Works like 5.3.0. There is no clock. |
@@ -151,7 +153,7 @@ Lyrics can still be missing or badly timed. **Lyrics offset (ms)** corrects the 
 
 With **Synced lyrics** on, the lyrics view has a music stage for the moments without words:
 
-- **Breaks.** An intro or an instrumental break of at least 5 seconds shows a large spectrum in place of the three lines. Three dots show the time left, one going out after each third. In Levels, a dot that has gone out stays as an outline. The lines come back 1 second before the next one is sung. An empty line after the last words shows the spectrum without dots. Some songs do not mark their breaks, and then the last line stays.
+- **Breaks.** An intro or an instrumental break of at least 5 seconds shows a large spectrum in place of the three lines. Three dots count up to the next line: none is lit at the start, one more after each quarter, and all three just before it. In Levels, a dot that is not lit is an outline. The lines come back 1 second before the next one is sung. An empty line after the last words shows the spectrum without dots. Some songs do not mark their breaks, and then the last line stays.
 - **Songs without lyrics.** The display shows the cover at its full size, with the title and artist next to it and the progress and spectrum below. While the app is still searching, up to about 9 seconds, you see the break layout without dots. If lyrics arrive later, the normal view comes back. You also see this layout after those 9 seconds when the player reports no position, because no line can be picked.
 
 The large spectrum needs USB and **Audio spectrum** on. With **Audio spectrum** off, the space for the bars stays empty. Over Wi-Fi and with **Reduced motion** there are no bars: a break shows only the dots, and a song without lyrics shows the cover and texts. While the music is paused, the bars sink to zero. A tap still opens the playback buttons.

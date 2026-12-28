@@ -93,7 +93,7 @@ static void scenesShowWhatTheyPromise() {
     {
       Page page = after(Scene::Music);
       const UiState &ui = page.ui();
-      CHECK(ui.screen == Screen::Media && ui.lyricsView && ui.stage == Stage::Break && ui.dots > 0);
+      CHECK(ui.screen == Screen::Media && ui.lyricsView && ui.stage == Stage::Break && ui.dots >= 0);
       CHECK(ui.playing && ui.cover && ui.accent && ui.bars && !strcmp(ui.title, kFirstSong) && !strcmp(ui.artist, "The Example Band"));
       CHECK(*std::max_element(ui.spectrum, ui.spectrum + SpectrumBars::kBars) > 0);
     }
@@ -168,21 +168,22 @@ static void scenesGoOn() {
   // Each line of the first song comes.
   std::vector<std::string> shown;
   bool marked = false;
+  int8_t most = 0;
   for (int step = 0; step < 750; step++) {
     page.run(100);
     const UiState &ui = page.ui();
-    if (ui.stage == Stage::Break) marked |= ui.position > 20 && ui.dots > 0;
+    if (ui.stage == Stage::Break) { marked |= ui.position > 20 && ui.dots > 0; most = std::max(most, ui.dots); }
     else if (ui.currentLine[0] && (shown.empty() || shown.back() != ui.currentLine)) shown.push_back(ui.currentLine);
   }
   std::vector<std::string> written;
   for (const SongLine &line : kPaperLanterns) if (line.text[0]) written.push_back(line.text);
-  CHECK(shown == written && marked);
+  CHECK(shown == written && marked && most == 3);
   page.run(3000);
   CHECK(!strcmp(page.ui().title, kSecondSong) && page.ui().stage == Stage::Break && page.ui().cover);
   page.run(9000);
   CHECK(!strcmp(page.ui().title, kSecondSong) && page.ui().stage == Stage::Cover && page.ui().cover);
   page.run(29000);
-  CHECK(!strcmp(page.ui().title, kFirstSong) && page.ui().position < 2 && page.ui().stage == Stage::Break && page.ui().dots == 3);
+  CHECK(!strcmp(page.ui().title, kFirstSong) && page.ui().position < 2 && page.ui().stage == Stage::Break && page.ui().dots == 0);
 }
 
 // Only the scene Locked has the clock. A tap shows the page under it for 30 s.
