@@ -55,6 +55,8 @@ static const Song kSongs[kSongCount] = {
 };
 
 // Plugin pages, as the PC sends them. See docs/plugins/format.md.
+// Only plugins that come with the app, with the rows that they really send. Just the programs and
+// projects are made up.
 
 static const char *const kProgramsPage = R"({"version":2,"page":{"id":"slow-pc","title":"Busiest programs","position":1,"count":1,"rows":[
   {"type":"pair","label":"Example Browser","value":"5% CPU","icon":"cpu"},
@@ -65,28 +67,31 @@ static const char *const kProgramsPage = R"({"version":2,"page":{"id":"slow-pc",
   {"type":"pair","label":"Example Browser","value":"2.8 GB","icon":"memory"},
   {"type":"pair","label":"Example Mail","value":"640 MB","icon":"memory"}]},"alert":null})";
 
-static const char *const kGamePage = R"({"version":2,"page":{"id":"game-night","title":"Game night","position":1,"count":1,"rows":[
-  {"type":"number","label":"Frames per second","value":"118","icon":"gpu","color":"good"},
-  {"type":"chart","values":[62,70,66,74,80,71,77,84,79,72,81,86,78,83,75,82,88,80],"color":"good"},
-  {"type":"progress","label":"Download of the next map","value":72},
-  {"type":"number","label":"Friends online","value":"3 of 4"}]},"alert":null})";
+static const char *const kGameProgramsPage = R"({"version":2,"page":{"id":"slow-pc","title":"Busiest programs","position":1,"count":1,"rows":[
+  {"type":"pair","label":"Example Game","value":"48% CPU","icon":"cpu"},
+  {"type":"pair","label":"Example Voice Chat","value":"4% CPU","icon":"cpu"},
+  {"type":"divider"},
+  {"type":"pair","label":"Example Game","value":"93% GPU","icon":"gpu"},
+  {"type":"pair","label":"Example Voice Chat","value":"1% GPU","icon":"gpu"},
+  {"type":"divider"},
+  {"type":"pair","label":"Example Game","value":"9.6 GB","icon":"memory"},
+  {"type":"pair","label":"Example Browser","value":"2.8 GB","icon":"memory"}]},"alert":null})";
 
-static const char *const kListeningPage = R"({"version":2,"page":{"id":"listening","title":"Listening today","position":1,"count":1,"rows":[
-  {"type":"number","label":"Songs","value":"23","icon":"music"},
-  {"type":"chart","values":[5,10,30,45,35,20,10,40,70,85,60,75],"color":"warning"},
-  {"type":"text","text":"Mostly The Example Band"},
-  {"type":"progress","label":"Goal of 2 hours","value":64,"color":"good"}]},"alert":null})";
+static const char *const kMusicProgramsPage = R"({"version":2,"page":{"id":"slow-pc","title":"Busiest programs","position":1,"count":1,"rows":[
+  {"type":"pair","label":"Example Browser","value":"14% CPU","icon":"cpu"},
+  {"type":"pair","label":"Example Player","value":"5% CPU","icon":"cpu"},
+  {"type":"divider"},
+  {"type":"pair","label":"Example Browser","value":"11% GPU","icon":"gpu"},
+  {"type":"pair","label":"Example Player","value":"4% GPU","icon":"gpu"},
+  {"type":"divider"},
+  {"type":"pair","label":"Example Browser","value":"3.4 GB","icon":"memory"},
+  {"type":"pair","label":"Example Player","value":"520 MB","icon":"memory"}]},"alert":null})";
 
 static const char *const kAgentsPage = R"({"version":2,"page":{"id":"agent-status","title":"Agents","position":1,"count":1,"rows":[
   {"type":"pair","label":"garden-planner","value":"Needs you","color":"danger","icon":"warning"},
   {"type":"pair","label":"recipe-box","value":"Working","color":"primary","icon":"agent"},
   {"type":"pair","label":"star-map","value":"Finished","color":"good","icon":"check"}]},
   "alert":{"id":"00000000000000000000000000000001","slot":16,"level":"needs_you","title":"Needs you","detail":"garden-planner","wake":true}})";
-
-static const char *const kBackupPage = R"({"version":2,"page":{"id":"backup","title":"Backup","position":1,"count":1,"rows":[
-  {"type":"progress","label":"Holiday photos","value":80,"color":"good"},
-  {"type":"pair","label":"Last full backup","value":"Sunday","icon":"clock"},
-  {"type":"text","text":"2 of 3 folders are done","color":"muted"}]},"alert":null})";
 
 // Scenes
 
@@ -103,11 +108,11 @@ struct SceneData {
 static const int kSceneCount = 6;
 static const SceneData kScenes[kSceneCount] = {  // In the order of Scene.
   {"desktop", 12, 5, 41, 38, 14, 0.3f, 0.05f, 0.8f, 0.4f, false, false, 0, kProgramsPage},
-  {"gaming", 64, 97, 78, 71, 83, 1.6f, 0.4f, 46, 3.2f, false, false, 0, kGamePage},
-  {"music", 34, 22, 52, 46, 27, 4.2f, 0.3f, 6, 1.4f, true, true, 0, kListeningPage},
-  {"paused", 34, 22, 52, 46, 27, 0.6f, 0.1f, 2, 1.1f, true, false, 30, kListeningPage},
+  {"gaming", 64, 97, 78, 71, 83, 1.6f, 0.4f, 46, 3.2f, false, false, 0, kGameProgramsPage},
+  {"music", 34, 22, 52, 46, 27, 4.2f, 0.3f, 6, 1.4f, true, true, 0, kMusicProgramsPage},
+  {"paused", 34, 22, 52, 46, 27, 0.6f, 0.1f, 2, 1.1f, true, false, 30, kMusicProgramsPage},
   {"agent", 34, 22, 52, 58, 24, 2.4f, 0.6f, 12, 8, false, false, 0, kAgentsPage},
-  {"off", 34, 22, 52, 46, 27, 0.6f, 0.1f, 2, 1.1f, false, false, 0, kBackupPage},
+  {"off", 34, 22, 52, 46, 27, 0.6f, 0.1f, 2, 1.1f, false, false, 0, kMusicProgramsPage},
 };
 
 static const uint64_t kMemoryBytes = 32ull << 30, kVideoMemoryBytes = 12ull << 30;

@@ -57,7 +57,7 @@ It has failed if the page shows something the display would not do, if the displ
 | PC off | The last data is 20 s old: grey readings and a message. 10 s later the display goes dark. A click wakes it for 30 s. |
 
 - Scenes are alive: a new set of readings arrives every second and varies a little, and the spectrum moves with a made-up rhythm.
-- Every scene has something on the Plugins page.
+- Every scene has something on the Plugins page, but only from plugins that come with the app: **Busiest programs** and **Agents**. The programs and projects in them are made up. (Changed after publishing: three invented plugins looked as if the app had them.)
 - Choosing a scene starts it from its beginning. The look and the display's own settings stay. One exception: a sleep schedule that would keep the display dark is switched off, because nothing else on the page could wake it.
 - There are two songs. The second has no lyrics and shows the large cover. The songs follow each other, and the playback buttons work.
 - Song, artist, cover and lyrics are written for the page. No real names, no real lyrics.

@@ -198,6 +198,9 @@ static void everySceneHasAPluginPage() {
     CHECK(page.d().plugins.view() == (scene == Scene::Off ? PluginView::Offline : PluginView::Page));
     CHECK(page.d().plugins.snapshot().page.present && page.d().plugins.snapshot().page.rowCount >= 2);
     CHECK(page.d().plugins.snapshot().alert.present == (scene == Scene::Agent));
+    // Only plugins that come with the app.
+    const std::string sent = kScenes[(int)scene].plugins;
+    CHECK(sent.find(scene == Scene::Agent ? "\"id\":\"agent-status\",\"title\":\"Agents\"" : "\"id\":\"slow-pc\",\"title\":\"Busiest programs\"") != std::string::npos);
   }
 }
 
