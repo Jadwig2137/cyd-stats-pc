@@ -18,11 +18,16 @@ class GaugesLook {
   }
 
   static int settingHeight(int count) { return 160 / count; }
+  // The spectrum of the lyrics view: where it stands and how tall a bar can get.
+  static int barsBottom(const UiState &s) { return s.stageSize(202, 180, 202); }
+  static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - kBarsTop, s.stageSize(30, 106, 202 - kBarsTop)); }
 
  private:
   static constexpr uint16_t kGround = rgb(0x0F2421), kCard = rgb(0x1B3A35), kTrack = rgb(0x2A514A);
   static constexpr uint16_t kCream = rgb(0xFBF3DF), kMuted = rgb(0xA9C4BB), kMint = rgb(0x7FE3B4), kApricot = rgb(0xFFB37A);
   static constexpr uint16_t kCoral = rgb(0xFF8F7F), kAlarm = rgb(0x4A2622), kAlarmTrack = rgb(0x70403A);
+  // From the top of the large cover to the progress bar, and where bars below both may begin.
+  static constexpr int kCoverTop = 6, kProgressDrop = 118, kBarsTop = kCoverTop + kProgressDrop + 12;
 
   static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kApricot; }
 
@@ -114,9 +119,7 @@ class GaugesLook {
     const char *memoryName = s.memoryAlert ? "RAM high" : "RAM";
     if (s.layout == Layout::Media && !s.offline()) {
       track(c, s, 8, 172);
-      const int fill = s.progress(296);
-      c.roundRect(12, 126, 296, 5, 2, kTrack);
-      c.rect(12, 126, fill, 5, accent(s));
+      progress(c, s, 126);
       gauge(c, s, 44, 158, 20, cpuName, s.cpu, "", kMint, s.cpuAlert);
       gauge(c, s, 121, 158, 20, gpuName, s.gpu, "", kApricot, s.gpuWarning());
       gauge(c, s, 198, 158, 20, "VRAM", s.vram(), "", kApricot, false);
@@ -175,6 +178,11 @@ class GaugesLook {
     c.text(136, y + 88 + drop, albumWidth, kRubik13, dim, s.album);
   }
 
+  static void progress(Canvas &c, const UiState &s, int y) {
+    c.roundRect(12, y, 296, 5, 2, kTrack);
+    c.rect(12, y, s.progress(296), 5, accent(s));
+  }
+
   static void media(Canvas &c, const UiState &s) {
     track(c, s, 12, 92);
     c.roundRect(236, 100, 72, 24, 12, kCard);
@@ -191,7 +199,8 @@ class GaugesLook {
     c.text(258, 159, 58, kRubik15, kMuted, timeText(s.duration), Align::Center);
   }
 
-  static void lyrics(Canvas &c, const UiState &s) {
+  // The upper part of the lyrics view.
+  static void smallTrack(Canvas &c, const UiState &s) {
     cover(c, s, 12, 6, true, 8);
     const int drop = (int)(10 * s.titleLag);
     c.text(78, 13 + drop, 142, kRubik17, arriving(kCream, kGround, s.titleLag), s.title[0] ? s.title : "Nothing playing");
@@ -200,14 +209,19 @@ class GaugesLook {
     c.arc(288, 34, 17, 5, -90, s.part() * 360, accent(s));
     if (s.link == Link::Live) c.text(224, 28, 40, kRubik13, kMuted, timeText(s.position), Align::Right);
     else c.text(204, 28, 60, kRubik13, kCoral, s.linkText(), Align::Right);
+  }
+
+  static void lines(Canvas &c, const UiState &s) {
+    const float lag = s.linesLag();
+    const uint16_t card = arriving(kCard, kGround, s.linesGone()), dim = arriving(kMuted, kGround, lag);
     c.clip(63, 22);
-    c.text(12, 67 + (int)(18 * s.lineLag), 296, kRubik13, arriving(kMuted, kGround, s.lineLag), s.previousLine, Align::Center);
+    c.text(12, 67 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.previousLine, Align::Center);
     c.unclip();
-    c.roundRect(8, 85, 304, 60, 14, kCard);
+    c.roundRect(8, 85, 304, 60, 14, card);
     c.clip(85, 60);
     if (c.touches(85, 60)) {
       const WrappedText line(s.currentLine, 284, s.lyricsMessage ? kRubik17 : kRubik21, kRubik17);
-      const uint16_t color = arriving(s.lyricsMessage ? kMuted : accent(s), kCard, s.lineLag);
+      const uint16_t color = arriving(s.lyricsMessage ? kMuted : accent(s), card, lag);
       const int step = line.font->size + 3, y = 115 + (int)(36 * s.lineLag);
       if (line.second[0]) {
         c.text(18, y + 1 - step, 284, *line.font, color, line.first, Align::Center);
@@ -215,13 +229,30 @@ class GaugesLook {
       } else c.text(18, y - line.font->size / 2, 284, *line.font, color, line.first, Align::Center);
     }
     c.clip(145, 27);
-    c.text(12, 151 + (int)(18 * s.lineLag), 296, kRubik13, arriving(kMuted, kGround, s.lineLag), s.nextLine, Align::Center);
+    c.text(12, 151 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.nextLine, Align::Center);
     c.unclip();
-    for (int i = 0; i < 16; i++) {
-      const int level = s.spectrum[2 * i] > s.spectrum[2 * i + 1] ? s.spectrum[2 * i] : s.spectrum[2 * i + 1];
-      const int height = (level * 30 + 127) / 255;
-      c.roundRect(15 + i * 37 / 2, 202 - height, 12, height, 4, kMint);
+  }
+
+  static void lyrics(Canvas &c, const UiState &s) {
+    const bool large = s.stage == Stage::Cover;
+    if (large) {
+      const int y = s.bars ? kCoverTop : 40;
+      track(c, s, y, 116);
+      c.text(256, y + 88, 52, kRubik13, kMuted, timeText(s.position), Align::Right);
+      progress(c, s, y + kProgressDrop);
+    } else {
+      smallTrack(c, s);
+      if (s.linesGone() < 1) lines(c, s);
     }
+    const int bottom = barsBottom(s), tallest = barsHeight(s);
+    for (int i = 0; s.bars && i < 16; i++) {
+      const int level = s.spectrum[2 * i] > s.spectrum[2 * i + 1] ? s.spectrum[2 * i] : s.spectrum[2 * i + 1];
+      const int height = (level * tallest + 127) / 255;
+      c.roundRect(15 + i * 37 / 2, bottom - height, 12, height, 4, kMint);
+    }
+    c.clip(0, kNavTop);  // The dots rise from behind the tabs.
+    drawDots(c, s, 160, s.bars ? bottom + 12 : 134, s.bars ? 12 : 18, accent(s), kTrack, kGround);
+    c.unclip();
   }
 
   static uint16_t role(PluginColor color) {

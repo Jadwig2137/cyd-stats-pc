@@ -245,6 +245,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         Func<IReadOnlyList<LyricLine>, double, IReadOnlyList<LyricLine>>? window = null)
     {
         var song = track.At(now);
+        // In a browser only a track with lyrics counts as music.
+        song = song with { Follow = !MusicSource.IsBrowser(song.Source) || lines is { Count: > 0 } };
         if (lines == null) return song;
         var lyrics = new List<LyricLine>();
         double offset = offsetMs / 1000d;

@@ -98,26 +98,52 @@ static UiState live(Look look) {
   s.weather = true; s.temperature = 21.4f; s.weatherCode = 2; s.weatherText = "Partly cloudy";
   s.title = "Midnight City"; s.artist = "M83"; s.album = "Hurry Up, We're Dreaming"; s.source = "Spotify";
   s.playing = true; s.position = 102; s.duration = 244;
-  s.accent = rgb(0xFFC64F); s.cover = art;
+  s.accent = rgb(0xFFC64F); s.cover = art; s.bars = true;
   s.previousLine = "Waiting in the car"; s.currentLine = "Waiting for a ride in the dark"; s.nextLine = "The night city grows";
   for (int i = 0; i < 32; i++) s.spectrum[i] = (uint8_t)(60 + (i * 73) % 190);
   return s;
 }
 
+static void stageOf(UiState &s, Stage stage) {
+  s.screen = Screen::Media;
+  s.lyricsView = true;
+  s.stage = stage;
+}
+
+static void breakOf(UiState &s) {
+  stageOf(s, Stage::Break);
+  s.dots = 2;
+  s.currentLine = "";
+}
+
+static void coverOf(UiState &s) {
+  stageOf(s, Stage::Cover);
+  s.lyricsMessage = true;
+  s.previousLine = s.currentLine = s.nextLine = "";
+}
+
+// Over Wi-Fi there is no spectrum.
+static void withoutBars(UiState &s) {
+  s.bars = false;
+  memset(s.spectrum, 0, sizeof(s.spectrum));
+}
+
+static const char *longTitle = "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84 and a very long title that goes on";
+
 static void addSettings(UiState &s, int section) {
   static const Setting rows[3][6] = {
     {{"Look", "Big type", SettingKind::Choice, false}, {"Home layout", "Balanced", SettingKind::Choice, false},
      {"Animations", "On", SettingKind::Toggle, true}, {"Reduced motion", "Off", SettingKind::Toggle, false},
-     {"Brightness", "100%", SettingKind::Choice, false}},
+     {"Brightness", "100%", SettingKind::Choice, false}, {"Follow music", "On", SettingKind::Toggle, true}},
     {{"Alerts", "On", SettingKind::Toggle, true}, {"CPU above", "90%", SettingKind::Choice, false},
      {"GPU above", "90%", SettingKind::Choice, false}, {"RAM above", "90%", SettingKind::Choice, false},
      {"GPU hotter than", "85 \xC2\xB0" "C", SettingKind::Choice, false}},
     {{"Connection", "USB", SettingKind::Info, false}, {"PC", "DESKTOP-WITH-A-LONG-NAME", SettingKind::Info, false},
-     {"Address", "192.168.100.123", SettingKind::Info, false}, {"Firmware", "5.1.0", SettingKind::Info, false},
+     {"Address", "192.168.100.123", SettingKind::Info, false}, {"Firmware", "5.2.0", SettingKind::Info, false},
      {"Free memory", "214 KB", SettingKind::Info, false}, {"Drawing", "18 ms, 9% sent", SettingKind::Info, false}}};
   s.screen = Screen::Settings;
   s.section = section;
-  s.settingCount = section == 2 ? 6 : 5;
+  s.settingCount = section == 1 ? 5 : 6;
   for (int i = 0; i < s.settingCount; i++) s.settings[i] = rows[section][i];
 }
 
@@ -133,12 +159,20 @@ static const std::vector<Shot> shots = {
   {"home_offline", [](UiState &s) { s.link = Link::Offline; s.offlineSeconds = 34; }},
   {"home_unknown", [](UiState &s) { s.cpuTemp = s.gpu = s.gpuTemp = s.down = s.up = s.read = s.write = NAN; s.vramTotal = 0; s.weather = false; s.title = ""; s.cpu = 100; s.memory = 0; s.usb = false; }},
   {"media", [](UiState &s) { s.screen = Screen::Media; }},
-  {"media_long", [](UiState &s) { s.screen = Screen::Media; s.title = "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84 and a very long title that goes on"; s.cover = nullptr; s.playing = false; s.paused = true; s.duration = NAN; s.accent = 0; }},
+  {"media_long", [](UiState &s) { s.screen = Screen::Media; s.title = longTitle; s.cover = nullptr; s.playing = false; s.paused = true; s.duration = NAN; s.accent = 0; }},
   {"media_banner", [](UiState &s) { s.screen = Screen::Media; s.link = Link::Offline; s.banner = &needsYou; }},
   {"lyrics_banner", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.link = Link::Offline; s.banner = &finished; }},
   {"lyrics", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; }},
   {"lyrics_long", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.currentLine = "And this is a line of lyrics that is long enough to need two whole lines, or even more"; s.accent = rgb(0x7FC8FF); }},
   {"lyrics_message", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.lyricsMessage = true; s.previousLine = s.nextLine = ""; s.currentLine = "No lyrics for this track"; }},
+  {"lyrics_break", [](UiState &s) { breakOf(s); }},
+  {"lyrics_break_outro", [](UiState &s) { breakOf(s); s.dots = 0; s.nextLine = ""; }},
+  {"lyrics_break_wifi", [](UiState &s) { breakOf(s); withoutBars(s); }},
+  {"lyrics_break_banner", [](UiState &s) { breakOf(s); s.banner = &needsYou; }},
+  {"lyrics_cover", [](UiState &s) { coverOf(s); }},
+  {"lyrics_cover_wifi", [](UiState &s) { coverOf(s); withoutBars(s); }},
+  {"lyrics_cover_banner", [](UiState &s) { coverOf(s); s.banner = &finished; }},
+  {"lyrics_cover_long", [](UiState &s) { coverOf(s); s.title = longTitle; s.cover = nullptr; }},
   {"plugins", [](UiState &s) { s.screen = Screen::Plugins; s.page = &pairs; }},
   {"plugins_mixed", [](UiState &s) { s.screen = Screen::Plugins; s.page = &mixed; }},
   {"plugins_crowded", [](UiState &s) { s.screen = Screen::Plugins; s.page = &crowded; }},
@@ -146,6 +180,7 @@ static const std::vector<Shot> shots = {
   {"plugins_message", [](UiState &s) { s.screen = Screen::Plugins; s.pluginMessage = "Turn on a plugin in the app"; }},
   {"settings", [](UiState &s) { addSettings(s, 0); }},
   {"settings_banner", [](UiState &s) { addSettings(s, 1); s.banner = &finished; }},
+  {"settings_display_banner", [](UiState &s) { addSettings(s, 0); s.banner = &needsYou; }},
   {"settings_alerts", [](UiState &s) { addSettings(s, 1); }},
   {"settings_device", [](UiState &s) { addSettings(s, 2); }},
 };
@@ -189,20 +224,105 @@ static void checkSmallUpdates() {
     CHECK(sent > 0 && sent < 320 * 240 / 8);
     CHECK(panel == whole(s));
 
-    s.screen = Screen::Media;
-    s.lyricsView = true;
+    for (Stage stage : {Stage::None, Stage::Break, Stage::Cover}) for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) {
+      s = live(look);
+      stageOf(s, stage);
+      s.banner = banner;
+      paint(painter, s, panel);
+      for (uint8_t &bar : s.spectrum) bar = 255 - bar;
+      paint(painter, s, panel, spectrumTop(s));
+      CHECK(panel == whole(s));
+      for (uint8_t &bar : s.spectrum) bar = 255;
+      paint(painter, s, panel, spectrumTop(s));
+      CHECK(panel == whole(s));
+    }
+  }
+}
+
+// Rows above the spectrum wait for the next full paint, so a new time never shows in two halves.
+static void checkRowsAbove() {
+  for (Look look : looks) for (Stage stage : {Stage::None, Stage::Break, Stage::Cover}) for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) {
+    UiState s = live(look);
+    stageOf(s, stage);
+    s.banner = banner;
+    TilePainter painter;
+    Panel panel(320 * 240, 0);
     paint(painter, s, panel);
+    const Panel before = panel;
+    s.position = 168;
     for (uint8_t &bar : s.spectrum) bar = 255 - bar;
-    paint(painter, s, panel, spectrumTop(look));
-    CHECK(panel == whole(s));
-    for (uint8_t &bar : s.spectrum) bar = 255;
-    paint(painter, s, panel, spectrumTop(look));
+    const int top = spectrumTop(s);
+    CHECK(paint(painter, s, panel, top) > 0);
+    CHECK(!memcmp(panel.data(), before.data(), top * 320 * sizeof(uint16_t)));
+    CHECK(panel != whole(s));
+    paint(painter, s, panel);
     CHECK(panel == whole(s));
   }
 }
 
+// Levels that are left over from USB must not show up over Wi-Fi.
+static void checkNoBars() {
+  for (Look look : looks) for (Stage stage : {Stage::None, Stage::Break, Stage::Cover}) {
+    UiState s = live(look), silent;
+    stageOf(s, stage);
+    silent = s;
+    memset(silent.spectrum, 0, sizeof(silent.spectrum));
+    CHECK(whole(s) != whole(silent));
+    s.bars = silent.bars = false;
+    CHECK(whole(s) == whole(silent));
+  }
+}
+
+// True when a text on a plain ground stands there uncut, ending at x = right.
+static bool shows(const Panel &panel, const char *text, const Font &font, int right, int y, uint16_t ink, uint16_t ground) {
+  const int width = Canvas::textWidth(font, text);
+  for (int band = 0; band < 240; band += Canvas::kBand) {
+    canvas.begin(band);
+    canvas.rect(0, band, 320, Canvas::kBand, ground);
+    canvas.text(right - width, y, width, font, ink, text);
+    for (int row = y > band ? y : band; row < y + font.size && row < band + Canvas::kBand; row++) {
+      if (memcmp(canvas.row(row) + right - width, &panel[row * 320 + right - width], width * 2)) return false;
+    }
+  }
+  return true;
+}
+
+// A mix can be longer than 100 minutes.
+static void checkLongTime() {
+  UiState s = live(Look::Levels);
+  coverOf(s);
+  s.position = 6042;
+  s.duration = 7200;
+  CHECK(shows(whole(s), "100:42", kArchivo13, 312, 10, rgb(0x14161B), s.accent));
+  s.look = Look::Gauges;
+  CHECK(shows(whole(s), "100:42", kRubik13, 308, 94, rgb(0xA9C4BB), rgb(0x0F2421)));
+}
+
+static void checkSpectrumTop() {
+  for (Look look : looks) {
+    UiState s = live(look);
+    stageOf(s, Stage::None);
+    CHECK(spectrumTop(s) == (look == Look::BigType ? 180 : look == Look::Gauges ? 172 : 170));
+    // While the bars shrink they still reach higher than at rest.
+    s.fromStage = Stage::Break;
+    s.stageLag = 1;
+    const int shrinking = spectrumTop(s);
+    stageOf(s, Stage::Break);
+    s.stageLag = 0;
+    CHECK(spectrumTop(s) == shrinking && shrinking % 10 == 0 && shrinking < 100);
+    // Below the large cover they stay off the track from the first frame on.
+    stageOf(s, Stage::Cover);
+    s.fromStage = Stage::Break;
+    for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) for (float lag : {1.0f, 0.5f, 0.0f}) {
+      s.banner = banner;
+      s.stageLag = lag;
+      CHECK(spectrumTop(s) >= 130);
+    }
+  }
+}
+
 static bool atRest(const UiState &s) {
-  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.bannerLag + s.coverFade + s.press;
+  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.stageLag + s.bannerLag + s.coverFade + s.press;
   for (float lag : s.rowLag) sum += fabsf(lag);
   for (const Setting &setting : s.settings) sum += setting.lag;
   return sum == 0 && !s.leavingBanner;
@@ -234,7 +354,7 @@ static void checkMotion() {
       motion.apply(s, now, true);
       for (int i = 0; i < 32; i++) CHECK(s.spectrum[i] <= 255);
       CHECK(isnan(s.cpu) || (s.cpu >= 0 && s.cpu <= 100));
-      CHECK(s.empty >= 0 && s.empty <= 1 && s.lineLag <= 1 && s.bannerLag >= 0 && s.bannerLag <= 1);
+      CHECK(s.empty >= 0 && s.empty <= 1 && s.lineLag <= 1 && s.stageLag >= 0 && s.stageLag <= 1 && s.bannerLag >= 0 && s.bannerLag <= 1);
       paint(painter, s, panel);
       if (frame % 8 == 0) CHECK(panel == whole(s));
       if (!motion.moving()) {
@@ -285,6 +405,39 @@ static void checkGlide() {
   CHECK(s.cpu == 10 && !motion.moving());
 }
 
+// The stage grows for 0.4 s and is then at rest.
+static void checkStage() {
+  for (Look look : looks) {
+    Motion motion;
+    const auto at = [&](uint32_t now, Stage stage) {
+      UiState s = live(look);
+      s.screen = Screen::Media; s.lyricsView = true; s.stage = stage;
+      motion.apply(s, now, true);
+      return s;
+    };
+    CHECK(at(1000, Stage::None).stageLag == 0);
+    UiState s = at(1010, Stage::Break);
+    CHECK(s.stageLag == 1 && s.fromStage == Stage::None && s.stageSize(20, 100, 60) == 20);
+    s = at(1200, Stage::Break);
+    CHECK(s.stageLag > 0 && s.stageLag < 1 && s.stageSize(20, 100, 60) > 20 && s.stageSize(20, 100, 60) < 100);
+    s = at(1420, Stage::Break);
+    CHECK(s.stageLag == 0 && s.stageSize(20, 100, 60) == 100);
+    CHECK(s.titleLag == 0 && s.coverFade == 0);  // The small cover and the title stay in a break.
+
+    // The large cover and its title arrive like those of a new track.
+    s = at(1500, Stage::Cover);
+    CHECK(s.fromStage == Stage::Break && s.titleLag == 1 && s.coverFade == 1);
+    s = at(2100, Stage::Cover);
+    CHECK(atRest(s) && s.stageSize(20, 100, 60) == 60);
+
+    // Opening the view shows the stage at once.
+    s = live(look);
+    motion.apply(s, 2200, true);
+    s = at(2300, Stage::Break);
+    CHECK(s.stageLag == 0 && s.titleLag == 0 && s.coverFade == 0);
+  }
+}
+
 static bool is(TouchAction action, TouchKind kind, int index = 0) { return action.kind == kind && action.index == index; }
 
 static void checkTouch() {
@@ -307,6 +460,15 @@ static void checkTouch() {
     CHECK(is(touchAction(s, 160, 175), TouchKind::Lyrics));
 
     addSettings(s, 0);
+    CHECK(s.settingCount == 6);
+    const int rowsTop = levels ? 38 : look == Look::Gauges ? 40 : 35, rowHeight = levels ? 33 : look == Look::Gauges ? 26 : 28;
+    for (int i = 0; i < 6; i++) CHECK(is(touchAction(s, 200, rowsTop + rowHeight / 2 + i * rowHeight), TouchKind::Setting, i));
+    s.banner = &needsYou;  // Only Levels has to move its rows together.
+    const int tight = levels ? 25 : rowHeight;
+    for (int i = 0; i < 6; i++) CHECK(is(touchAction(s, 200, rowsTop + tight / 2 + i * tight), TouchKind::Setting, i));
+    s.banner = nullptr;
+
+    addSettings(s, 1);
     for (int i = 0; i < 3; i++) CHECK(is(touchAction(s, levels ? 93 + i * 91 : look == Look::Gauges ? 59 + i * 101 : 30 + i * 78, 18), TouchKind::Section, i));
     const int top = levels ? 38 : look == Look::Gauges ? 40 : 35;
     const int height = levels ? 40 : look == Look::Gauges ? 32 : 33;
@@ -348,6 +510,11 @@ int main(int count, char **arguments) {
   checkText();
   checkTransitions();
   checkSmallUpdates();
+  checkRowsAbove();
+  checkNoBars();
+  checkLongTime();
+  checkSpectrumTop();
+  checkStage();
   checkMotion();
   checkGlide();
   checkTouch();

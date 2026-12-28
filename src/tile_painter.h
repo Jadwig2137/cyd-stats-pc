@@ -14,6 +14,7 @@ class TilePainter {
 
   // draw(canvas) draws the whole screen and is called once per band.
   // push(x, y, width, height, pixels) gets rows that are Canvas::kWidth pixels apart.
+  // Tile rows above top are neither sent nor remembered, so the next full paint sends them.
   // Returns the number of pixels sent.
   template <typename Draw, typename Push>
   uint32_t paint(Canvas &canvas, Draw draw, Push push, int top = 0, int bottom = Canvas::kHeight) {
@@ -21,7 +22,9 @@ class TilePainter {
     for (int band = top / Canvas::kBand * Canvas::kBand; band < bottom; band += Canvas::kBand) {
       canvas.begin(band);
       draw(canvas);
-      for (int y = band; y < band + Canvas::kBand; y += kTileHeight) sent += sendRow(canvas, y, push);
+      for (int y = band; y < band + Canvas::kBand; y += kTileHeight) {
+        if (y + kTileHeight > top) sent += sendRow(canvas, y, push);
+      }
     }
     return sent;
   }

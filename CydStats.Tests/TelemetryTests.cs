@@ -188,6 +188,41 @@ public class TelemetryTests
     }
 
     [Theory]
+    [InlineData("Chrome", true)]
+    [InlineData("Chrome._crx_abcdef", true)]
+    [InlineData("MSEdge", true)]
+    [InlineData("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App", true)]
+    [InlineData("firefox.exe", true)]
+    [InlineData("308046B0AF4A39CB", true)] // Firefox names an installation by a hash.
+    [InlineData("Mozilla.Firefox_n80bbvh6b1yt2!App", true)]
+    [InlineData("OperaSoftware.OperaWebBrowser.1700000000", true)]
+    [InlineData("Brave", true)]
+    [InlineData("Vivaldi.ABCDEF", true)]
+    [InlineData("Spotify.exe", false)]
+    [InlineData("Cider", false)]
+    [InlineData("vlc.exe", false)]
+    [InlineData("", false)]
+    [InlineData("308046B0AF4A39C", false)] // 15 digits.
+    [InlineData("308046B0AF4A39CB0", false)] // 17 digits.
+    [InlineData("308046B0AF4A39CG", false)] // G is not hexadecimal.
+    public void BrowsersAreRecognised(string source, bool browser) => Assert.Equal(browser, MusicSource.IsBrowser(source));
+
+    [Theory]
+    [InlineData("Spotify.exe", -1, true)] // -1: lyrics are turned off.
+    [InlineData("Spotify.exe", 0, true)]
+    [InlineData("Chrome", -1, false)]
+    [InlineData("Chrome", 0, false)]
+    [InlineData("Chrome", 1, true)]
+    public void BrowsersCountOnlyWithLyrics(string source, int lines, bool follow)
+    {
+        var track = Playing();
+        track = track with { Song = track.Song with { Source = source } };
+        LyricLine[]? lyrics = lines < 0 ? null : [.. Enumerable.Range(0, lines).Select(i => new LyricLine(i, "a"))];
+        // The window is empty on purpose: all lyrics of the track count, not only the lines that are sent.
+        Assert.Equal(follow, (bool)Sent(Sender.Outgoing(track, lyrics, 0, 10000, (_, _) => []))["follow"]!);
+    }
+
+    [Theory]
     [InlineData(0, 61.5, "12.35")]
     [InlineData(1500, 60, "13.85")]
     [InlineData(-5000, 66.5, "7.35")]

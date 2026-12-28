@@ -1,0 +1,105 @@
+# Roadmap from 5.2 to v6
+
+Written on 2026-12-28. Nothing here is built yet. The versions are planned first, and each one gets its own design and plan before any code.
+
+| Version | Theme | State |
+| :--- | :--- | :--- |
+| 5.2 | Follow the music | Design approved: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
+| Web emulator | The display in a browser, for friends and ideas | Idea accepted, comes after 5.2. It is not a firmware version. |
+| 5.3 | Japanese lyrics in the original script | Idea accepted, first memory test done |
+| 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
+| v6 | Plugins with touch and pictures | Outline only |
+
+The display stands under the monitor. It is mostly watched, not touched.
+
+## Before 5.2
+
+Finish the open 5.1.0 checks on the board in `docs/verification.md`: animations, touch, covers and 30 minutes of music.
+
+## Web emulator, after 5.2
+
+A public web page that shows the display to someone who has never seen a CYD. Friends can click through it and send ideas.
+
+**What it does:**
+
+- The display, enlarged. A click works like a tap: tabs, lyrics, settings and the alert bar.
+- Ready-made scenes: normal desktop, gaming, music with lyrics, music paused, an agent needs you, PC turned off.
+- Next to it the three looks, and sliders for CPU, GPU and temperature.
+- **Copy link** saves what is on the screen, so a friend can send exactly that view.
+- All data is made up, also the song, the cover and the lyrics. Nothing comes from the PC, and nothing is collected from visitors.
+
+**How:** the drawing, animation and touch code of the firmware is compiled to WebAssembly, so the page always matches the display. Rewriting the screens for the web would mean making every change twice, and a gallery of pictures cannot be clicked.
+
+- `src/looks.h`, `src/motion.h` and what they include already run on a PC in `tests/firmware/looks_test.cpp`.
+- Changing settings and collecting the screen state are in `main.ino`, tied to the board. They need to be separated first.
+- 5.2 keeps its rules in `src/music_follow.h` without Arduino, so the page can use them too.
+- GitHub Actions builds the page and GitHub Pages hosts it. Nothing has to be installed on the PC.
+
+**Limit:** colours differ a little, because the panel shows medium tones brighter than a monitor.
+
+**Open:** whether the repository is public. A private one may need a paid plan for Pages, or another host.
+
+## 5.3: Japanese lyrics
+
+Lines appear in the original script, with small romaji under the current line.
+
+**How:** the PC draws each line and sends it as a small picture with 4 shades per pixel. The display colours it like normal text. A font on the display is not possible: about 7,000 characters at 28 px need about 1.6 MB, and about 0.43 MB of the program storage is free.
+
+**Memory test on 2026-12-28:**
+
+- The board had about 130 KB of free heap with firmware 5.1.0, connected over USB with Wi-Fi on. It fell by about 1 KB during quick status requests and came back after a pause, so that was no leak.
+- One row of 28 px text takes 2,368 bytes. A line on two rows takes 4,736.
+- The worst case is about 13 KB: the current and the next line on two rows each, plus a small previous and next line. That is half of a cover, which takes 25 KB.
+- Three made-up lines drawn at display size on the PC were easy to read at 28 px and 20 px. One row holds about 12 characters at 28 px and about 17 at 20 px.
+- Romaji is longer than the original. Under a line on two rows it did not fit on one row.
+- Not tested yet: real pictures on the board, and the time they take next to the spectrum over USB.
+
+**Rules so far:**
+
+- If a picture is missing or does not arrive in time, the romaji line is shown as today.
+- Titles and artists stay in romaji at first.
+- Lyrics for titles that the player gives only in romaji: if LRCLIB finds nothing, ask Apple's Japanese catalogue for the original title and search again. This sends title and artist to Apple, so it is a separate option and off by default. First check with real songs whether the catalogue finds them.
+
+**Open:** whether the romaji can be turned off, what happens when it is too long for one row, and how the two scripts share the space in each look.
+
+## 5.4: clock while the PC is locked
+
+| Event | What the display does |
+| :--- | :--- |
+| The PC is locked | Shows a full-screen clock with date and weather. |
+| The PC is unlocked | Goes back to the page that was open before. |
+| Music plays while the PC is locked | The lyrics stay. The clock comes once the music has stopped, after the same 10 s as in 5.2. |
+| Music starts while the clock is shown | Opens the lyrics, if **Follow music** is on. |
+| An alert arrives | Shows its banner over the clock. |
+| Scheduled sleep | Dark, as today. |
+| No data from the PC for 30 s | Dark, as today. |
+
+- The clock stays on until the PC is unlocked. There is no time limit.
+- Being away without locking the PC changes nothing, because the clock could cover the stats while someone only reads or watches.
+- The app reports the lock to the display. Neither the app nor the firmware detects it today.
+- A setting turns the clock off.
+
+**Open:** what the clock looks like in each look, and whether a tap leaves it.
+
+## v6: plugins that do more
+
+- Plugins get touch, pictures and simple animation. Today they have text, numbers, bars and charts.
+- A list of checked plugins that can be installed from the app.
+- Before that, the plugin process gets fewer rights in Windows, and the security is reviewed again.
+- Volume mixer, shortcut buttons, focus timer and mascot then become plugins instead of firmware features.
+
+This is several projects. The order is: rights and security, touch, pictures, list of plugins.
+
+## Fits into any version
+
+- Encrypt the Wi-Fi password and the tokens in `settings.json` with DPAPI. Today they are plain text. The file can then no longer be moved to another Windows account.
+
+## Not planned
+
+| Idea | Why not |
+| :--- | :--- |
+| Light on the back of the board | The board stands under the monitor, so it cannot be seen. |
+| Windows notifications for alerts | Not needed. |
+| Session highs and lows | Not needed. |
+| AMD and Intel graphics cards | Useful, but needs a PC with such a card for testing. |
+| Game FPS | The app has no source for it. |

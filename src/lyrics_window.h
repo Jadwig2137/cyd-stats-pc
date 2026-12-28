@@ -1,5 +1,6 @@
 #pragma once
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -16,6 +17,13 @@ struct LyricsSelection {
   int8_t previous, current, next;
 };
 
+// A stretch with nothing to sing: before the first line or on an empty one.
+// left and length are NAN when no line with text follows.
+struct LyricsBreak {
+  bool active = false;
+  float left = NAN, length = NAN;
+};
+
 // The timed lines around the current position. A new window arrives every
 // second, so the storage is fixed and never touches the heap.
 class LyricsWindow {
@@ -24,6 +32,11 @@ class LyricsWindow {
   static constexpr uint8_t kMaxCharacters = 180;
   // The fonts and the desktop app stop at U+017F: at most two bytes per character.
   static constexpr size_t kMaxBytes = kMaxCharacters * 2;
+
+  // A shorter break is not worth leaving the lyrics for.
+  static constexpr float kMinBreak = 5;
+  // The lyrics come back this long before the next line.
+  static constexpr float kReturn = 1;
 
   void clear() { count_ = 0; }
   uint8_t count() const { return count_; }
@@ -49,6 +62,31 @@ class LyricsWindow {
     shown.current = current;
     shown.next = current + 1 < count_ ? current + 1 : -1;
     return shown;
+  }
+
+  // Inactive without lyrics or with an unknown position (NAN).
+  LyricsBreak breakAt(float position) const {
+    LyricsBreak pause;
+    if (!count_ || isnan(position)) return pause;
+    const int current = select(position).current;
+    if (current >= 0 && lines_[current].text[0]) return pause;
+    int next = current + 1;
+    while (next < count_ && !lines_[next].text[0]) next++;
+    if (next >= count_) {
+      pause.active = true;
+      return pause;
+    }
+    // The app merges consecutive empty lines, so the current one is where the break began.
+    // The window starts one line early, so its first line is the start of the song.
+    const float start = current > 0 ? lines_[current].seconds : 0;
+    const float left = lines_[next].seconds - position;
+    const float length = lines_[next].seconds - start;
+    if (length >= kMinBreak && left > kReturn) {
+      pause.active = true;
+      pause.left = left;
+      pause.length = length;
+    }
+    return pause;
   }
 
  private:

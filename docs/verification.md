@@ -1,5 +1,31 @@
 # Verification snapshot
 
+## 5.2.0 (2026-12-28)
+
+Verified on Windows, without a board and without starting the app window by hand:
+
+- Full C# suite: **791 passed**.
+- Python tests: **102 of 106 passed**, run as in CI with `PYTHONPATH` set to the repository root. The other four need packages that were not installed for this run: `requests` (`test_device_acceptance` does not load), Pillow (`test_font_assets` and `test_sender_protocol` do not load, so their own tests are not in the 106) and the Japanese dictionary (one test fails). The 49 firmware source tests are among those that passed.
+- Firmware host tests: **11 of 11 passed**. The new ones are `music_follow` and `music_stage`.
+- Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
+  - RAM: 86,212 / 327,680 bytes (26.3%).
+  - Application flash: 1,527,717 / 1,966,080 bytes (77.7%).
+  - `firmware.bin`: 1,534,288 bytes; SHA-256 `2E8F61F386C93353C9089622A0E8E2AFF8134F6C6EE11E8D6199366A7152BBCA`.
+- `publish.ps1`: all 791 C# tests and the self-test passed. `publish/CydStats.exe` is 104,630,895 bytes, SHA-256 `C1AB1DA3B2A1FB93B245BC66F2244F7F45011B8E473BE986B8A29C799AB5266D`. It was built from `7c353a1`; no app code changed after it.
+
+**PENDING** on a real board. None of these has a result yet:
+
+- [ ] Pause for 5 s, pause for 15 s, resume, skip tracks, and tap tabs in between. Over USB, then over Wi-Fi.
+- [ ] Open Settings and start music. Settings stays.
+- [ ] A YouTube song with lyrics and an ordinary video in the browser in use. Read `source` on Media: if that browser is not recognised, add its id with a test.
+- [ ] A song with a long intro, one with a marked break and one without lyrics, in all three looks.
+- [ ] Start music during scheduled sleep. The display stays dark.
+- [ ] Drawing time during a break, in each look: restart the board, because the maxima count from its start. Then read `last_spectrum_render_ms`, `max_spectrum_render_ms` and `max_loop_gap_ms` in `/status` before and during the break. On 2026-12-28 firmware 5.1.0 had a 796 ms longest gap and averaged 21 ms for other frames. If touch lags or `serial_crc_errors` rises, first draw the stage every 50 ms instead of 33 ms, then lower the bars.
+- [ ] 30 minutes of music. `min_free_heap` stays stable. Firmware 5.1.0 had about 130 KB.
+- [ ] 5.2.0 app with 5.1.0 firmware, and 5.1.0 app with 5.2.0 firmware.
+
+The unfinished checks from 5.1.0 and earlier below are still pending too.
+
 ## 5.1.0 (2026-12-27)
 
 Verified on Windows, without a board and without starting the app window by hand:

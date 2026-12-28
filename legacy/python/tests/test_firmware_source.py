@@ -62,6 +62,7 @@ class FirmwareSourceTests(unittest.TestCase):
             "void request()",
             "void take()",
             "void record(uint32_t durationMs, bool full)",
+            "void recordSpectrum(uint32_t durationMs)",
             "void observeLoop(uint32_t now, uint32_t freeHeap)",
             "uint32_t averageRenderMs()",
         ):
@@ -72,7 +73,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("ui.cpuTemp = stats.cpuTemp;", update)
         self.assertTrue(update.rstrip().endswith("motion.apply(ui, millis(), displayConfig.animations && !displayConfig.reducedMotion);"))
         # A partial paint must not end a movement above it.
-        self.assertIn("if (top) { inMotion |= motion.moving(); return; }", self.function("void paintScreen(int top)"))
+        self.assertIn("if (top) { inMotion |= motion.moving(); renderScheduler.recordSpectrum(millis() - startedAt); return; }", self.function("void paintScreen(int top)"))
         self.assertIn("inMotion || renderScheduler.hasPending()", self.function("void loop()"))
 
     def test_plugins_replaced_trends(self):
@@ -121,6 +122,16 @@ class FirmwareSourceTests(unittest.TestCase):
             "max_loop_gap_ms", "min_free_heap", "serial_crc_errors",
         ):
             self.assertIn(f'performance["{key}"]', self.source)
+        self.assertIn('performance["last_spectrum_render_ms"] = renderScheduler.lastSpectrumRenderMs;', self.source)
+        self.assertIn('performance["max_spectrum_render_ms"] = renderScheduler.maxSpectrumRenderMs;', self.source)
+
+    def test_spectrum_frames_are_measured_on_their_own(self):
+        # lastRenderMs sets the pace of movements, so a spectrum frame must not touch it.
+        spectrum = self.scheduler_source.split("void recordSpectrum(uint32_t durationMs) {", 1)[1].split("}", 1)[0]
+        self.assertIn("lastSpectrumRenderMs = durationMs;", spectrum)
+        self.assertIn("maxSpectrumRenderMs = max(maxSpectrumRenderMs, durationMs);", spectrum)
+        self.assertNotIn("lastRenderMs", spectrum)
+        self.assertNotIn("renderPasses", spectrum)
 
     def test_unchanged_pc_config_does_not_force_full_redraw(self):
         self.assertIn("bool changed = displayConfig.look != newLook", self.source)
@@ -130,7 +141,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "5.1.0"', self.source)
+        self.assertIn('FIRMWARE_VERSION = "5.2.0"', self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
 
@@ -199,11 +210,12 @@ class FirmwareSourceTests(unittest.TestCase):
         rows = self.function("void fillSettings()")
         changes = self.function("bool changeSetting(uint8_t row)")
         for label in (
-            '"Look"', '"Home layout"', '"Animations"', '"Reduced motion"', '"Brightness"',
+            '"Look"', '"Home layout"', '"Animations"', '"Reduced motion"', '"Brightness"', '"Follow music"',
             '"CPU alert"', '"GPU alert"', '"GPU temperature"', '"RAM alert"', '"Defaults"',
             '"Scheduled sleep"', '"Sleep start"', '"Sleep end"', '"Connection"', '"Firmware"', '"Free memory"',
         ):
             self.assertIn(label, rows)
+        self.assertIn("displayConfig.followMusic = !displayConfig.followMusic", changes)
         self.assertIn("displayConfig.sleepStart = addMinutes", changes)
         self.assertIn("if (changeSetting(action.index)) { saveDisplayConfig(); redrawNow(); }", self.source)
 
@@ -282,6 +294,16 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("bool trackChanged = media.title != nextTitle || media.artist != nextArtist;", self.source)
         self.assertIn("if (trackChanged) trackChangedAt = millis();", self.source)
 
+    def test_search_time_restarts_when_the_lyrics_go_away(self):
+        # A restarted app sends an empty list for the same track until its lookup answers.
+        parser = self.function("void applyLyrics(JsonVariantConst incoming)")
+        remembered = parser.index("const LyricsState before = lyricsState;")
+        # Only the change counts: repeated empty lists must not put off the large cover.
+        restarted = parser.index("if (lyricsState == LYRICS_NONE && before != LYRICS_NONE) trackChangedAt = millis();")
+        self.assertLess(remembered, parser.index("lyricsState = LYRICS_OFF;"))
+        self.assertLess(parser.index("lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;"), restarted)
+        self.assertEqual(self.source.count("trackChangedAt = millis();"), 2)
+
     def test_playback_clock_restarts_on_track_change_and_after_stale(self):
         apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
         receive = 'playback.receive(jsonFloat(incomingMedia["position_s"]), media.playing, trackChanged || wasStale, media.receivedAt);'
@@ -331,15 +353,71 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_spectrum_has_its_own_pace_and_yields_to_serial(self):
         self.assertIn("if (isLive && !displayConfig.reducedMotion)", self.function("void updateUi()"))
         loop = self.function("void loop()")
-        step = loop.split("if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion", 1)[1]
-        self.assertIn("paintScreen(spectrumTop(ui.look)); handleSerial();", step)
+        self.assertIn("const uint32_t spectrumPace = max((uint32_t)Motion::kFrameMs, renderScheduler.lastSpectrumRenderMs * 3 / 2);", loop)
+        # Without bars there is nothing to repaint. A full paint removes them and brings them back.
+        step = loop.split(
+            "if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= spectrumPace && ui.bars) {", 1)[1]
+        self.assertIn("paintScreen(spectrumTop(ui)); handleSerial();", step)
         self.assertNotIn("lastDisplayUpdate", step)
         self.assertIn("now - lastDisplayUpdate >= pace", loop)
+
+    def test_stage_changes_between_packets(self):
+        # A break ends one second before a line, so no new line announces it.
+        self.assertIn("if (lyricsViewActive() && currentStage().stage != ui.stage) renderScheduler.request();", self.function("void loop()"))
+        collect = self.function("void updateUi()")
+        self.assertIn("ui.bars = mediaOverUsb && !displayConfig.reducedMotion;", collect)
+        stage = self.function("StageView currentStage()")
+        self.assertIn("lyrics.breakAt(liveMediaPosition())", stage)
+        self.assertIn("millis() - trackChangedAt < LYRICS_SEARCH_MS", stage)
+
+    def test_partial_paint_never_leaves_an_old_stage(self):
+        # The loop picks the rows before the screen is collected, so they may belong to the stage before.
+        paint = self.function("void paintScreen(int top)")
+        remembered = paint.index("const Stage before = ui.stage;")
+        collected = paint.index("updateUi();")
+        widened = paint.index("if (ui.stage != before) top = 0;")
+        self.assertLess(remembered, collected)
+        self.assertLess(collected, widened)
+        self.assertLess(widened, paint.index("painter.paint("))
+        self.assertLess(widened, paint.index("if (top)"))
+
+    def test_stage_is_collected_only_for_the_lyrics_view(self):
+        collect = self.function("void updateUi()")
+        guarded = collect.split("if (lyricsViewActive()) {", 1)[1].split("}", 1)[0]
+        for field in ("ui.stage = ", "ui.dots = "):
+            self.assertIn(field, guarded)
+            self.assertEqual(self.source.count(field), 1)
 
     def test_status_lists_music_capabilities(self):
         status = self.function("void populateStatus(JsonDocument &doc)")
         for capability in ("media_lyrics", "media_accent", "audio_spectrum"):
             self.assertIn(f'capabilities.add("{capability}");', status)
+
+    def test_music_opens_and_leaves_media(self):
+        self.assertIn('media.follows = incomingMedia["follow"] | false;', self.source)
+        follow = self.function("void followMusic()")
+        self.assertIn("if (otaInProgress) return;", follow)
+        self.assertIn("musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic)", follow)
+        self.assertEqual(self.source.count("musicFollow.update("), 1)
+        loop = self.function("void loop()")
+        self.assertLess(loop.index("if (otaInProgress) return;"), loop.index("followMusic();"))
+        self.assertLess(loop.index("followMusic();"), loop.index("checkTouch();"))
+        # After each packet too, so waking paints the right page at once.
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        self.assertLess(apply.index("lastStatMillis = millis();"), apply.index("followMusic();"))
+        self.assertLess(apply.index("followMusic();"), apply.index("setBacklight(true)"))
+        # Only tabs count as a choice of page.
+        self.assertIn("case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;", self.function("void checkTouch()"))
+        self.assertEqual(self.source.count("musicFollow.tabTapped()"), 1)
+        # In the dark the page changes without painting, and the light stays off.
+        opening = self.function("void openPage(uint8_t page)")
+        self.assertIn("if (backlightOff) currentPage = page;", opening)
+        self.assertNotIn("setBacklight", opening)
+
+    def test_follow_music_setting_is_optional(self):
+        self.assertIn('doc["follow_music"] | displayConfig.followMusic', self.function("bool applyDisplayConfig(JsonDocument &doc)"))
+        self.assertIn('display["follow_music"] = displayConfig.followMusic;', self.function("void populateStatus(JsonDocument &doc)"))
+        self.assertIn('preferences.getBool("follow", true)', self.source)
 
 
 if __name__ == "__main__":

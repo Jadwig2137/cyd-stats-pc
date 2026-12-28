@@ -23,6 +23,7 @@
 #include "plugin_page.h"
 #include "plugin_http.h"
 #include "spectrum_bars.h"
+#include "music_follow.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -74,7 +75,7 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "5.1.0";
+static const char *FIRMWARE_VERSION = "5.2.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_JPEG_BYTES = 24 * 1024;
@@ -117,6 +118,7 @@ struct DisplayConfig {
   String sleepStart = "23:00", sleepEnd = "07:00";
   int cpuAlert = 90, gpuAlert = 90, gpuTempAlert = 75, memoryAlert = 90;
   uint16_t trendSeconds = 300;
+  bool followMusic = true;
 } displayConfig;
 
 struct Telemetry {
@@ -129,7 +131,7 @@ struct Telemetry {
 
 struct Media {
   String title, artist, album, source, state, artworkId;
-  bool playing = false;
+  bool playing = false, follows = false;  // follows: this source counts as music.
   float duration = NAN;
   uint16_t accent = 0;  // RGB565 taken from the cover, 0 = none.
   unsigned long receivedAt = 0;
@@ -142,6 +144,11 @@ unsigned long trackChangedAt = 0;
 LyricsWindow lyrics;
 bool lyricsView = false;          // Chosen by touch and kept on the device only.
 SpectrumBars spectrum;
+MusicFollow musicFollow;
+// music_follow.h numbers the pages like Screen.
+static_assert((int)Screen::Home == 0, "music_follow.h expects Home to be page 0");
+static_assert((int)Screen::Media == 2, "music_follow.h expects Media to be page 2");
+static_assert((int)Screen::Settings == 3, "music_follow.h expects Settings to be page 3");
 
 PluginPageState plugins;
 bool pluginSessionValid = false, pluginTelemetryOverUsb = false;
@@ -281,6 +288,7 @@ void loadDisplayConfig() {
   displayConfig.gpuTempAlert = preferences.getInt("tempAlert", 75);
   displayConfig.memoryAlert = preferences.getInt("memAlert", 90);
   displayConfig.trendSeconds = preferences.getUShort("trend", 300);
+  displayConfig.followMusic = preferences.getBool("follow", true);
   lyricsView = preferences.getBool("lyricsView", false);
   preferences.end();
   preferences.begin("cyd-link", true);
@@ -301,7 +309,7 @@ void saveDisplayConfig() {
   preferences.putString("sleepStart", displayConfig.sleepStart); preferences.putString("sleepEnd", displayConfig.sleepEnd);
   preferences.putInt("cpuAlert", displayConfig.cpuAlert); preferences.putInt("gpuAlert", displayConfig.gpuAlert);
   preferences.putInt("tempAlert", displayConfig.gpuTempAlert); preferences.putInt("memAlert", displayConfig.memoryAlert);
-  preferences.putUShort("trend", displayConfig.trendSeconds); preferences.end();
+  preferences.putUShort("trend", displayConfig.trendSeconds); preferences.putBool("follow", displayConfig.followMusic); preferences.end();
 }
 
 void setLyricsView(bool enabled) {
@@ -384,6 +392,13 @@ const char *lyricsMessage() {
   return millis() - trackChangedAt < LYRICS_SEARCH_MS ? "" : "No synced lyrics";
 }
 
+// What the track and its position call for right now.
+StageView currentStage() {
+  const StageInput input = {media.title.length() > 0, lyricsState != LYRICS_OFF, lyricsState == LYRICS_READY,
+                            millis() - trackChangedAt < LYRICS_SEARCH_MS};
+  return musicStage(input, lyrics.breakAt(liveMediaPosition()));
+}
+
 const char *themeApiName(Look look) { return look == Look::Gauges ? "dark_neon" : look == Look::Levels ? "monochrome" : "cyberpunk"; }
 const char *layoutApiName(Layout layout) { return layout == Layout::Performance ? "performance" : layout == Layout::Media ? "media" : "balanced"; }
 
@@ -402,6 +417,7 @@ void fillSettings() {
     addToggle("Animations", displayConfig.animations);
     addToggle("Reduced motion", displayConfig.reducedMotion);
     addSetting("Brightness", displayConfig.autoBrightness ? String("Auto") : String(displayConfig.manualBrightness) + "%");
+    addToggle("Follow music", displayConfig.followMusic);
   } else if (settingsSection == 1) {
     addSetting("CPU alert", String(displayConfig.cpuAlert) + "%");
     addSetting("GPU alert", String(displayConfig.gpuAlert) + "%");
@@ -450,6 +466,11 @@ void updateUi() {
   ui.previousLine = lyrics.text(lines.previous); ui.nextLine = lyrics.text(lines.next);
   ui.currentLine = ui.lyricsMessage ? lyricsMessage() : lyrics.text(lines.current);
   if (isLive && !displayConfig.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
+  ui.bars = mediaOverUsb && !displayConfig.reducedMotion;
+  if (lyricsViewActive()) {
+    const StageView view = currentStage();
+    ui.stage = view.stage; ui.dots = view.dots;
+  }
 
   const PluginSnapshot &snapshot = plugins.snapshot();
   ui.page = snapshot.page.present ? &snapshot.page : nullptr;
@@ -464,7 +485,9 @@ void updateUi() {
 // Draws the screen in memory and sends the tiles that changed. The rows above top stay as they are.
 void paintScreen(int top) {
   uint32_t startedAt = millis();
+  const Stage before = ui.stage;
   updateUi();
+  if (ui.stage != before) top = 0;  // The bottom rows alone cannot show a new stage.
   tft.startWrite();
   uint32_t sent = painter.paint(canvas, [](Canvas &c) { drawScreen(c, ui); },
     [](int x, int y, int width, int height, const uint16_t *pixels) {
@@ -473,7 +496,7 @@ void paintScreen(int top) {
     }, top);
   tft.endWrite();
   // A partial paint leaves the lyric lines above as they were, and their movement unfinished.
-  if (top) { inMotion |= motion.moving(); return; }
+  if (top) { inMotion |= motion.moving(); renderScheduler.recordSpectrum(millis() - startedAt); return; }
   inMotion = motion.moving();
   shownLyric = lyrics.select(ui.position).current;
   renderScheduler.record(millis() - startedAt, sent == Canvas::kWidth * Canvas::kHeight);
@@ -505,6 +528,17 @@ void setPage(uint8_t page) {
   if (page == currentPage) return;
   currentPage = page; redrawNow();
 }
+// In the dark the page changes without painting, and the light stays off.
+void openPage(uint8_t page) {
+  if (backlightOff) currentPage = page;
+  else setPage(page);
+}
+// Asked after each packet, before it can wake the light, and on every loop pass.
+void followMusic() {
+  if (otaInProgress) return;  // Packets still arrive over USB during an update.
+  const int page = musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic);
+  if (page != MusicFollow::kStay) openPage(page);
+}
 
 int nextPercentThreshold(int value) { value += 5; return value > 100 ? 50 : value; }
 String addMinutes(String value, int increment) {
@@ -520,7 +554,7 @@ bool changeSetting(uint8_t row) {
     else if (row == 1) displayConfig.layout = (Layout)(((int)displayConfig.layout + 1) % 3);
     else if (row == 2) displayConfig.animations = !displayConfig.animations;
     else if (row == 3) displayConfig.reducedMotion = !displayConfig.reducedMotion;
-    else {
+    else if (row == 4) {
       if (displayConfig.autoBrightness) { displayConfig.autoBrightness = false; displayConfig.manualBrightness = 20; }
       else if (displayConfig.manualBrightness < 40) displayConfig.manualBrightness = 40;
       else if (displayConfig.manualBrightness < 60) displayConfig.manualBrightness = 60;
@@ -529,6 +563,7 @@ bool changeSetting(uint8_t row) {
       else displayConfig.autoBrightness = true;
       updateBacklight(true);
     }
+    else displayConfig.followMusic = !displayConfig.followMusic;
   } else if (settingsSection == 1) {
     if (row == 0) displayConfig.cpuAlert = nextPercentThreshold(displayConfig.cpuAlert);
     else if (row == 1) displayConfig.gpuAlert = nextPercentThreshold(displayConfig.gpuAlert);
@@ -555,7 +590,7 @@ void checkTouch() {
   int x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319), y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239);
   const TouchAction action = touchAction(ui, x, y);  // Judged by what the user sees.
   switch (action.kind) {
-    case TouchKind::Page: setPage(action.index); break;
+    case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;
     case TouchKind::Banner: alertBanner.tap(); redrawNow(); break;
     case TouchKind::Previous: motion.press(0, millis()); redrawNow(); requestMediaControl("previous"); break;
     case TouchKind::PlayPause: motion.press(1, millis()); redrawNow(); requestMediaControl("play_pause"); break;
@@ -607,12 +642,15 @@ bool validTelemetry(JsonDocument &doc) {
 
 // Lines that cannot be used are skipped; they never reject the packet.
 void applyLyrics(JsonVariantConst incoming) {
+  const LyricsState before = lyricsState;
   lyrics.clear();
   if (!incoming.is<JsonArrayConst>()) { lyricsState = LYRICS_OFF; return; }
   for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
     if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>());
   }
   lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;
+  // A restarted app searches again for the same track.
+  if (lyricsState == LYRICS_NONE && before != LYRICS_NONE) trackChangedAt = millis();
 }
 
 bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) {
@@ -639,12 +677,14 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   media.state = nextState; media.playing = media.state == "playing"; media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
   playback.receive(jsonFloat(incomingMedia["position_s"]), media.playing, trackChanged || wasStale, media.receivedAt);
   media.accent = incomingMedia["accent"] | (uint16_t)0;
+  media.follows = incomingMedia["follow"] | false;
   applyLyrics(incomingMedia["lyrics"]);
   JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
   lastStatMillis = millis(); lastSender = senderLabel;
+  followMusic();
   renderScheduler.request();
   if (backlightOff && !sleepDue()) setBacklight(true);
   return true;
@@ -678,6 +718,7 @@ bool applyDisplayConfig(JsonDocument &doc) {
   int cpuAlert = alerts["cpu_percent"] | 90, gpuAlert = alerts["gpu_percent"] | 90, tempAlert = alerts["gpu_temperature_c"] | 75, memoryAlert = alerts["memory_percent"] | 90;
   String sleepStart = sleep["start"] | "23:00", sleepEnd = sleep["end"] | "07:00";
   bool animations = doc["animations"] | true, reducedMotion = doc["reduced_motion"] | false, sleepEnabled = sleep["enabled"] | false;
+  bool followMusic = doc["follow_music"] | displayConfig.followMusic;  // Absent from 5.1 apps.
   uint8_t manualBrightness = displayConfig.manualBrightness;
   if (!doc["manual_brightness"].isNull()) {
     if (!doc["manual_brightness"].is<int>()) return false;
@@ -694,10 +735,10 @@ bool applyDisplayConfig(JsonDocument &doc) {
   }
   if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) return false;
   bool changed = displayConfig.look != newLook || displayConfig.layout != newLayout || displayConfig.animations != animations || displayConfig.reducedMotion != reducedMotion || displayConfig.autoBrightness != (brightness == "auto") ||
-      displayConfig.manualBrightness != manualBrightness ||
+      displayConfig.manualBrightness != manualBrightness || displayConfig.followMusic != followMusic ||
       displayConfig.cpuAlert != cpuAlert || displayConfig.gpuAlert != gpuAlert || displayConfig.gpuTempAlert != tempAlert || displayConfig.memoryAlert != memoryAlert || displayConfig.sleepEnabled != sleepEnabled || displayConfig.sleepStart != sleepStart || displayConfig.sleepEnd != sleepEnd;
   displayConfig.look = newLook; displayConfig.layout = newLayout; displayConfig.animations = animations; displayConfig.reducedMotion = reducedMotion; displayConfig.autoBrightness = brightness == "auto";
-  displayConfig.manualBrightness = manualBrightness; displayConfig.trendSeconds = trendSeconds;
+  displayConfig.manualBrightness = manualBrightness; displayConfig.trendSeconds = trendSeconds; displayConfig.followMusic = followMusic;
   displayConfig.cpuAlert = cpuAlert; displayConfig.gpuAlert = gpuAlert; displayConfig.gpuTempAlert = tempAlert; displayConfig.memoryAlert = memoryAlert; displayConfig.sleepEnabled = sleepEnabled; displayConfig.sleepStart = sleepStart; displayConfig.sleepEnd = sleepEnd;
   if (changed) updateBacklight(true);
   saveDisplayConfig(); if (changed) renderScheduler.request(); return true;
@@ -776,6 +817,7 @@ void populateStatus(JsonDocument &doc) {
   JsonObject performance = doc.createNestedObject("performance");
   performance["full_redraws"] = renderScheduler.fullRedraws; performance["partial_redraws"] = renderScheduler.partialRedraws;
   performance["last_render_ms"] = renderScheduler.lastRenderMs; performance["average_render_ms"] = renderScheduler.averageRenderMs(); performance["max_render_ms"] = renderScheduler.maxRenderMs;
+  performance["last_spectrum_render_ms"] = renderScheduler.lastSpectrumRenderMs; performance["max_spectrum_render_ms"] = renderScheduler.maxSpectrumRenderMs;
   performance["max_loop_gap_ms"] = renderScheduler.maxLoopGapMs; performance["min_free_heap"] = renderScheduler.minFreeHeap;
   performance["serial_rejected_frames"] = serialRejectedFrames; performance["serial_crc_errors"] = serialCrcErrors;
   JsonObject display = doc.createNestedObject("display");
@@ -786,6 +828,7 @@ void populateStatus(JsonDocument &doc) {
   display["brightness_mode"] = displayConfig.autoBrightness ? "auto" : "manual";
   display["manual_brightness"] = displayConfig.manualBrightness;
   display["trend_seconds"] = displayConfig.trendSeconds;
+  display["follow_music"] = displayConfig.followMusic;
   JsonObject alerts = display.createNestedObject("alert_thresholds");
   alerts["cpu_percent"] = displayConfig.cpuAlert;
   alerts["gpu_percent"] = displayConfig.gpuAlert;
@@ -1049,18 +1092,22 @@ void loop() {
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); handleSerial(); }
   if (stale()) invalidatePluginSession();
   if (otaInProgress) return;
+  followMusic();
   checkTouch(); updateBacklight(); now = millis();
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
   bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
   // The clock, the track position, the age of old data and the Wi-Fi state all change by the second.
   if (now - lastTick >= 1000) { lastTick = now; renderScheduler.request(); }
   if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) renderScheduler.request();
+  // A break ends shortly before its line, so no new line announces that.
+  if (lyricsViewActive() && currentStage().stage != ui.stage) renderScheduler.request();
   // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
   const uint32_t pace = inMotion ? max((uint32_t)Motion::kFrameMs, renderScheduler.lastRenderMs * 3 / 2) : 80;
   if (!backlightOff && (inMotion || renderScheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); handleSerial(); }
   if (millis() - lastSpectrumFade >= 50) { lastSpectrumFade = millis(); spectrum.fade(lastSpectrumFade); }
   // The spectrum repaints only the bottom of the screen, unless the lines above it are moving too.
-  if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= Motion::kFrameMs) {
-    lastSpectrumStep = millis(); paintScreen(spectrumTop(ui.look)); handleSerial();
+  const uint32_t spectrumPace = max((uint32_t)Motion::kFrameMs, renderScheduler.lastSpectrumRenderMs * 3 / 2);
+  if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= spectrumPace && ui.bars) {
+    lastSpectrumStep = millis(); paintScreen(spectrumTop(ui)); handleSerial();
   }
 }

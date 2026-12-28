@@ -18,6 +18,8 @@ The display has three looks, which you choose in **Settings → Display → Look
 
 **Big type** and **Gauges** have the Home, Plugins, Media, and Settings tabs at the bottom, where an [alert banner](#alert-banner) can cover them. **Levels** has them on the left edge. One touch triggers one action; holding a finger on the screen does not repeat it.
 
+With **Follow music** on, the display also opens Media when music starts and returns from it to Home when the music has been off for 10 seconds. A tapped tab stays until the music next starts or stops, and Settings is never left. The [README](../README.md#follow-music) lists all the rules and what counts as music.
+
 ### Home
 
 Shows the most important PC readings at a glance. Choose one of three layouts:
@@ -60,7 +62,7 @@ An alert can wake the display during scheduled sleep. It goes back to sleep when
 The page has two views. The display remembers the last one used.
 
 - **Controls** shows album artwork, title, artist, album, source, and progress. Previous, play/pause, and next commands are sent back to the Windows sender. Tap the upper part of the page, above the buttons, to open the lyrics view.
-- **Lyrics** shows a smaller cover, title, artist, progress, the previous, current, and next line, and the audio spectrum. Tap the content to return to the controls.
+- **Lyrics** shows a smaller cover, title, artist, progress, the previous, current, and next line, and the audio spectrum. Tap the content to return to the controls. In breaks and for songs without lyrics it shows the [music stage](#music-stage).
 
 The lyrics area shows one of these messages when there are no lines:
 
@@ -68,11 +70,21 @@ The lyrics area shows one of these messages when there are no lines:
 | --- | --- |
 | `Waiting for the PC` | The display has started and has not received any data yet. |
 | `Enable lyrics in Sources` | **Synced lyrics** is off in the Windows app, or the app is older than 4.0.0. |
-| `No synced lyrics` | Lyrics are on, but there are none for this track. Appears about 9 seconds after the track changes, because the app may still be searching. |
+| `No synced lyrics` | Lyrics are on, but there is no track. A song without lyrics shows the [music stage](#music-stage) instead. |
 
 The rest of the view keeps working. When the connection is lost, the current line stops along with the progress bar.
 
 The spectrum appears only over USB. Its area stays empty over Wi-Fi, when **Audio spectrum** is off, and with reduced motion.
+
+#### Music stage
+
+With **Synced lyrics** on, the lyrics view fills the moments without words.
+
+- **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. One of three dots goes out after each third of the break, and the lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that has gone out stays as an outline.
+- **Song without lyrics:** the cover at its full 112×112 pixels, with title and artist next to it and the progress and spectrum below.
+- **Searching:** for up to about 9 seconds after a track change or a restart of the app, the break layout without dots. The cover layout also follows after those 9 seconds when the player reports no position, even if the song has lyrics.
+
+The large bars need USB and **Audio spectrum** on. With **Audio spectrum** off, their space stays empty. Over Wi-Fi and with reduced motion there are no bars: a break shows only the dots, in the middle, and a song without lyrics shows the cover and texts, centred in height. Growing and shrinking takes about 0.4 seconds, or happens at once with **Animations** off. While paused, the layout stays and the bars sink to zero.
 
 With a colourful cover, Big type and Gauges use a colour taken from the cover for the progress and the current line. Levels fills the whole page with it.
 
@@ -82,11 +94,11 @@ Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** look, home layout, animations, reduced motion, and brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`)
+- **Display:** look, home layout, animations, reduced motion, brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`) and follow music
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB`, IP and Wi-Fi signal, or `Reconnecting`), firmware version, and free memory with the OTA state (`OTA on`, or `OTA off` in `usb_only` mode or when no telemetry token is configured)
 
-**Animations** covers all movement, such as gliding numbers, sliding tabs and rising lyric lines. **Reduced motion** turns it off too and also hides the spectrum.
+**Animations** covers all movement, such as gliding numbers, sliding tabs and rising lyric lines. **Reduced motion** turns it off too and also hides the spectrum, including the large one of the music stage.
 
 On-device changes persist across restarts. Choose **Display → Sync from CYD** in the Windows app to copy them to the PC.
 
@@ -107,7 +119,7 @@ The firmware exposes these local-network endpoints:
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
 
-The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters, plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3, v4 and v5 firmware.
+The status response also includes an additive `performance` object containing full/partial redraw counts, render timing, maximum loop gap, minimum observed heap, and serial rejection/CRC counters (from 5.2.0 also `last_spectrum_render_ms` and `max_spectrum_render_ms`, the time for one spectrum frame, which the other render times do not include), plus a `display` object reflecting current NVS/on-device display settings. Existing v2 senders can ignore these objects and remain compatible with v3, v4 and v5 firmware.
 
 Artwork is obtained from Windows SMTC, cropped to 112×112, hashed, and sent only when its hash changes or the device cache is missing it. Firmware 5.1.0 lists `cover_rgb565` in `capabilities` and gets finished RGB565 pixels, row by row, two bytes each with the low byte first. Older firmware gets a JPEG. Over USB both use the artwork frame, and the size of 25,088 bytes marks the pixels.
 
@@ -126,6 +138,17 @@ Both fields are optional parts of the `media` section. The protocol version is s
 
 `media.position_s` is the position at the moment the packet is sent. The app adds `Lyrics offset (ms)` to every `t`, so the display needs no offset setting. The firmware accepts `t` from -10 to 604800 and skips invalid lines without rejecting the packet. It moves between the received lines on its own until the next packet arrives. Lines are timed for normal playback speed; at other speeds they can be slightly off, most of all in the first seconds.
 
+### Fields added in 5.2.0
+
+Both fields are optional. The protocol version is still 2.
+
+| Field | Value |
+| --- | --- |
+| `media.follow` | `true` when the current source counts as music: every app that is not a browser, or a browser while the track has synced lyrics. Missing or `false`: the display does not follow. |
+| `follow_music` | Display setting, `true` or `false`, in `PUT /api/v2/display/config`, in the USB display configuration and in the `display` object of `/status`. If it is missing, the display keeps its saved value. On by default. |
+
+The display follows while `media.state` is `playing` and `media.follow` is `true`.
+
 ### Spectrum frame (USB type 12)
 
 `SPECTRUM` = 12 goes from the app to the display with sequence 0 and exactly 32 bytes, one level (0–255) per band, lowest band first. The display never answers it with ACK or NACK, even before authentication or when the length is wrong. It fades the spectrum out after 500 ms without frames. A damaged frame gets no answer either, but it still counts in `serial_crc_errors`. There is no HTTP equivalent.
@@ -141,6 +164,8 @@ While the display has no plugin content for the current connection, its replies 
 ### Capabilities and compatibility
 
 Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
+
+Firmware 5.2.0 adds following the music and the music stage, with no new capability. A 5.2.0 app with 5.1.0 firmware works like 5.1.0, because the display ignores the new fields. With a 5.1.0 app and 5.2.0 firmware the music stage works, but the display does not follow the music.
 
 Firmware 5.0.0 adds `plugin_pages` to `capabilities` in `/status` and removes `extended_trends`. The app sends plugin messages only to a display that lists `plugin_pages`.
 

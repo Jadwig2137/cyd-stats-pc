@@ -18,10 +18,15 @@ class BigTypeLook {
   }
 
   static int settingHeight(int count) { return (kNavTop - 1 - kSettingsTop) / count; }
+  // The spectrum of the lyrics view: where it stands and how tall a bar can get.
+  static int barsBottom(const UiState &s) { return s.stageSize(202, 180, 202); }
+  static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - kBarsTop, s.stageSize(22, 106, 202 - kBarsTop)); }
 
  private:
   static constexpr uint16_t kBlack = rgb(0x000000), kWhite = rgb(0xFFFFFF), kGrey = rgb(0xA3A3A3), kLine = rgb(0x3A3A3A);
   static constexpr uint16_t kRed = rgb(0xFF5A40), kYellow = rgb(0xFFC64F), kGreen = rgb(0x8FE0A8);
+  // From the top of the large cover to the progress bar, and where bars below both may begin.
+  static constexpr int kCoverTop = 10, kProgressDrop = 117, kBarsTop = kCoverTop + kProgressDrop + 13;
 
   static uint16_t accent(const UiState &s) { return s.accent ? s.accent : kYellow; }
 
@@ -119,7 +124,7 @@ class BigTypeLook {
     snprintf(up, sizeof(up), "up %s", (const char *)rate(s.up));
     snprintf(write, sizeof(write), "write %s", (const char *)rate(s.write));
     if (s.layout == Layout::Media && !s.offline()) {
-      track(c, s);
+      track(c, s, kCoverTop);
       c.rect(0, 145, 320, 1, kLine);
       cell(c, s, 0, cpuName, percentText(s.cpu), celsius(s.cpuTemp), s.cpuAlert);
       cell(c, s, 1, gpuName, percentText(s.gpu), celsius(s.gpuTemp), s.gpuWarning());
@@ -187,33 +192,33 @@ class BigTypeLook {
     c.rect(x, y, fill, 4, accent(s));
   }
 
-  // The upper part of Media, also used by the Media layout of Home.
-  static void track(Canvas &c, const UiState &s) {
-    cover(c, s, 12, 10, false);
-    c.text(136, 12, 110, kBarlow13, s.link == Link::Live ? kGrey : kYellow, s.mediaNote());
-    c.text(250, 9, 58, kBarlow17, kWhite, s.clock, Align::Right);
+  // The upper part of Media, also used by the Media layout of Home and for songs without lyrics.
+  static void track(Canvas &c, const UiState &s, int y) {
+    cover(c, s, 12, y, false);
+    c.text(136, y + 2, 110, kBarlow13, s.link == Link::Live ? kGrey : kYellow, s.mediaNote());
+    c.text(250, y - 1, 58, kBarlow17, kWhite, s.clock, Align::Right);
     const int drop = (int)(12 * s.titleLag);
     const uint16_t bright = arriving(kWhite, kBlack, s.titleLag), dim = arriving(kGrey, kBlack, s.titleLag);
-    if (c.touches(24, 72)) {
+    if (c.touches(y + 14, 72)) {
       const WrappedText title(s.title[0] ? s.title : "Nothing playing", 172, kBarlow30, kBarlow22);
       // A long title in the large font would take two tall lines, so it always wraps in the small one.
-      if (!title.second[0]) c.text(136, 35 + drop, 172, *title.font, bright, title.first);
+      if (!title.second[0]) c.text(136, y + 25 + drop, 172, *title.font, bright, title.first);
       else {
         const WrappedText small(s.title, 172, kBarlow22, kBarlow22);
-        c.text(136, 30 + drop, 172, kBarlow22, bright, small.first);
-        c.text(136, 53 + drop, 172, kBarlow22, bright, small.second);
+        c.text(136, y + 20 + drop, 172, kBarlow22, bright, small.first);
+        c.text(136, y + 43 + drop, 172, kBarlow22, bright, small.second);
       }
     }
-    c.text(136, 80 + drop, 172, kBarlow17, bright, s.title[0] ? s.artist : "Play something on the PC");
-    c.text(136, 100 + drop, 172, kBarlow13, dim, s.album);
-    progress(c, s, 12, 127, 208);
+    c.text(136, y + 70 + drop, 172, kBarlow17, bright, s.title[0] ? s.artist : "Play something on the PC");
+    c.text(136, y + 90 + drop, 172, kBarlow13, dim, s.album);
+    progress(c, s, 12, y + kProgressDrop, 208);
     char times[52];
     snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
-    c.text(228, 122, 80, kBarlow13, kGrey, times, Align::Right);
+    c.text(228, y + kProgressDrop - 5, 80, kBarlow13, kGrey, times, Align::Right);
   }
 
   static void media(Canvas &c, const UiState &s) {
-    track(c, s);
+    track(c, s, kCoverTop);
     c.text(238, 100, 70, kBarlow16, accent(s), "Lyrics", Align::Right);
     for (int i = 0; i < 3; i++) {
       if (s.pressOf(i)) c.roundRect(31 + i * 107, 150, 44, 44, 22, mix(kBlack, rgb(0x6A6A6A), s.pressOf(i)));
@@ -223,7 +228,8 @@ class BigTypeLook {
     c.icon(Icon::Next, 253, 158, 28, kWhite);
   }
 
-  static void lyrics(Canvas &c, const UiState &s) {
+  // The upper part of the lyrics view.
+  static void smallTrack(Canvas &c, const UiState &s) {
     cover(c, s, 12, 8, true);
     const int drop = (int)(10 * s.titleLag);
     c.text(78, 8 + drop, 230, kBarlow22, arriving(kWhite, kBlack, s.titleLag), s.title[0] ? s.title : "Nothing playing");
@@ -233,13 +239,19 @@ class BigTypeLook {
     snprintf(times, sizeof(times), "%s / %s", (const char *)timeText(s.position), (const char *)timeText(s.duration));
     const bool isLive = s.link == Link::Live;
     c.text(232, 53, 76, kBarlow13, isLive ? kGrey : kYellow, isLive ? times : s.linkText(), Align::Right);
-    if (c.touches(66, 114)) {
+  }
+
+  static void lyrics(Canvas &c, const UiState &s) {
+    const bool large = s.stage == Stage::Cover;
+    large ? track(c, s, s.bars ? kCoverTop : 40) : smallTrack(c, s);
+    const float lag = s.linesLag();
+    if (lag < 1 && !large && c.touches(66, 114)) {
       const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
       // The three lines stay close together, however tall the middle one is.
       const int step = line.font->size, tall = line.second[0] ? 2 * step : step;
       const int previous = 124 - (tall + 40) / 2, current = previous + 20, next = current + tall + 4;
       const int lift = (int)(18 * s.lineLag), middle = current + (int)(34 * s.lineLag);
-      const uint16_t dim = arriving(kGrey, kBlack, s.lineLag), color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, s.lineLag);
+      const uint16_t dim = arriving(kGrey, kBlack, lag), color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, lag);
       if (lift) c.clip(previous - 6, 24);
       c.text(12, previous + lift, 296, kBarlow16, dim, s.previousLine);
       if (lift) c.clip(current - 2, tall + 2);
@@ -249,10 +261,14 @@ class BigTypeLook {
       c.text(12, next + lift, 296, kBarlow16, dim, s.nextLine);
       c.unclip();
     }
-    for (int i = 0; i < 32; i++) {
-      const int height = (s.spectrum[i] * 22 + 127) / 255;
-      c.rect(12 + i * 298 / 32, 202 - height, 7, height, kWhite);
+    const int bottom = barsBottom(s), tallest = barsHeight(s);
+    for (int i = 0; s.bars && i < 32; i++) {
+      const int height = (s.spectrum[i] * tallest + 127) / 255;
+      c.rect(12 + i * 298 / 32, bottom - height, 7, height, kWhite);
     }
+    c.clip(0, kNavTop);  // The dots rise from behind the tabs.
+    drawDots(c, s, 160, s.bars ? bottom + 12 : 134, s.bars ? 12 : 18, accent(s), kLine, kBlack);
+    c.unclip();
   }
 
   static uint16_t role(PluginColor color) {

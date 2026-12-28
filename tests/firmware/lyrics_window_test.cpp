@@ -101,6 +101,29 @@ int main() {
     CHECK(window.add(4, "  a\nb\tc"));  // A line break would move the smooth-font cursor.
     CHECK(!strcmp(window.text(3), "a b c"));
   }
+  {
+    LyricsWindow w;
+    CHECK(!w.breakAt(3).active);  // No lyrics.
+    w.add(12, "one"); w.add(20, ""); w.add(30, "two"); w.add(40, ""); w.add(44, "three"); w.add(50, "");
+    CHECK(!w.breakAt(NAN).active);
+    CHECK(w.breakAt(0).active && w.breakAt(0).left == 12 && w.breakAt(0).length == 12);  // Intro.
+    CHECK(w.breakAt(10.9f).active && !w.breakAt(11).active);  // The last second belongs to the line.
+    CHECK(!w.breakAt(15).active);                             // A line is sung.
+    CHECK(w.breakAt(20).active && w.breakAt(20).length == 10 && !w.breakAt(29).active);
+    CHECK(!w.breakAt(41).active);                             // 4 s are too short.
+    CHECK(w.breakAt(60).active && isnan(w.breakAt(60).left));  // After the last line.
+
+    LyricsWindow s;  // Some lyrics start with an empty line.
+    s.add(0, ""); s.add(8, "one");
+    CHECK(s.breakAt(2).active && s.breakAt(2).left == 6 && s.breakAt(2).length == 8);
+    LyricsWindow e;
+    e.add(3, "one");
+    CHECK(!e.breakAt(0).active);  // A short intro.
+    CHECK(!e.breakAt(9).active);  // The last line stays.
+    LyricsWindow b;  // 5 s are a break, 4.9 s are not.
+    b.add(1, "one"); b.add(10, ""); b.add(15, "two"); b.add(20, ""); b.add(24.9f, "three");
+    CHECK(b.breakAt(10).active && b.breakAt(10).length == 5 && !b.breakAt(20).active);
+  }
   CHECK(wrapped("") == "|");
   CHECK(wrapped("short") == "short|");
   CHECK(wrapped("exactly 10") == "exactly 10|");

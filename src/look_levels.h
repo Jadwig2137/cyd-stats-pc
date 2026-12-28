@@ -19,10 +19,17 @@ class LevelsLook {
 
   static int bannerTop(const UiState &s) { return s.screen == Screen::Home && s.layout == Layout::Balanced ? 172 : 192; }
   static int settingHeight(const UiState &s) { return ((s.banner ? bannerTop(s) : 240) - kSettingsTop) / s.settingCount; }
+  // The spectrum of the lyrics view: where it stands and how tall a bar can get.
+  static int barsBottom(const UiState &s) { return s.banner ? s.stageSize(192, 168, 192) : s.stageSize(240, 216, 240); }
+  static int barsHeight(const UiState &s) {
+    return s.barsWithin(barsBottom(s) - kBarsTop, s.banner ? s.stageSize(20, 94, 192 - kBarsTop) : s.stageSize(66, 142, 240 - kBarsTop));
+  }
 
  private:
   static constexpr uint16_t kInk = rgb(0x14161B), kPaper = rgb(0xFFFDF7), kStone = rgb(0xECE8DC), kLine = rgb(0xCFCABB);
   static constexpr uint16_t kGrey = rgb(0x565A66), kWhite = rgb(0xFFFFFF), kYellow = rgb(0xFFD84A), kRed = rgb(0xD9230F);
+  // From the top of the large cover to the progress bar, and where bars below both may begin.
+  static constexpr int kCoverTop = 8, kProgressDrop = 116, kBarsTop = kCoverTop + kProgressDrop + 10;
 
   static uint16_t ground(const UiState &s) { return s.accent ? s.accent : rgb(0xFFC64F); }
 
@@ -108,8 +115,8 @@ class LevelsLook {
     }
     if (s.layout == Layout::Media) {
       c.rect(kRail, 0, 272, 132, ground(s));
-      track(c, s);
-      progress(c, s, 124, 8);
+      track(c, s, kCoverTop, 136);
+      progress(c, s, kCoverTop + kProgressDrop, 8);
       columns(c, s, 132, s.banner ? 192 : 240);
       return;
     }
@@ -146,19 +153,19 @@ class LevelsLook {
     if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved, 0, 32 - (uint32_t)(32 * s.coverFade));
   }
 
-  static void track(Canvas &c, const UiState &s) {
-    cover(c, s, 56, 8, false);
-    c.text(178, 10, 136, kArchivo13, kInk, s.mediaNote());
+  static void track(Canvas &c, const UiState &s, int y, int noteWidth) {
+    cover(c, s, 56, y, false);
+    c.text(178, y + 2, noteWidth, kArchivo13, kInk, s.mediaNote());
     const int drop = (int)(10 * s.titleLag);
     const uint16_t ink = arriving(kInk, ground(s), s.titleLag);
-    if (c.touches(26, 70)) {
+    if (c.touches(y + 18, 70)) {
       const WrappedText title(s.title[0] ? s.title : "Nothing playing", 138, kArchivo22, kArchivo15);
       const int step = title.font->size + 2;
-      c.text(178, (title.second[0] ? 32 : 42) + drop, 138, *title.font, ink, title.first);
-      if (title.second[0]) c.text(178, 32 + step + drop, 138, *title.font, ink, title.second);
+      c.text(178, y + (title.second[0] ? 24 : 34) + drop, 138, *title.font, ink, title.first);
+      if (title.second[0]) c.text(178, y + 24 + step + drop, 138, *title.font, ink, title.second);
     }
-    c.text(178, 86 + drop, 138, kArchivo15, ink, s.title[0] ? s.artist : "Play something");
-    c.text(178, 106 + drop, 138, kArchivo13, ink, s.album);
+    c.text(178, y + 78 + drop, 138, kArchivo15, ink, s.title[0] ? s.artist : "Play something");
+    c.text(178, y + 98 + drop, 138, kArchivo13, ink, s.album);
   }
 
   static void progress(Canvas &c, const UiState &s, int y, int height) {
@@ -170,7 +177,7 @@ class LevelsLook {
   static void media(Canvas &c, const UiState &s) {
     const uint16_t color = ground(s);
     c.rect(kRail, 0, 272, 240, color);
-    track(c, s);
+    track(c, s, kCoverTop, 136);
     progress(c, s, 128, 28);
     c.text(56, 134, 70, kArchivo15, kInk, timeText(s.position));
     c.text(242, 134, 70, kArchivo15, kInk, timeText(s.duration), Align::Right);
@@ -185,9 +192,9 @@ class LevelsLook {
     c.text(253, y + 6, 67, kArchivo15, kInk, "Lyrics", Align::Center);
   }
 
-  static void lyrics(Canvas &c, const UiState &s) {
+  // The upper part of the lyrics view.
+  static void smallTrack(Canvas &c, const UiState &s) {
     const uint16_t color = ground(s);
-    c.rect(kRail, 0, 272, 240, color);
     cover(c, s, 56, 8, true);
     const int drop = (int)(10 * s.titleLag);
     c.text(120, 11 + drop, 192, kArchivo22, arriving(kInk, color, s.titleLag), s.title[0] ? s.title : "Nothing playing");
@@ -196,13 +203,28 @@ class LevelsLook {
     const int fill = s.progress(192);
     c.rect(120 + fill, 57, 192 - fill, 7, mix(color, kWhite, 14));
     c.rect(120, 57, fill, 7, kInk);
-    if (c.touches(66, 104)) {
+  }
+
+  static void lyrics(Canvas &c, const UiState &s) {
+    const uint16_t color = ground(s);
+    const bool large = s.stage == Stage::Cover;
+    c.rect(kRail, 0, 272, 240, color);
+    if (large) {
+      const int y = s.bars ? kCoverTop : s.banner ? 34 : 58;
+      const Text time = timeText(s.position);
+      const int width = Canvas::textWidth(kArchivo13, time);
+      track(c, s, y, 126 - width);  // The time shares its row with the note.
+      c.text(312 - width, y + 2, width, kArchivo13, kInk, time);
+      progress(c, s, y + kProgressDrop, 6);
+    } else smallTrack(c, s);
+    const float lag = s.linesLag();
+    if (lag < 1 && !large && c.touches(66, 104)) {
       const WrappedText line(s.currentLine, 256, s.lyricsMessage ? kArchivo15 : kArchivo26, s.lyricsMessage ? kArchivo15 : kArchivo22);
       // The three lines stay close together, however tall the middle one is.
       const int step = line.font->size + 2, tall = line.second[0] ? 2 * step : step;
       const int previous = 120 - (tall + 36) / 2, current = previous + 18, next = current + tall + 5;
       const int lift = (int)(18 * s.lineLag);
-      const uint16_t ink = arriving(kInk, color, s.lineLag);
+      const uint16_t ink = arriving(kInk, color, lag);
       if (lift) c.clip(previous - 5, 22);
       c.text(56, previous + lift, 256, kArchivo13, ink, s.previousLine);
       if (lift) c.clip(current - 1, tall + 2);
@@ -212,11 +234,13 @@ class LevelsLook {
       c.text(56, next + lift, 256, kArchivo13, ink, s.nextLine);
       c.unclip();
     }
-    const int base = s.banner ? 192 : 240, tallest = s.banner ? 20 : 66;
-    for (int i = 0; i < 32; i++) {
+    const int bottom = barsBottom(s), tallest = barsHeight(s);
+    for (int i = 0; s.bars && i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255, x = kRail + i * 17 / 2;
-      c.rect(x, base - height, kRail + (i + 1) * 17 / 2 - x, height, kInk);
+      c.rect(x, bottom - height, kRail + (i + 1) * 17 / 2 - x, height, kInk);
     }
+    // A paler shade would hardly show on a pale cover colour, so a dot that is out keeps its outline.
+    drawDots(c, s, 184, s.bars ? bottom + 12 : s.banner ? 128 : 152, s.bars ? 12 : 18, kInk, kInk, color, 2);
   }
 
   struct Block { uint16_t fill, ink; };

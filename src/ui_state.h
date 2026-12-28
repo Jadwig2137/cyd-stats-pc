@@ -7,6 +7,7 @@
 
 #include "canvas.h"
 #include "lyrics_window.h"
+#include "music_stage.h"
 #include "plugin_page.h"
 
 enum class Look : uint8_t { BigType, Gauges, Levels };       // The order is saved on the device.
@@ -57,6 +58,9 @@ struct UiState {
   bool lyricsView = false, lyricsMessage = false;
   const char *previousLine = "", *currentLine = "", *nextLine = "";
   uint8_t spectrum[32] = {};  // 0..255
+  bool bars = false;          // The spectrum can be shown: it needs USB and no reduced motion.
+  Stage stage = Stage::None;
+  uint8_t dots = 0;           // As in StageView.
 
   const PluginPage *page = nullptr;     // Null = no page, pluginMessage says why.
   const char *pluginMessage = "";
@@ -70,6 +74,8 @@ struct UiState {
   float vramLag = 0, screenLag = 0, sectionLag = 0, partLag = 0, rowLag[PluginPage::kMaxRows] = {};
   float empty = 0;      // 1 = bars and rings are still empty.
   float titleLag = 0, lineLag = 0, bannerLag = 0;  // 1 = just changed.
+  float stageLag = 0;   // 1 = still looks like fromStage.
+  Stage fromStage = Stage::None;
   float coverFade = 0;  // 1 = the cover is still invisible.
   float press = 0;      // 1 = pressedButton (0..2) was touched just now.
   uint8_t pressedButton = 0;
@@ -98,6 +104,19 @@ struct UiState {
     return distance >= 1 ? 0 : (uint32_t)(32 * (1 - distance));
   }
   uint32_t pressOf(int button) const { return button == pressedButton ? (uint32_t)(press * 32) : 0; }
+  // A value that depends on the stage, on its way from the stage before.
+  float stageMix(float none, float pause, float cover) const {
+    const float values[] = {none, pause, cover};
+    const float to = values[(int)stage], from = values[(int)fromStage];
+    return to + (from - to) * stageLag;
+  }
+  int stageSize(int none, int pause, int cover) const { return (int)lroundf(stageMix(none, pause, cover)); }
+  // Bars that shrink below a large cover keep to the room there from the start.
+  int barsWithin(int room, int height) const { return stage == Stage::Cover && height > room ? room : height; }
+  // How much of the three lyric lines the stage has taken away. 1 = they are gone.
+  float linesGone() const { return stageMix(0, 1, 1); }
+  // The lag for their colour, also while a new line moves in.
+  float linesLag() const { return fmaxf(lineLag, linesGone()); }
 };
 
 // Short texts for one drawing call.
@@ -226,6 +245,16 @@ inline void drawChart(Canvas &c, const PluginRow &row, int x, int y, int width, 
     const float step = (float)(width - 1) / (row.sampleCount - 1);
     c.line(x + step * (i - 1), y + (height - 1) * (100 - row.sample(i - 1)) / 100.0f,
            x + step * i, y + (height - 1) * (100 - row.sample(i)) / 100.0f, color);
+  }
+}
+
+// The time left in a break, centred on (x, y). The right dot goes out first. A dot
+// that is out has the colour out. With a ring it is an outline of that thickness.
+inline void drawDots(Canvas &c, const UiState &s, int x, int y, int size, uint16_t lit, uint16_t out, uint16_t ground, int ring = 0) {
+  for (int i = 0; s.dots && i < 3; i++) {
+    const int left = x + (i - 1) * 2 * size - size / 2, top = y - size / 2, inner = size - 2 * ring;
+    c.roundRect(left, top, size, size, size / 2, arriving(i < s.dots ? lit : out, ground, s.stageLag));
+    if (ring && i >= s.dots) c.roundRect(left + ring, top + ring, inner, inner, inner / 2, ground);
   }
 }
 
