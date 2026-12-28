@@ -24,6 +24,8 @@ struct FakeBoard : Board {
   uint32_t now = 1000;
   int hour = 14, minute = 32, second = 20, weekday = 1, day = 28, month = 12;
   bool timeKnown = true;
+  bool timeComes = false;  // It arrives in the middle of every paint: unknown when a paint first asks, then known.
+  bool asked = true;
   Panel panel = Panel(320 * 240, 0xF81F);
   std::string log;  // "p" for each paint, "+" and "-" for the light, in order.
   std::string command;
@@ -37,7 +39,9 @@ struct FakeBoard : Board {
 
   uint32_t millis() override { return now; }
   bool localTime(LocalTime &out) override {
-    if (!timeKnown) return false;
+    const bool first = !asked;
+    asked = true;
+    if (!timeKnown || (timeComes && first)) return false;
     out = {hour, minute, second, weekday, day, month};
     return true;
   }
@@ -68,6 +72,7 @@ struct FakeBoard : Board {
     strcpy(out.connection, "192.168.1.20, -58 dBm");
     strcpy(out.memory, "214 KB, OTA off");
     now += textsMs;
+    asked = false;
   }
   void painted() override { polls++; }
   int paints() const { return (int)paintedAt.size(); }
@@ -1523,6 +1528,123 @@ static void tapOnTheClock(uint32_t start = 1000) {
   CHECK(clockThere(r));
 }
 
+// Every tap on a page counts while the PC is locked, not only those after a tap on the clock.
+static void tapsWhileLocked(uint32_t start = 1000) {
+  const auto playing = [](Rig &r, Look look, bool lyricsView) {
+    r.setLook(look);
+    r.d.setLyricsView(lyricsView);
+    r.playMusic();
+    r.run(1500);
+    CHECK(r.d.currentPage == 2);
+  };
+  const auto clockAfter = [](Rig &r, uint32_t tapped, uint8_t page) {
+    until(r, tapped, 29900);
+    CHECK(!clockThere(r) && r.d.currentPage == page);
+    until(r, tapped, 30200);
+    CHECK(clockThere(r) && r.d.currentPage == page);
+  };
+  for (Look look : looks) {
+    {  // A tab on the lyrics shows its page.
+      Rig r(start);
+      playing(r, look, true);
+      setLocked(r, true);
+      r.run(40000);
+      const uint32_t tapped = r.board.now;
+      r.tapTab(0);
+      CHECK(!clockThere(r) && r.d.currentPage == 0 && r.d.ui.screen == Screen::Home);
+      clockAfter(r, tapped, 0);
+    }
+    {  // A playback button too, so the music is off for 10 s before the 30 s are over.
+      Rig r(start);
+      playing(r, look, false);
+      setLocked(r, true);
+      const uint32_t tapped = r.board.now;
+      r.tap(look == Look::Levels ? 150 : 160, 175);
+      CHECK(r.board.command == "play_pause");
+      r.packet.media.state = "paused";
+      r.send();
+      until(r, tapped, 10300);
+      CHECK(!clockThere(r) && r.d.currentPage == 0);
+      clockAfter(r, tapped, 0);
+    }
+    {  // One from before the lock does not.
+      Rig r(start);
+      playing(r, look, false);
+      r.tap(look == Look::Levels ? 150 : 160, 175);
+      setLocked(r, true);
+      r.packet.media.state = "paused";
+      r.send();
+      const uint32_t paused = r.board.now;
+      until(r, paused, 10200);
+      CHECK(clockThere(r) && r.d.currentPage == 0);
+    }
+    {  // A banner on a page is a part of it. One over the clock is not, so the clock stays.
+      Rig r(start);
+      r.setLook(look);
+      setLocked(r, true);
+      CHECK(r.plugin(alertBody(1, "needs_you", true)));
+      r.run(100);
+      r.tap(200, 222);
+      CHECK(clockThere(r) && !r.d.ui.banner);
+      r.tap(160, 100);
+      CHECK(r.plugin(alertBody(2, "needs_you", true)));
+      r.run(20000);
+      const uint32_t tapped = r.board.now;
+      r.tap(200, 222);
+      CHECK(!clockThere(r) && !r.d.alertBanner.active(r.d.plugins.snapshot().alert));
+      clockAfter(r, tapped, 0);
+    }
+  }
+}
+
+// The clock is painted when a second begins and when a packet comes, not a third time.
+static void clockPaintsOnlyWhatIsNew() {
+  Rig r;
+  r.d.config.animations = false;
+  setLocked(r, true);
+  r.connected = false;
+  r.send();
+  r.run(200);
+  const int before = r.board.paints();
+  for (int i = 0; i < 4; i++) {
+    r.board.second++;
+    r.run(1000);
+    CHECK(clockThere(r) && r.d.ui.second == r.board.second);
+  }
+  CHECK(r.board.paints() == before + 4);
+  // Under a page every second counts again, from the first one on.
+  r.connected = true;
+  setLocked(r, false);
+  r.connected = false;
+  CHECK(!clockThere(r));
+  for (int i = 0; i < 4; i++) {
+    const int paints = r.board.paints();
+    r.run(1100);
+    CHECK(r.board.paints() > paints);
+  }
+}
+
+// A paint asks once whether the clock is there. Otherwise the time that arrives meanwhile takes the stage off the lyrics.
+static void oneDecisionPerPaint() {
+  Rig r;
+  r.d.config.followMusic = false;
+  r.playMusic();
+  r.packet.media.follows = false;
+  openLyrics(r);
+  r.run(12000);
+  CHECK(r.d.ui.stage == Stage::Cover);
+  r.board.timeKnown = false;
+  setLocked(r, true);
+  CHECK(!clockThere(r) && r.d.ui.stage == Stage::Cover);
+  r.board.timeKnown = r.board.timeComes = true;
+  const uint32_t passes = r.d.scheduler.renderPasses;
+  while (r.d.scheduler.renderPasses == passes) r.pass();
+  CHECK(!r.d.ui.lockClock && r.d.ui.stage == Stage::Cover);
+  r.board.timeComes = false;
+  r.run(100);
+  CHECK(clockThere(r) && r.d.ui.stage == Stage::None);
+}
+
 // Tapping the clock shortly before millis() overflows.
 static void tapNearOverflow() {
   for (uint32_t before : {1u, 5000u, 29995u, 30000u}) {
@@ -1566,7 +1688,9 @@ static void noSpectrumUnderTheClock() {
     CHECK(clockThere(r) && r.d.scheduler.maxSpectrumRenderMs == spectra);
     // When the clock goes, no pass may leave half of it behind. Right after a paint the spectrum comes first.
     const uint32_t painted = r.d.scheduler.renderPasses;
+    r.board.second++;
     while (r.d.scheduler.renderPasses == painted) r.pass();
+    CHECK(clockThere(r));
     r.packet.locked = false;
     r.send();
     for (int i = 0; i < 20 && r.d.ui.lockClock; i++) playSound(r, 5);
@@ -1580,6 +1704,7 @@ static void overflow() {
   darkAndWake(kNearOverflow);
   followsMusic(kNearOverflow);
   tapOnTheClock(kNearOverflow);
+  tapsWhileLocked(kNearOverflow);
   tapNearOverflow();
 }
 
@@ -1617,6 +1742,9 @@ int main() {
   clockAndMusic();
   alertOverTheClock();
   tapOnTheClock();
+  tapsWhileLocked();
+  clockPaintsOnlyWhatIsNew();
+  oneDecisionPerPaint();
   noSpectrumUnderTheClock();
   overflow();
   puts("display_test passed");

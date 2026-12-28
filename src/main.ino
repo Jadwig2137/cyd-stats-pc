@@ -140,12 +140,15 @@ Display display(board, configuredStaleAfterMs());
 std::string plainText(const String &value) { return std::string(value.c_str(), value.length()); }
 
 bool CydBoard::localTime(LocalTime &out) {
+  if (!timeSynced) return false;
+  // Like getLocalTime(), but without waiting: this runs several times per pass. Its limit cannot be 0, because
+  // then it does not even look when a millisecond ends inside it, and a sleeping display would flash.
+  const time_t now = time(nullptr);
   struct tm info;
-  if (timeSynced && getLocalTime(&info)) {
-    out = {info.tm_hour, info.tm_min, info.tm_sec, info.tm_wday, info.tm_mday, info.tm_mon + 1};
-    return true;
-  }
-  return false;
+  localtime_r(&now, &info);
+  if (info.tm_year <= 2016 - 1900) return false;  // Not a real time.
+  out = {info.tm_hour, info.tm_min, info.tm_sec, info.tm_wday, info.tm_mday, info.tm_mon + 1};
+  return true;
 }
 
 void writeBacklightPWM(int value) { ledcWrite(TFT_BRIGHT_CHANNEL, constrain(value, 0, 255)); }

@@ -385,6 +385,33 @@ static void checkClock() {
       CHECK(panel == whole(at("14:33", 0, banner)));
     }
 
+    // The line and the ring are as full as the minute.
+    for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) for (int second : {0, 15, 30, 59}) {
+      if (look == Look::Levels) continue;
+      panel = whole(at("14:32", second, banner));
+      if (look == Look::BigType) {
+        for (int x = 0; x < 320; x++) CHECK(panel[140 * 320 + x] == (x < 24 || x >= 296 ? 0 : x < 24 + 272 * second / 60 ? rgb(0xFFFFFF) : rgb(0x3A3A3A)));
+        continue;
+      }
+      // The middle of each second on the ring. Its round ends reach a little into the seconds next to them.
+      for (int i = 0; i < 60; i++) {
+        if (second && (i == second || i == 59)) continue;
+        const float angle = (6 * i + 3) * 0.01745329252f, radius = banner ? 96 : 112;
+        const int x = (int)(160 + radius * sinf(angle)), y = (int)((banner ? 100 : 120) - radius * cosf(angle));
+        CHECK(panel[y * 320 + x] == (i < second ? rgb(0x7FE3B4) : rgb(0x2A514A)));
+      }
+    }
+
+    // The unit of the temperature is there too. Levels has no room for it.
+    for (bool fahrenheit : {false, true}) {
+      UiState warm = s;
+      warm.fahrenheit = fahrenheit;
+      const std::string degrees = std::string("21.4 \xC2\xB0") + (fahrenheit ? "F" : "C"), all = degrees + "  Partly cloudy";
+      const int width = Canvas::textWidth(kRubik17, degrees.c_str());
+      if (look == Look::Gauges) CHECK(shows(whole(warm), degrees.c_str(), kRubik17, 160 - (width + 26) / 2 + 26 + width, 55, rgb(0xFBF3DF), rgb(0x0F2421)));
+      if (look == Look::BigType) CHECK(shows(whole(warm), all.c_str(), kBarlow17, 50 + Canvas::textWidth(kBarlow17, all.c_str()), 181, rgb(0xA3A3A3), 0));
+    }
+
     // The longest names stand there uncut.
     panel = whole(s);
     if (look == Look::BigType) {

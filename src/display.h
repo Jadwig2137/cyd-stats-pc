@@ -27,7 +27,7 @@
 
 static const char *const FIRMWARE_VERSION = "5.3.0";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
-static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // Without a tap on the page that a tap on the clock has opened.
+static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // After the last tap while the PC is locked.
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
 
 struct BoardTexts { char wifi[48], usb[32], connection[48], memory[32]; };
@@ -158,8 +158,8 @@ class Display {
       return;
     }
     const TouchAction action = touchAction(ui, x, y);  // Judged by what the user sees.
-    if (action.kind == TouchKind::Clock) clockAway = pcLocked;
-    if (clockAway) clockAwayAt = millis();
+    // Every tap puts the clock of a locked PC away, except one that hides the banner over it.
+    if (pcLocked && !(ui.lockClock && action.kind == TouchKind::Banner)) { clockAway = true; clockAwayAt = millis(); }
     switch (action.kind) {
       case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;
       case TouchKind::Banner: alertBanner.tap(); redrawNow(); break;
@@ -176,10 +176,12 @@ class Display {
 
   void step() {
     const uint32_t now = millis();
+    if (clockAway && now - clockAwayAt >= CLOCK_BACK_AFTER_MS) clockAway = false;
     bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
     // The clock, the track position, the age of old data and the Wi-Fi state all change by the second.
-    if (now - lastTick >= 1000) { lastTick = now; scheduler.request(); }
-    // The clock of a locked PC comes and goes at its moment and shows each second when it begins.
+    // The clock of a locked PC has a tick of its own below.
+    if (now - lastTick >= 1000) { lastTick = now; if (!ui.lockClock) scheduler.request(); }
+    // It comes and goes at its moment and shows each second when it begins.
     LocalTime time;
     const bool clock = clockDue() && board.localTime(time);
     if (clock != ui.lockClock || (clock && time.second != ui.second)) scheduler.request();
@@ -299,15 +301,15 @@ class Display {
   // Everything that the clock of a locked PC needs, except the time.
   bool clockDue() const {
     if (!pcLocked || stale()) return false;
-    if (musicFollow.on() && currentPage == 2) return false;
-    return !clockAway || millis() - clockAwayAt >= CLOCK_BACK_AFTER_MS;
+    return !clockAway && !(musicFollow.on() && currentPage == 2);
   }
 
   static std::string clockText(int hour, int minute) {
     return (hour < 10 ? "0" : "") + std::to_string(hour) + ":" + (minute < 10 ? "0" : "") + std::to_string(minute);
   }
 
-  // Reads the time once, so that no part of the clock is a moment ahead of another.
+  // Reads the time once, so that no part of the clock is a moment ahead of another. ui.lockClock is the
+  // decision for the whole paint.
   void fillClock() {
     static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
     static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
@@ -320,7 +322,6 @@ class Display {
     strlcpy(ui.clock, clockText(time.hour, time.minute).c_str(), sizeof(ui.clock));
     ui.lockClock = clockDue();
     if (!ui.lockClock) return;
-    clockAway = false;  // The tap has done its work, and its time must not count again after an overflow of millis().
     ui.second = (uint8_t)time.second;
     strlcpy(ui.weekday, days[time.weekday], sizeof(ui.weekday));
     strlcpy(ui.date, (std::to_string(time.day) + " " + months[time.month - 1]).c_str(), sizeof(ui.date));
@@ -351,7 +352,8 @@ class Display {
   }
 
   bool pageHasBanner() { return ui.lockClock || currentPage != 1; }
-  bool lyricsViewActive() { return currentPage == 2 && lyricsView && !clockShown(); }
+  bool lyricsViewOpen() { return currentPage == 2 && lyricsView; }  // Perhaps under the clock.
+  bool lyricsViewActive() { return lyricsViewOpen() && !clockShown(); }
 
   bool artworkReady() { return coverReady && media.artworkId.length() && media.artworkId == coverId; }
 
@@ -470,7 +472,7 @@ class Display {
     ui.romaji = media.romaji;
     if (isLive && !config.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
     ui.bars = mediaOverUsb && !config.reducedMotion;
-    if (lyricsViewActive()) {
+    if (lyricsViewOpen() && !ui.lockClock) {
       const StageView view = currentStage();
       ui.stage = view.stage; ui.dots = view.dots;
     }
@@ -574,8 +576,8 @@ class Display {
   SpectrumBars spectrum;
   MusicFollow musicFollow;
   bool pcLocked = false;       // Said by the last message.
-  bool clockAway = false;      // A tap has put the clock away, and
-  uint32_t clockAwayAt = 0;    // this was the last tap since then.
+  bool clockAway = false;      // A tap keeps the clock away, and
+  uint32_t clockAwayAt = 0;    // this was the last one.
   bool pluginSessionValid = false;
   bool coverReady = false;
   uint32_t coverVersion = 0;

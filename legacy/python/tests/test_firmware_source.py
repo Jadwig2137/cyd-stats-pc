@@ -37,8 +37,13 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (display.backlightOff) return;", self.function("void updateBacklight(bool force = false)"))
         self.assertIn("if (on) updateBacklight(true); else writeBacklightPWM(0);", self.function("void CydBoard::light(bool on)"))
         self.assertIn("void CydBoard::brightnessChanged() { updateBacklight(true); }", self.source)
-        # getLocalTime() waits up to 5 s while no time is set.
-        self.assertIn("if (timeSynced && getLocalTime(&info))", self.function("bool CydBoard::localTime(LocalTime &out)"))
+        # Asked several times per pass, so it may neither wait for a time nor miss one: getLocalTime() waits
+        # up to 5 s by default, and with a limit of 0 it fails whenever a millisecond ends inside it.
+        local_time = self.function("bool CydBoard::localTime(LocalTime &out)")
+        self.assertIn("if (!timeSynced) return false;", local_time)
+        self.assertIn("if (info.tm_year <= 2016 - 1900) return false;", local_time)
+        self.assertEqual(self.source.count("getLocalTime(&info"), 1)
+        self.assertIn("if (getLocalTime(&info, 20)) timeSynced = true;", self.source)
         # Asked on every paint, so the signal strength is read only where it is shown.
         texts = self.function("void CydBoard::texts(BoardTexts &out)")
         only = texts.index("if (display.currentPage != 3 || display.settingsSection != 2) return;")
