@@ -892,6 +892,59 @@ static void spectrumPace() {
     const int before = r.board.paints();
     playSound(r, 800);
     CHECK(r.board.paints() == before);
+    r.d.scheduler.request();
+    playSound(r, 100);
+    CHECK(r.board.paints() > before);
+    for (uint8_t level : r.d.ui.spectrum) CHECK(!overUsb || level == 0);  // Reduced motion hides the levels too.
+  }
+
+  {  // Reduced motion ends the steps at once, not only with the repaint that removes the bars.
+    Rig r;
+    openSpectrum(r);
+    r.d.scheduler.request();
+    const uint32_t passes = r.d.scheduler.renderPasses;
+    while (r.d.scheduler.renderPasses == passes) playSound(r, 5);
+    DisplayConfig next = r.d.config;
+    next.reducedMotion = true;
+    r.d.configure(next);
+    CHECK(r.d.ui.bars);
+    const int paints = r.board.paints();
+    playSound(r, 60);
+    CHECK(r.board.paints() == paints && r.d.ui.bars);
+    playSound(r, 40);
+    CHECK(r.board.paints() == paints + 1 && !r.d.ui.bars);
+  }
+
+  {  // Sound paints nothing in the dark.
+    Rig r;
+    openSpectrum(r);
+    r.connected = true;
+    r.d.config.sleepEnabled = true;
+    r.setClock(23, 30);
+    CHECK(r.dark() && r.d.currentPage == 2 && r.d.ui.bars);
+    const std::string log = r.board.log;
+    r.board.firstRow = 240;
+    playSound(r, 2000);
+    CHECK(r.dark() && !r.d.stale() && r.board.log == log && r.board.firstRow == 240);
+  }
+
+  {  // While a new line moves, every paint is a whole one.
+    Rig r;
+    openSpectrum(r);
+    r.lines = {{0, "One"}, {11, "Two"}};
+    r.send();
+    const uint32_t start = r.board.now;
+    int moving = 0;
+    while (r.board.now - start < 1800) {
+      const bool before = r.d.ui.lineLag > 0;
+      const int paints = r.board.paints();
+      const uint32_t passes = r.d.scheduler.renderPasses;
+      playSound(r, 5);
+      if (!before || !(r.d.ui.lineLag > 0)) continue;
+      CHECK(r.board.paints() - paints == (int)(r.d.scheduler.renderPasses - passes));
+      moving += r.board.paints() - paints;
+    }
+    CHECK(moving >= 5 && !strcmp(r.d.ui.currentLine, "Two") && r.d.ui.lineLag == 0);
   }
 
   {  // Levels without readings from the PC are not shown.

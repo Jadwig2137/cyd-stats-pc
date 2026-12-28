@@ -33,6 +33,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertEqual(sorted(steps, key=loop.index), steps)
 
     def test_the_board_does_what_the_display_asks(self):
+        self.assertIn("Display display(board, configuredStaleAfterMs());", self.source)
         self.assertIn("if (display.backlightOff) return;", self.function("void updateBacklight(bool force = false)"))
         self.assertIn("if (on) updateBacklight(true); else writeBacklightPWM(0);", self.function("void CydBoard::light(bool on)"))
         self.assertIn("void CydBoard::brightnessChanged() { updateBacklight(true); }", self.source)
@@ -56,8 +57,8 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("extra_scripts = pre:tools/trim_ir_library.py", self.platformio_source)
 
     def test_top_processes_dropped_from_telemetry_struct_and_parser(self):
-        self.assertNotIn("topProcesses", self.source)
-        self.assertNotIn('system["top_processes"]', self.source)
+        self.assertNotIn("topProcesses", self.source + self.display)
+        self.assertNotIn('system["top_processes"]', self.source + self.display)
 
     def test_http_server_state_cannot_skip_late_wifi_startup(self):
         self.assertIn("bool serverStarted = false;", self.source)
@@ -105,7 +106,7 @@ class FirmwareSourceTests(unittest.TestCase):
 
     def test_plugins_replaced_trends(self):
         for token in ("HISTORY_SIZE", "trendGroup", '"TREND WINDOW"', "drawTrends", "extended_trends"):
-            self.assertNotIn(token, self.source)
+            self.assertNotIn(token, self.source + self.display)
 
     def test_plugin_session_and_sync_follow_accepted_telemetry(self):
         apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
@@ -240,8 +241,8 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("touchAction(ui, x, y)", self.method("void touch(int x, int y)"))
 
     def test_device_prompts_point_to_primary_client(self):
-        self.assertNotIn("send_stats.exe", self.source)
-        self.assertNotIn("pc_app", self.source)
+        self.assertNotIn("send_stats.exe", self.source + self.display)
+        self.assertNotIn("pc_app", self.source + self.display)
 
     def test_led_ir_endpoint_and_commands_registered(self):
         self.assertIn('server.on("/ir/led", HTTP_GET, handleLedIr);', self.source)
