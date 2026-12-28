@@ -24,6 +24,8 @@
 #include "plugin_http.h"
 #include "spectrum_bars.h"
 #include "music_follow.h"
+#include "lyric_pictures.h"
+#include "lyric_http.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -75,7 +77,7 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "5.2.0";
+static const char *FIRMWARE_VERSION = "5.3.0";
 static const int PROTOCOL_VERSION = 2;
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_JPEG_BYTES = 24 * 1024;
@@ -84,7 +86,7 @@ static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics 
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
 static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
-enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12, SERIAL_PLUGIN = 13 };
+enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12, SERIAL_PLUGIN = 13, SERIAL_LYRIC = 14 };
 
 WebServer server(80);
 TFT_eSPI tft;
@@ -132,6 +134,7 @@ struct Telemetry {
 struct Media {
   String title, artist, album, source, state, artworkId;
   bool playing = false, follows = false;  // follows: this source counts as music.
+  bool romaji = true;  // Shown under a line in Japanese script.
   float duration = NAN;
   uint16_t accent = 0;  // RGB565 taken from the cover, 0 = none.
   unsigned long receivedAt = 0;
@@ -142,6 +145,8 @@ enum LyricsState : uint8_t { LYRICS_OFF, LYRICS_NONE, LYRICS_READY };
 LyricsState lyricsState = LYRICS_OFF;
 unsigned long trackChangedAt = 0;
 LyricsWindow lyrics;
+LyricPictures lyricPictures;
+LyricUpload lyricUpload;
 bool lyricsView = false;          // Chosen by touch and kept on the device only.
 SpectrumBars spectrum;
 MusicFollow musicFollow;
@@ -435,6 +440,12 @@ void fillSettings() {
   }
 }
 
+// Pictures belong to a look. After a change the lines are romaji until the PC has sent new ones.
+void matchPictures() {
+  static_assert((int)Look::BigType == 0 && (int)Look::Gauges == 1 && (int)Look::Levels == 2, "lyric_pictures.h numbers the looks");
+  lyricPictures.use((uint8_t)displayConfig.look + 1);
+}
+
 // Collects everything the screen shows. The looks read nothing else.
 void updateUi() {
   ui = UiState();
@@ -465,6 +476,11 @@ void updateUi() {
   const LyricsSelection lines = lyrics.select(ui.position);
   ui.previousLine = lyrics.text(lines.previous); ui.nextLine = lyrics.text(lines.next);
   ui.currentLine = ui.lyricsMessage ? lyricsMessage() : lyrics.text(lines.current);
+  matchPictures();
+  ui.previousPicture = lyricPictures.find(lyrics.id(lines.previous), LyricPictures::kNeighbour);
+  ui.currentPicture = lyricPictures.find(lyrics.id(lines.current), LyricPictures::kCurrent);
+  ui.nextPicture = lyricPictures.find(lyrics.id(lines.next), LyricPictures::kNeighbour);
+  ui.romaji = media.romaji;
   if (isLive && !displayConfig.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
   ui.bars = mediaOverUsb && !displayConfig.reducedMotion;
   if (lyricsViewActive()) {
@@ -646,7 +662,7 @@ void applyLyrics(JsonVariantConst incoming) {
   lyrics.clear();
   if (!incoming.is<JsonArrayConst>()) { lyricsState = LYRICS_OFF; return; }
   for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
-    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>());
+    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>(), line["id"] | (uint32_t)0);
   }
   lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;
   // A restarted app searches again for the same track.
@@ -678,6 +694,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   playback.receive(jsonFloat(incomingMedia["position_s"]), media.playing, trackChanged || wasStale, media.receivedAt);
   media.accent = incomingMedia["accent"] | (uint16_t)0;
   media.follows = incomingMedia["follow"] | false;
+  media.romaji = incomingMedia["romaji"] | true;
   applyLyrics(incomingMedia["lyrics"]);
   JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
@@ -690,12 +707,41 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   return true;
 }
 
+// Every answer to telemetry says what the display is missing. start is an open JSON object.
+String telemetryReply(const String &start) {
+  matchPictures();
+  lyricPictures.want(lyrics, lyrics.select(liveMediaPosition()).current);
+  char order[LyricPictures::kMaxOrder];
+  String reply = start;
+  if (plugins.syncNeeded()) reply += ",\"plugin_sync\":true";
+  if (lyricPictures.order(order, sizeof(order))) { reply += ","; reply += order; }
+  return reply + "}";
+}
+
+bool receiveLyric(const uint8_t *data, size_t length) {
+  if (!lyricPictures.receive(data, length)) return false;
+  renderScheduler.request();
+  return true;
+}
+
 void handleTelemetry() {
   if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
   if (error || !applyTelemetry(doc, server.client().remoteIP().toString(), false)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
-  server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() +
-              (plugins.syncNeeded() ? ",\"plugin_sync\":true}" : "}"));
+  server.send(200, "application/json", telemetryReply(String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion()));
+}
+
+void handleLyricRaw() {
+  lyricUpload.take(server.raw(), hasBearerToken(configuredTelemetryToken()), RAW_START, RAW_WRITE);
+}
+
+void handleLyric() {
+  const bool authorized = hasBearerToken(configuredTelemetryToken());
+  const bool stored = authorized && lyricUpload.data() && receiveLyric(lyricUpload.data(), lyricUpload.length());
+  lyricUpload.clear();
+  if (!authorized) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
+  else if (stored) server.send(200, "application/json", "{\"status\":\"ok\"}");
+  else server.send(400, "application/json", "{\"error\":\"invalid lyric\"}");
 }
 
 void handlePlugin() {
@@ -887,8 +933,12 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   if (type == SERIAL_TELEMETRY) {
     DynamicJsonDocument doc(12288);
     if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry");
-    else if (plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true,\"plugin_sync\":true}");
-    else sendSerialAck(sequence);
+    else sendSerialText(SERIAL_ACK, sequence, telemetryReply("{\"ok\":true"));
+    return;
+  }
+  if (type == SERIAL_LYRIC) {
+    if (receiveLyric(payload, length)) sendSerialAck(sequence);
+    else sendSerialNack(sequence, "invalid lyric");
     return;
   }
   if (type == SERIAL_PLUGIN) {
@@ -1060,7 +1110,7 @@ void setupServer() {
     static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type", "Content-Length"}; server.collectHeaders(headers, 4);
     server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
     server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
-    server.on("/api/v2/plugin", HTTP_POST, handlePlugin);
+    server.on("/api/v2/plugin", HTTP_POST, handlePlugin); server.on("/api/v2/media/lyric", HTTP_POST, handleLyric, handleLyricRaw);
     server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
     server.on("/ir/led", HTTP_GET, handleLedIr); server.on("/ir/led", HTTP_POST, handleLedIr);
     server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;
