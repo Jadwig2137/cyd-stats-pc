@@ -166,6 +166,16 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border: 0; bo
   font: inherit;
 }
 
+/* The end of the page, and the page with the licences */
+
+footer { margin-top: 10px; font-size: 14px; }
+footer a { color: var(--quiet); }
+
+.licences h2 { margin-top: 22px; }
+.licences ul { margin: 0; padding: 0; list-style: none; }
+.licences li { padding: 5px 0; }
+.licences p { margin-top: 22px; max-width: 60ch; color: var(--quiet); }
+
 /* Without the display. emulator.js hides this when it starts. Until then nothing is shown for a
    while, so that the message does not flash on each visit. */
 

@@ -592,6 +592,21 @@ static void scenesEndTheSleep() {
   CHECK(!off.e.dark());
 }
 
+// The alert of Agent keeps the display lit although it should sleep at 14:32. The next scene has no
+// alert and starts at 14:32 again.
+static void scenesStartAwake() {
+  for (Scene scene : scenes) {
+    Page page("scene=agent&sleep=1&sleep-from=14:00&sleep-to=15:00");
+    page.run(500);
+    CHECK(page.d().config.sleepEnabled && !page.e.dark());
+    page.e.start(scene);
+    CHECK(!page.e.dark());
+    page.run(500);
+    CHECK(!page.e.dark() && page.d().config.sleepStart == "14:00");
+    CHECK(page.d().config.sleepEnabled == (scene == Scene::Agent));  // Its alert is enough.
+  }
+}
+
 // The first picture is there before any time has passed, also in a new scene.
 static void panelIsPainted() {
   Page page(Scene::Desktop);
@@ -658,6 +673,7 @@ int main(int count, char **arguments) {
   brightness();
   musicShowsItselfWithoutFollowing();
   scenesEndTheSleep();
+  scenesStartAwake();
   panelIsPainted();
   if (count > 1) savePictures(arguments[1]);
   puts("emulator_test passed");

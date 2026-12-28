@@ -43,11 +43,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          mkdir -p build/site/fonts
+          mkdir -p build/site/licenses
           em++ -std=c++17 -O2 -Wall -Werror -fno-exceptions -Isrc emulator/emulator.cpp -o build/site/display.mjs --no-entry \
             -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web,node -sFILESYSTEM=0 -sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU8
-          cp emulator/index.html emulator/emulator.css emulator/emulator.js emulator/icon.svg docs/looks.png build/site/
-          cp assets/fonts/*OFL.txt build/site/fonts/
+          cp emulator/index.html emulator/licences.html emulator/emulator.css emulator/emulator.js emulator/icon.svg docs/looks.png build/site/
+          cp assets/fonts/BarlowCondensed-OFL.txt assets/fonts/Rubik-OFL.txt assets/fonts/Archivo-OFL.txt build/site/licenses/
+          cp assets/fonts/OFL.txt build/site/licenses/RobotoCondensed-OFL.txt
+          cp "$EMSDK/upstream/emscripten/LICENSE" build/site/licenses/Emscripten-LICENSE.txt
+          cp "$EMSDK/upstream/emscripten/system/lib/libc/musl/COPYRIGHT" build/site/licenses/musl-COPYRIGHT.txt
+          for file in $(grep -o 'licenses/[^"]*' emulator/licences.html); do test -s "build/site/$file"; done
           node emulator/check.mjs
       - uses: actions/upload-artifact@v7
         with:

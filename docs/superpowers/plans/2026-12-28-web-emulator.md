@@ -388,11 +388,11 @@ class Emulator : public Board {
 ```yaml
 - uses: actions/checkout@v4
 - run: |
-    mkdir -p build/site/fonts
+    mkdir -p build/site/licenses
     em++ -std=c++17 -O2 -Wall -Werror -fno-exceptions -Isrc emulator/emulator.cpp -o build/site/display.mjs --no-entry \
       -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web,node -sFILESYSTEM=0 -sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU8
     cp emulator/index.html emulator/emulator.js docs/looks.png build/site/
-    cp assets/fonts/*OFL.txt build/site/fonts/
+    cp assets/fonts/*OFL.txt build/site/licenses/  # Later also Emscripten and musl, see ci.yml.
     node emulator/check.mjs
 - uses: actions/upload-artifact@v7
   with: { name: emulator, path: build/site }

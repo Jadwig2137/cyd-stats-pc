@@ -41,9 +41,9 @@ It has failed if the page shows something the display would not do, if the displ
 - The page opens on **Music**, because the lyrics are what the display is watched for most.
 - Pixels stay sharp. On a computer the display is enlarged in whole steps.
 - A click or a finger counts once, also when it is held. A click counts when it goes down, as on the board. A finger counts when it is lifted, because it may only want to scroll the page. (Changed after the first review: every scroll that began on the display was a tap.)
-- When the display is dark, a line below it says `The display is off. Click it to wake it.`
+- When the display is dark, a line below it says `The display is off. Click it to wake it.` When its sleep schedule keeps it dark, a click does not help, and the line says `The display sleeps on its schedule. Choose a scene to wake it.`
 - The page texts are English, like the app. Only the display itself needs a pointer; scenes, looks, sliders and the link button also work with the keyboard.
-- If the browser cannot run the page, a short message and the picture `docs/looks.png` appear instead.
+- If the page cannot start, `The display could not start. Reload the page or try a newer browser.` and the picture `docs/looks.png` appear instead.
 
 ### Scenes
 
@@ -58,7 +58,7 @@ It has failed if the page shows something the display would not do, if the displ
 
 - Scenes are alive: a new set of readings arrives every second and varies a little, and the spectrum moves with a made-up rhythm.
 - Every scene has something on the Plugins page.
-- Choosing a scene starts it from its beginning. The look and the display's own settings stay.
+- Choosing a scene starts it from its beginning. The look and the display's own settings stay. One exception: a sleep schedule that would keep the display dark is switched off, because nothing else on the page could wake it.
 - There are two songs. The second has no lyrics and shows the large cover. The songs follow each other, and the playback buttons work.
 - Song, artist, cover and lyrics are written for the page. No real names, no real lyrics.
 - The clock starts at 14:32 and runs on. The visitor's own time is not used, so a link shows everyone the same.
@@ -148,7 +148,7 @@ Nothing for other lyric movements is built now. It fits in later like this: a mo
 - Only the publishing job gets the right to publish.
 - The address will be `https://jadwig2137.github.io/cyd-stats-pc/`.
 - Pages has to be switched on once in the repository, with GitHub Actions as the source. **This, every push and flashing the board each need the user's go-ahead.**
-- The licence texts of the three display fonts and Roboto Condensed are published with the page, because it contains their letters.
+- The licence texts of the three display fonts and Roboto Condensed are published with the page, because it contains their letters. Those of Emscripten and musl are too, because it contains their code. A link at the bottom of the page leads to all of them.
 
 ## 5. Order
 

@@ -20,8 +20,8 @@ class Emulator : public Board {
  public:
   Emulator() { start(Scene::Music); }
 
-  // From its beginning. The display's settings stay, the sliders go back. Only a sleeping
-  // display loses its schedule, because nothing else on the page could wake it.
+  // From its beginning. The display's settings stay, the sliders go back. Only a schedule that
+  // keeps the display dark is switched off, because nothing else on the page could wake it.
   void start(Scene scene) {
     const SceneData &data = kScenes[(int)scene];
     View view;
@@ -32,7 +32,12 @@ class Emulator : public Board {
     }
     view.at = data.songAt;
     view.playing = data.playing;
-    show(view, data.music && !data.playing ? 1000 : 0);  // The display has to hear music before it can pause.
+    const uint32_t lead = data.music && !data.playing ? 1000 : 0;  // The display has to hear music before it can pause.
+    show(view, lead);
+    if (!asleep()) return;
+    // It was lit until now, but the schedule includes the time at which a scene starts.
+    view.config.sleepEnabled = false;
+    show(view, lead);
   }
 
   // Real time that passed. After a pause of the tab the scene goes on where it was.
@@ -167,7 +172,7 @@ class Emulator : public Board {
     strcpy(out.wifi, "Wi-Fi: off");
     strcpy(out.usb, "USB: connected");
     strcpy(out.connection, "USB");
-    strcpy(out.memory, "143 KB, OTA on");
+    strcpy(out.memory, "126 KB, OTA off");
   }
   void painted() override {}
 
