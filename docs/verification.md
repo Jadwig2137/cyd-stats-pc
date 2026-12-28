@@ -1,5 +1,20 @@
 # Verification snapshot
 
+## 5.4.3 (2026-12-28)
+
+A critical GPU temperature (10 degrees above its limit) or RAM use (5 points above) makes its red tile on Home blink twice a second. Nothing else changed.
+
+- Firmware host tests: **15 of 15 passed**. The new one is `critical_level`. The new checks failed before the code was there.
+- Firmware source tests: 41 passed. The font asset tests did not run, because this PC has no Pillow. The fonts did not change.
+- All 153 earlier pictures of `looks_test` are the same, byte for byte. The red and the normal half of the blink were looked at in all looks and layouts.
+- The staging test failed until the app copied the new `critical_level.h`.
+- Full C# suite: **868 passed**. Firmware build: **SUCCESS**, RAM 103,492 bytes (31.6%), application flash 1,598,901 bytes (81.3%).
+- 5.4.3 was flashed over USB from `COM3` with the app's own flashing code, and the board reported it with 115,024 bytes free.
+
+**PENDING on the board**
+
+- [ ] The blinking itself: set the RAM limit at least 5 points below the current use, or the GPU temperature limit 10 degrees below. Also with **Reduced motion** on, where the tile stays red.
+
 ## 5.4.2 (2026-12-28)
 
 The dots in a break count up from none to three until the lines come back (5.4.1), and they stand above the bars instead of below (5.4.2). Nothing else changed.

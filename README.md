@@ -74,7 +74,7 @@ V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, th
 
 The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, Japanese script needs 5.3.0, and the clock while locked needs 5.4.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
 
-5.4.1 and 5.4.2 change only the [dots in a break](#lyrics), which needs their firmware.
+5.4.1 and 5.4.2 change only the [dots in a break](#lyrics), and 5.4.3 only makes a critical GPU temperature or RAM use blink on Home. Each needs its firmware.
 
 | App | Firmware | Result |
 | --- | --- | --- |
