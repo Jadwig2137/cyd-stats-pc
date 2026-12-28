@@ -20,12 +20,16 @@ class Emulator : public Board {
  public:
   Emulator() { start(Scene::Music); }
 
-  // From its beginning. The display's settings stay, the sliders go back.
+  // From its beginning. The display's settings stay, the sliders go back. Only a sleeping
+  // display loses its schedule, because nothing else on the page could wake it.
   void start(Scene scene) {
     const SceneData &data = kScenes[(int)scene];
     View view;
     view.scene = scene;
-    if (display_) view.config = display_->config;
+    if (display_) {
+      view.config = display_->config;
+      if (asleep()) view.config.sleepEnabled = false;
+    }
     view.at = data.songAt;
     view.playing = data.playing;
     show(view, data.music && !data.playing ? 1000 : 0);  // The display has to hear music before it can pause.
@@ -60,6 +64,12 @@ class Emulator : public Board {
   Scene scene() const { return scene_; }
   Display &display() { return *display_; }
   bool dark() const { return display_->backlightOff; }
+  // Dark because of its schedule, so a tap does not wake it.
+  bool asleep() const {
+    const DisplayConfig &config = display_->config;
+    const int now = minuteOfDay(), from = minutesFromText(config.sleepStart), to = minutesFromText(config.sleepEnd);
+    return dark() && config.sleepEnabled && (from < to ? now >= from && now < to : from > to && (now >= from || now < to));
+  }
   // 0.45 at 20% up to 1 at 100% and Auto.
   float brightness() const {
     const DisplayConfig &config = display_->config;
@@ -126,9 +136,8 @@ class Emulator : public Board {
   // Board
   uint32_t millis() override { return now_; }
   bool localTime(int &hour, int &minute) override {
-    const int minutes = kClockStart + (int)(sceneMs() / 60000);
-    hour = minutes / 60 % 24;
-    minute = minutes % 60;
+    hour = minuteOfDay() / 60;
+    minute = minuteOfDay() % 60;
     return true;
   }
   void startPixels() override {}
@@ -192,6 +201,7 @@ class Emulator : public Board {
   const SceneData &data() const { return kScenes[(int)scene_]; }
   bool reached(uint32_t moment) const { return (int32_t)(now_ - moment) >= 0; }
   uint32_t sceneMs() const { return now_ < kSceneStartMs ? 0 : now_ - kSceneStartMs; }
+  int minuteOfDay() const { return (int)((kClockStart + sceneMs() / 60000) % 1440); }
   uint32_t songMs() const { return playing_ ? songFrom_ + (now_ - songSince_) : songFrom_; }
 
   void play(bool playing, uint32_t from) {
@@ -232,6 +242,8 @@ class Emulator : public Board {
       play(false, view.at * 1000);
       pass();
     }
+    // These scenes show the music also when the display does not follow it by itself.
+    if (data().music) display_->openPage((uint8_t)Screen::Media);
     target_ = now_;
   }
 

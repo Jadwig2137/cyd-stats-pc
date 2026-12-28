@@ -527,6 +527,71 @@ static void brightness() {
   CHECK(page.d().config.autoBrightness && page.e.brightness() == 1);
 }
 
+// Follow music only decides what happens later, not whether these scenes show the music.
+static void musicShowsItselfWithoutFollowing() {
+  Page page(Scene::Desktop);
+  page.tapTab(3);
+  page.tapRow(5);
+  CHECK(!page.d().config.followMusic);
+  for (Scene scene : {Scene::Music, Scene::Paused}) {
+    page.e.start(scene);
+    page.run(100);
+    CHECK(page.ui().screen == Screen::Media && !page.d().config.followMusic);
+    checkLink(page);
+    page.run(12000);
+    CHECK(page.ui().screen == Screen::Media);  // Nothing leaves the page after a pause.
+    page.tapTab(0);
+    page.run(400);
+    CHECK(page.e.link().find("&page=home&follow=0") != std::string::npos);
+    checkLink(page);
+    page.run(2000);
+    CHECK(page.ui().screen == Screen::Home);
+  }
+  CHECK(Page(std::string("scene=music&follow=0")).ui().screen == Screen::Media);
+  page.e.start(Scene::Desktop);
+  page.run(100);
+  CHECK(page.ui().screen == Screen::Home);
+}
+
+// The schedule can put the display to sleep, and no tap wakes it. Another scene does.
+static void scenesEndTheSleep() {
+  for (Scene scene : scenes) {
+    Page page(Scene::Desktop);
+    page.tapTab(3);
+    page.tapSection(2);
+    page.run(100);
+    page.tapRow(0);
+    page.run(100);
+    CHECK(page.d().config.sleepEnabled && !page.e.dark() && !page.e.asleep());  // It is 14:32, the sleep starts at 23:00.
+    page.e.start(Scene::Desktop);
+    page.run(100);
+    CHECK(page.d().config.sleepEnabled && !page.e.dark());  // An awake display keeps the setting.
+
+    page.tapTab(3);
+    page.tapSection(2);
+    page.run(100);
+    for (int i = 0; i < 16; i++) page.tapRow(2);
+    page.run(100);
+    CHECK(page.d().config.sleepEnd == "15:00" && page.e.dark() && page.e.asleep());
+    page.e.tap(160, 100);
+    page.run(1000);
+    CHECK(page.e.dark() && page.e.asleep());
+    checkLink(page);
+    CHECK(Page(page.e.link()).e.asleep());
+
+    page.e.start(scene);
+    page.run(500);
+    CHECK(!page.e.dark() && !page.e.asleep());
+    CHECK(!page.d().config.sleepEnabled && page.d().config.sleepEnd == "15:00");
+  }
+  // Old data makes it dark too, but then a tap helps.
+  Page off(Scene::Off);
+  off.run(11000);
+  CHECK(off.e.dark() && !off.e.asleep());
+  off.e.tap(160, 100);
+  CHECK(!off.e.dark());
+}
+
 // The first picture is there before any time has passed, also in a new scene.
 static void panelIsPainted() {
   Page page(Scene::Desktop);
@@ -591,6 +656,8 @@ int main(int count, char **arguments) {
   longPauseOfTheTab();
   pace();
   brightness();
+  musicShowsItselfWithoutFollowing();
+  scenesEndTheSleep();
   panelIsPainted();
   if (count > 1) savePictures(arguments[1]);
   puts("emulator_test passed");
