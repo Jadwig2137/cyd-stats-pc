@@ -25,7 +25,7 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.3.0";
+static const char *const FIRMWARE_VERSION = "5.4.0";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // After the last tap while the PC is locked.
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
