@@ -559,7 +559,9 @@ public class SpectrumTests
             this.output = output;
             Spectrum = new(Log.Add, () => Time);
             if (wanted) Spectrum.Levels(0);
-            running = Spectrum.Follow(output.Connect, Tick, retry ?? Tick, quit.Token, close: TimeSpan.FromMilliseconds(100));
+            // Only a stuck capture may reach the limit. A slow computer must not.
+            var close = TimeSpan.FromMilliseconds(output.Stuck != null ? 100 : 5000);
+            running = Spectrum.Follow(output.Connect, Tick, retry ?? Tick, quit.Token, close);
         }
 
         public Task Polls(int count)
