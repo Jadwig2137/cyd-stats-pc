@@ -4,6 +4,12 @@ CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows P
 
 ## What changed in v5
 
+New in 5.3:
+
+- **Japanese lyrics in the original script.** Lines appear in kana and kanji, with small romaji under the current one. [Japanese lyrics](#japanese-lyrics) can also show only one of the two.
+
+![Japanese lyrics in the three looks](docs/japanese-lyrics.png)
+
 New in 5.2:
 
 - **Follow music.** The display opens Media when music plays and goes back to Home when it stops. [Follow music](#follow-music) is on by default.
@@ -60,10 +66,12 @@ The script runs the tests, publishes the dashboard and optional CPU service, the
 
 V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
 
-The Plugins page needs the 5.0.0 firmware, and following the music and the music stage need 5.2.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. Mixed versions still work, but may lack the new features:
+The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, and Japanese script needs 5.3.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. Mixed versions still work, but may lack the new features:
 
 | App | Firmware | Result |
 | --- | --- | --- |
+| 5.3.0 | 5.2.0 | Works like 5.2.0. Japanese lyrics stay in romaji. |
+| 5.2.0 | 5.3.0 | Works like 5.2.0. Japanese lyrics stay in romaji. |
 | 5.2.0 | 5.1.0 | Works like 5.1.0. The display ignores the new fields. |
 | 5.1.0 | 5.2.0 | The music stage works. The display does not follow the music. |
 | 5.1.0 | 5.0.0 | Works, with the old themes: Big type is `cyberpunk`, Gauges is `dark_neon` and Levels is `monochrome`. |
@@ -77,7 +85,7 @@ The Plugins page needs the 5.0.0 firmware, and following the music and the music
 
 1. In **Connection**, review the imported settings or enter the device details. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
 2. Select **USB preferred**, **USB only** or **Wi-Fi** to match your setup.
-3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0, [plugins](#plugins) need 5.0.0 and [following the music](#follow-music) needs 5.2.0.
+3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0, [plugins](#plugins) need 5.0.0, [following the music](#follow-music) needs 5.2.0 and [Japanese script](#japanese-lyrics) needs 5.3.0.
 4. Choose **Check device** to inspect protocol, firmware, heap, Wi-Fi signal and screen status. Wi-Fi status is public. A successful status request alone does not verify the telemetry token.
 5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
 6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
@@ -127,7 +135,7 @@ The browsers are Chrome, Edge, Firefox, Opera, Brave and Vivaldi, including web 
 
 **Synced lyrics** is off by default. When it is on, the app sends the title, artist, album and duration of each track to [lrclib.net](https://lrclib.net), in the original spelling. The request also carries a User-Agent that names only the app and its version, `CydStats/<version>`. A track is whatever the current Windows media session reports, which can include videos in a browser. Tracks longer than one hour are not looked up. The app sends the display only a few lines around the current position. Lyrics work over USB and Wi-Fi.
 
-Japanese lines are romanized on the PC, like titles. Lyrics in a script the display font does not cover, such as Korean or Cyrillic, count as missing. So do Chinese lyrics.
+Titles and artists are romanized on the PC. Japanese lines are shown [in their own script](#japanese-lyrics). Lyrics in a script the display font does not cover, such as Korean or Cyrillic, count as missing. So do Chinese lyrics.
 
 When LRCLIB does not know the exact title, artist and album, the app searches again without extras such as `(feat. …)` and with the first artist only. It accepts a result only if the title, artist and kind of version match and the length differs by at most 3 seconds.
 
@@ -139,6 +147,24 @@ With **Synced lyrics** on, the lyrics view has a music stage for the moments wit
 - **Songs without lyrics.** The display shows the cover at its full size, with the title and artist next to it and the progress and spectrum below. While the app is still searching, up to about 9 seconds, you see the break layout without dots. If lyrics arrive later, the normal view comes back. You also see this layout after those 9 seconds when the player reports no position, because no line can be picked.
 
 The large spectrum needs USB and **Audio spectrum** on. With **Audio spectrum** off, the space for the bars stays empty. Over Wi-Fi and with **Reduced motion** there are no bars: a break shows only the dots, and a song without lyrics shows the cover and texts. While the music is paused, the bars sink to zero. A tap still opens the playback buttons.
+
+### Japanese lyrics
+
+The display has no Japanese font. The app draws each line on the PC and sends it as a small picture, which the display colours like its own text. This works over USB and Wi-Fi.
+
+Choose under **Sources → Japanese lyrics**:
+
+| Choice | What the display shows |
+| --- | --- |
+| `Original with romaji` | The current line in Japanese script with small romaji under it, and the lines above and below it in Japanese script. This is the default. |
+| `Original only` | The same without romaji. |
+| `Romaji only` | All lines in romaji, as before 5.3. |
+
+- A long line takes two rows, broken between words. If it still does not fit, it ends in `…`.
+- Romaji that does not fit on one row takes two. The previous line disappears while that line is shown.
+- Lines without Japanese characters look as before.
+- Right after a seek or a change of the look you may see romaji for a moment, until the pictures arrive.
+- The romaji comes from a dictionary. Names and unusual readings can be wrong, and rare characters appear as `?`.
 
 ### Audio spectrum
 
@@ -290,6 +316,9 @@ Music view:
 
 - Switch between the two Media views by touch. Restart the board and confirm the choice is kept.
 - Play a Japanese and a Polish track. Lines change in time with the music, also after seeking and pausing.
+- Play Japanese songs, also a fast one, in all three looks. The current line is in Japanese script with romaji under it, and both are readable from where you sit. No line flickers between the scripts.
+- During a Japanese song, seek, skip tracks and change the look on the display. The pictures come back within about a second.
+- Repeat a Japanese song over Wi-Fi, and with each choice of **Japanese lyrics**.
 - Change **Lyrics offset (ms)** and confirm that a positive value shows lines later.
 - Play a track without lyrics, skip quickly through several tracks and disconnect the internet. The rest of the view keeps working.
 - With lyrics off, confirm the view shows `Enable lyrics in Sources`.
@@ -316,4 +345,5 @@ Plugins and coding agents:
 Compatibility:
 
 - Run the 5.0.0 app with the 4.0.0 firmware, then the 4.0.0 app with the 5.0.0 firmware. Repeat with 3.0.1.
+- Run the 5.3.0 app with the 5.2.0 firmware, then the 5.2.0 app with the 5.3.0 firmware. Japanese lyrics are in romaji.
 - Run the 5.2.0 app with the 5.1.0 firmware, then the 5.1.0 app with the 5.2.0 firmware.

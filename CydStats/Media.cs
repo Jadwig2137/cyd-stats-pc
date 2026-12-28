@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Lucene.Net.Analysis.Ja;
 using Lucene.Net.Analysis.Ja.TokenAttributes;
@@ -17,7 +18,8 @@ namespace CydStats;
 
 public record Song(string Title = "", string Artist = "", string Album = "", string Source = "",
     string State = "none", double? PositionS = null, double? DurationS = null, string? ArtworkId = null,
-    ushort? Accent = null, IReadOnlyList<LyricLine>? Lyrics = null, bool Follow = false);
+    ushort? Accent = null, IReadOnlyList<LyricLine>? Lyrics = null, bool Follow = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Romaji = null);
 
 // MeasuredAt is the Environment.TickCount64 of Song.PositionS. Query keeps the text from before romanization.
 public record Track(Song Song, byte[]? Cover = null, TrackQuery? Query = null, long? MeasuredAt = null, double Rate = 1, byte[]? Pixels = null)

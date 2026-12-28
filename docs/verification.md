@@ -1,5 +1,92 @@
 # Verification snapshot
 
+## 5.3.0 (2026-12-28)
+
+Verified on Windows, on a branch, before the board was flashed:
+
+- Full C# suite: **832 passed**, run in three groups at the same time. In an earlier run next to the host tests, `AStuckCaptureIsNotReplacedBeforeItEnds` failed once. It depends on timing, its code is the same as in 5.2.0, and it passed in four runs after that.
+- Firmware host tests: **12 of 12 passed**. The new one is `lyric_pictures`.
+- Python tests: **104 of 108 passed**, among them the 51 firmware source tests. The other four need the same missing packages as for 5.2.0.
+- All 102 screens that existed in 5.2.0 are the same, pixel by pixel.
+- The whole path without a board: the app code drew eight made-up lines, the firmware code ordered, received and painted them in all three looks. Nothing stayed missing. The result was checked by eye; [this picture](japanese-lyrics.png) is part of it.
+- Firmware build (`cyd-2432s028`) without device settings: **SUCCESS**.
+  - RAM: 103,276 / 327,680 bytes (31.5%), 17,064 more than 5.2.0. The free heap should fall by the same amount.
+  - Application flash: 1,531,793 / 1,966,080 bytes (77.9%), 4,076 more than 5.2.0.
+  - `firmware.bin`: 1,538,368 bytes; SHA-256 `DE5F1F8E003E32A9043D7A373D6E62526F55A7EB78430E8F4C19D00FCFE4B3E0`.
+
+**On the board** (2026-12-28): app and firmware 5.3.0 were built from `4993786`, and the firmware was flashed over USB. The user was asked to look at the text size, flicker, jumps in the song, the other looks, and the spectrum and touch, and answered "All good" about a minute after the app had started. `/status` was read right after that:
+
+- Firmware 5.3.0 over USB, Big type, no rejected frames and no CRC errors.
+- 114,740 bytes of heap at the lowest. 5.2.0 had 146,944 bytes free after connecting; 17,064 of the difference are the places for the pictures.
+- 16 ms for an average frame, 46 ms for the longest, 785 ms for the longest gap in the loop. 5.1.0 had 21 ms and 796 ms.
+- **Reduced motion** was on. It hides the spectrum and stops all movement, so this test says nothing about either: not one spectrum frame had been drawn. The app sends pictures between the frames, and that has not been seen on the board.
+
+Second look on the same day, same build, with **Reduced motion** off. The user played music over USB, still in Big type, and called the lyrics view "Smooth now". `/status` was read at 13:19 and then about once a minute until 13:24:
+
+| | 13:19 | 13:24 |
+| :--- | ---: | ---: |
+| `last_spectrum_render_ms` | 6 | 9, between 7 and 12 in the other readings |
+| `max_spectrum_render_ms` | 7 | 14 |
+| `average_render_ms` | 17 | 19 |
+| `max_loop_gap_ms` | 785 | 785, so no longer gap came with the music |
+| `min_free_heap` | 112,612 | 112,612 |
+| `serial_crc_errors`, `serial_rejected_frames` | 0 | 0 |
+
+`/status` does not count pictures, and it was not written down whether the song was Japanese. So the numbers do not prove that pictures arrived during these minutes.
+
+- [x] Japanese lyrics in the look in use, Big type: the user is happy with them.
+- [x] The lyrics view moves smoothly with the spectrum, in Big type over USB.
+
+**PENDING**: not shown by these short tests.
+
+- [ ] Touch while the spectrum moves, and the spectrum during a song that is certainly Japanese, over USB.
+- [ ] A break with the large spectrum.
+- [ ] Both scripts are readable in Gauges and Levels too.
+- [ ] A Japanese song with quick lines: every line is in Japanese script when it starts, and nothing flickers between the scripts.
+- [ ] A seek, a track change and a change of the look during a Japanese song. The pictures are back within about a second.
+- [x] A Japanese song over Wi-Fi, in Big type: the user is happy with it. See the board test of the combined version below.
+- [ ] The three choices of **Japanese lyrics**.
+- [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music.
+- [ ] 5.3.0 app with 5.2.0 firmware, and 5.2.0 app with 5.3.0 firmware.
+
+### Together with the shared display part (5.2.1)
+
+5.2.1 moved everything that decides what the display shows from `main.ino` to `src/display.h`. It was never on a board by itself; 5.3.0 contains it. All results above are from before that. Verified on Windows afterwards:
+
+- An independent review of the merge found nothing lost, and one serious mistake in 5.3: over Wi-Fi every picture would have held up the display for up to 5 s. The web server of the board waits for full blocks when it receives raw bytes, which its source confirms. Pictures now go as Base64 text over Wi-Fi, the way without that wait. The same change removes a way to crash the board with a malformed upload to this route.
+- Also from the review: a picture refused because of a transfer error is now sent up to three times.
+- Full C# suite: **834 passed**. Two plugin tests with time limits failed while the firmware tests were compiling at the same time, and passed with nothing else running. In an earlier run `SendsOnePictureAtATimeInTheOrderOfTheDisplay` failed for Wi-Fi. The test gave a reply from another thread only 5 ms. A slower reply caused the same failure every time, and the test now waits for the reply itself.
+- Firmware host tests: **13 of 13 passed**. `display` now also checks the order of the pictures, a repaint after each one, the live position, a change of the look and hidden romaji. Eight mistakes put into `src/display.h` on purpose were all found. `display` and `lyric_pictures` also pass with memory checks.
+- Python tests: **93 of 97 passed**, among them the 40 firmware source tests. The other four need the same missing packages as before.
+- All 102 screens of 5.2.0 are the same, and the whole path without a board gives a complete result again.
+- Firmware build without device settings: **SUCCESS**. RAM: 103,412 bytes (31.6%). Application flash: 1,536,129 bytes (78.1%). `firmware.bin`: 1,542,704 bytes; SHA-256 `30BE51E0E7C9950AA50DB04C330EA8D426C4A70244006A39AF63C71C4584935D`.
+
+**On the board** (2026-12-28): app and firmware were built from `242ea5e` and flashed over USB. The display settings were still there afterwards. The user switched the app to **Wi-Fi**, played a Japanese song with **Reduced motion** off, and wrote that it still works great. `/status` was read five times between 17:25:46 and 17:26:20, in Big type. The first three answers named USB and the last two Wi-Fi, and the app log shows Wi-Fi from 17:24:45 to at least 17:25:10:
+
+- `max_loop_gap_ms`: 792 until 17:26:20, after a Japanese song over Wi-Fi, and 754 before the music. So normal playback with pictures did not stop the loop.
+- **One pause of 5.2 s:** at 17:27:13 `max_loop_gap_ms` was 5208, and it stayed there until 17:36:23. The user had been changing the app from USB preferred to Wi-Fi, and says the display needs a moment to catch up then. Two earlier changes to Wi-Fi had caused no such pause. The stale limit of 5 s explains what the screen shows after a change, but not this number, which grows only while the loop itself waits. The cause in the firmware is not proven. Nothing ties it to the lyric pictures.
+- `min_free_heap`: 105,224 bytes. The first 5.3.0 had 112,612 over USB. Messages over Wi-Fi need more memory for a moment.
+- Average frame 21 ms, longest 48 ms. Spectrum frames up to 12 ms, from the time over USB.
+- No CRC errors and no rejected frames.
+
+- [x] A Japanese song over Wi-Fi plays without stopping the display.
+- [x] The display settings are kept when the firmware is replaced.
+
+The user was then asked about the tabs, unplugging, the pause and closing the app, and answered "Yes, all fine". The counters of the board ran on from 17:25:46 to 17:36:23, so it was not unplugged in that time.
+
+- [x] Every tab, and a changed setting that is still there after unplugging.
+- [x] Follow music: Home comes back after pausing.
+- [x] Without the app: offline, then dark. A tap wakes the display.
+
+**PENDING** on the board, with **Reduced motion** off. The first items cover what 5.2.1 moved:
+
+- [ ] An alert banner appears, and a tap hides it.
+- [ ] Scheduled sleep.
+- [ ] The cause of the pause of 5.2 s.
+- [ ] The open items of 5.3.0 above.
+
+The unfinished checks from 5.2.0 and earlier below are still pending too.
+
 ## 5.2.0 (2026-12-28)
 
 Verified on Windows, before the board was flashed:
@@ -16,12 +103,12 @@ Verified on Windows, before the board was flashed:
 **On the board** (2026-12-28): the user flashed 5.2.0 and used it with music. The app reported firmware 5.2.0 with 146,944 bytes free after connecting. The user reported that everything works. They had been asked to look at:
 
 - [x] Media opens with the music, and Home comes back 10 s after a pause.
-- [x] Tabs react quickly while the large spectrum moves.
-- [x] The large spectrum, the dots and the large cover in the look in use.
 - [x] A YouTube song with synced lyrics opens Media, an ordinary video does not.
 
-**PENDING**: not asked about or not measured.
+**PENDING**: not asked about, not measured or not certain.
 
+- [ ] Tabs react quickly while the large spectrum moves. This and the next item were ticked at first. Later on 2026-12-28 **Reduced motion** was found switched on, which hides the spectrum, so it is not certain that it was seen.
+- [ ] The large spectrum, the dots and the large cover in the look in use.
 - [ ] The same over Wi-Fi, and a short pause of 5 s.
 - [ ] Open Settings and start music. Settings stays.
 - [ ] The music stage in the other two looks.

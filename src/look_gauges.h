@@ -214,8 +214,16 @@ class GaugesLook {
   static void lines(Canvas &c, const UiState &s) {
     const float lag = s.linesLag();
     const uint16_t card = arriving(kCard, kGround, s.linesGone()), dim = arriving(kMuted, kGround, lag);
+    if (s.currentPicture) {
+      if (!c.touches(62, 110)) return;
+      const ScriptStyle style = {18, 284, 12, 296, Align::Center, kRubik13, kRubik13, kRubik13, 62, 172, 17, 1, 4, 5, 36};
+      const ScriptLayout at(s, style);
+      c.roundRect(8, at.card, 304, at.cardHeight, 14, card);
+      scriptLines(c, s, style, at, arriving(accent(s), card, lag), arriving(kCream, card, lag), dim);
+      return;
+    }
     c.clip(63, 22);
-    c.text(12, 67 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.previousLine, Align::Center);
+    sideLine(c, 12, 67 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.previousLine, s.previousPicture, Align::Center);
     c.unclip();
     c.roundRect(8, 85, 304, 60, 14, card);
     c.clip(85, 60);
@@ -229,7 +237,7 @@ class GaugesLook {
       } else c.text(18, y - line.font->size / 2, 284, *line.font, color, line.first, Align::Center);
     }
     c.clip(145, 27);
-    c.text(12, 151 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.nextLine, Align::Center);
+    sideLine(c, 12, 151 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.nextLine, s.nextPicture, Align::Center);
     c.unclip();
   }
 

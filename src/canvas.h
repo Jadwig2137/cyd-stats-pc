@@ -24,6 +24,14 @@ inline uint16_t mix(uint16_t a, uint16_t b, uint32_t alpha) {
 
 enum class Align : uint8_t { Left, Center, Right };
 
+// A line of text drawn on the PC, 2 bits of coverage per pixel, the first pixel in the highest bits.
+// Rows are padded to a whole byte.
+struct Picture {
+  const uint8_t *bits;
+  uint16_t width;
+  uint8_t height;
+};
+
 // Draws on one horizontal band of the screen in memory. All coordinates are screen
 // coordinates; anything outside the band is clipped.
 class Canvas {
@@ -104,6 +112,23 @@ class Canvas {
     const char *end = text + length;
     while (text < end) pen = put(font, next(text), pen, y + font.baseline, color);
     for (int i = 0; cut && i < 3; i++) pen = put(font, '.', pen, y + font.baseline, color);
+  }
+
+  // Coloured like text and moved like text: at any height and within clip().
+  void picture(int x, int y, const Picture &picture, uint16_t color) {
+    const int stride = (picture.width + 3) / 4;
+    for (int j = 0; j < picture.height; j++) {
+      if (!touches(y + j, 1)) continue;
+      const uint8_t *line = picture.bits + j * stride;
+      for (int i = 0; i < picture.width; i++) {
+        if (!(i & 3) && !line[i / 4]) {
+          i += 3;  // Four empty pixels.
+          continue;
+        }
+        const uint32_t shade = line[i / 4] >> (6 - 2 * (i & 3)) & 3;
+        if (shade) blend(x + i, y + j, color, (shade * 32 + 1) / 3);
+      }
+    }
   }
 
   // A ring segment with round ends. Angles are degrees clockwise from three o'clock.

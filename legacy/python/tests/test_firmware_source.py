@@ -118,9 +118,10 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("plugins.markStale();", self.method("void invalidatePluginSession()"))
         self.assertIn("pluginSessionValid && !stale() && matchingSender", self.method("bool receivePlugin(const char *body, size_t length, bool matchingSender)"))
         wifi = self.function("void handleTelemetry()")
-        self.assertIn('display.plugins.syncNeeded() ? ",\\"plugin_sync\\":true}"', wifi)
+        self.assertIn('telemetryReply(String("{\\"status\\":\\"ok\\",\\"protocol\\":") + configuredProtocolVersion())', wifi)
         usb = self.function("void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length)")
-        self.assertIn('else if (display.plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\\"ok\\":true,\\"plugin_sync\\":true}");', usb)
+        self.assertIn('else sendSerialText(SERIAL_ACK, sequence, telemetryReply("{\\"ok\\":true"));', usb)
+        self.assertIn('if (display.plugins.syncNeeded()) reply += ",\\"plugin_sync\\":true";', self.function("String telemetryReply(const String &start)"))
         self.assertIn('capabilities.add("plugin_pages");', self.function("void populateStatus(JsonDocument &doc)"))
 
     def test_legacy_trend_seconds_still_validates_persists_and_reports(self):
@@ -168,7 +169,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "5.2.1"', self.display)
+        self.assertIn('FIRMWARE_VERSION = "5.3.0"', self.display)
         self.assertNotIn("FIRMWARE_VERSION =", self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
@@ -280,6 +281,23 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (!lyricsOn) { lyricsState = LYRICS_OFF; return; }", apply)
         self.assertIn("lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;", apply)
         self.assertIn("LyricsState lyricsState = LYRICS_OFF;", self.display)
+
+    def test_lyric_pictures_are_ordered_with_every_answer(self):
+        reply = self.function("String telemetryReply(const String &start)")
+        self.assertIn("char order[LyricPictures::kMaxOrder];", reply)
+        self.assertIn('if (display.orderPictures(order, sizeof(order))) { reply += ","; reply += order; }', reply)
+        self.assertIn('line["id"] | (uint32_t)0', self.function("void addLyrics(JsonVariantConst incoming, LyricsWindow &lyrics)"))
+        self.assertIn('media.romaji = incomingMedia["romaji"] | true;', self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)"))
+
+    def test_lyric_pictures_need_the_token_on_both_routes(self):
+        frame = self.function("void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length)")
+        self.assertIn("SERIAL_LYRIC = 14", self.source)
+        self.assertLess(frame.index("if (!serialAuthenticated)"), frame.index("if (type == SERIAL_LYRIC)"))
+        self.assertIn('sendSerialNack(sequence, "invalid lyric")', frame)
+        self.assertIn('server.on("/api/v2/media/lyric", HTTP_POST, handleLyric);', self.source)
+        self.assertIn("lyricHttpStatus(server, hasBearerToken(configuredTelemetryToken()), ", self.function("void handleLyric()"))
+        # The raw way of WebServer blocks the loop for seconds, so only the cover still uses it.
+        self.assertEqual(self.source.count("server.raw()"), 1)
 
     def test_lyrics_are_applied_only_after_validation(self):
         apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")

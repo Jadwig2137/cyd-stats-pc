@@ -1,4 +1,4 @@
-# Display design (v5.2)
+# Display design (v5.3)
 
 The display has three looks. They show the same pages, data and settings, and differ in everything visual. The code in `src/look_*.h` holds the exact coordinates; this document holds the rules behind them.
 
@@ -29,7 +29,7 @@ The display has three looks. They show the same pages, data and settings, and di
 | Home, `media` | Cover, track and progress, then the four readings in a small form |
 | Plugins | Title, place in the rotation, up to eight rows. Rows grow to fill the page when there are few. |
 | Media | 112x112 cover, track, progress, previous / play / next |
-| Lyrics | 56x56 cover, track, progress, previous / current / next line, spectrum. In breaks and for songs without lyrics, the music stage. |
+| Lyrics | 56x56 cover, track, progress, previous / current / next line, spectrum. Japanese lines in their own script, see [below](#japanese-lyrics). In breaks and for songs without lyrics, the music stage. |
 | Settings | Display, Alerts and Device sections with 5 or 6 rows |
 
 A plugin alert covers the tabs in Big type and Gauges. In Levels it covers the bottom of the content, because the tabs are on the left and stay usable; the content above it moves up. The Plugins page never shows the banner.
@@ -67,6 +67,25 @@ Lowest contrasts, calculated from the RGB565 values:
 
 Digits have equal widths, so a changing number does not move its neighbours. The small sizes of Rubik are the exception: its `1` is so narrow that equal widths tear numbers apart.
 
+## Japanese lyrics
+
+![Japanese lyrics in the three looks](docs/japanese-lyrics.png)
+
+The PC draws these lines as pictures with 4 shades of coverage, bold for the current line. The display colours them like text.
+
+| | Big type | Gauges | Levels |
+| :--- | :--- | :--- | :--- |
+| Rows of the screen for all lines | 66 to 179 | 62 to 171 | 66 to 169 |
+| Current line, one row | 24 to 28 px | 23 to 28 px | 23 to 28 px |
+| Current line, two rows | up to 24 px | up to 23 px | up to 23 px |
+| Lines above and below | 16 px | 15 px | 15 px |
+| Romaji | 16 px, on two rows 13 px | 13 px | 13 px |
+
+- The lines stay together and are centred in their rows of the screen. In Gauges the card grows with the current line.
+- Romaji uses the text colour, so it stands apart from the accent colour of the line.
+- Long romaji takes two rows and the place of the previous line. It is never dropped to save space.
+- `ScriptLayout` in `src/ui_state.h` holds the rules, each look only its numbers.
+
 ## Movement
 
 | What changes | What moves | Time |
@@ -74,7 +93,7 @@ Digits have equal widths, so a changing number does not move its neighbours. The
 | New readings on Home | Numbers, bars, rings and columns glide to the new value | 0.7 s |
 | Home or a plugin page opens | Bars and rings fill up. The numbers are right from the start. | 0.7 s |
 | Tab, settings section, toggle | The mark slides over | 0.26 s |
-| Next lyric line | All three lines rise into place | 0.38 s |
+| Next lyric line, or a picture that arrives late | All three lines rise into place, a picture together with its romaji | 0.38 s |
 | New track | Title and artist rise, the cover fades in, the cover colour blends over, the progress bar runs back | 0.35 to 0.5 s |
 | Alert | The banner slides in and out | 0.26 s |
 | Playback button | It lights up and fades | 0.35 s |
@@ -119,7 +138,7 @@ A break also draws more in memory: 6 of the 8 bands per frame, against 2 or 3 wi
 
 A new track costs the most in Levels because the cover colour is its background. At rest, repaints are at least 80 ms apart.
 
-Memory: 19 KB for the band, 2 KB for the hashes and 25 KB for the decoded cover. The app sends the cover as finished pixels, already mixed from the colours of the panel. Lyrics shows it at half size, where each pixel is the mean of four and is rounded in a fixed 2x2 pattern.
+Memory: 19 KB for the band, 2 KB for the hashes, 25 KB for the decoded cover and 17 KB for the pictures of Japanese lines. The app sends the cover as finished pixels, already mixed from the colours of the panel. Lyrics shows it at half size, where each pixel is the mean of four and is rounded in a fixed 2x2 pattern.
 
 ## Protocol
 

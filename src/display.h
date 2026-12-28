@@ -11,6 +11,7 @@
 
 #include "alert_banner.h"
 #include "looks.h"
+#include "lyric_pictures.h"
 #include "lyrics_window.h"
 #include "motion.h"
 #include "music_follow.h"
@@ -24,7 +25,7 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.2.1";
+static const char *const FIRMWARE_VERSION = "5.3.0";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
 
@@ -55,6 +56,7 @@ struct Telemetry {
 struct Media {
   std::string title, artist, album, source, state, artworkId;
   bool playing = false, follows = false;  // follows: this source counts as music.
+  bool romaji = true;  // Shown under a line in Japanese script.
   float duration = NAN;
   uint16_t accent = 0;  // RGB565 taken from the cover, 0 = none.
   uint32_t receivedAt = 0;
@@ -106,7 +108,7 @@ static_assert((int)Screen::Home == 0, "music_follow.h expects Home to be page 0"
 static_assert((int)Screen::Media == 2, "music_follow.h expects Media to be page 2");
 static_assert((int)Screen::Settings == 3, "music_follow.h expects Settings to be page 3");
 
-// Keep this in static storage: it holds the canvas, the plugin page and the lyrics.
+// Keep this in static storage: it holds the canvas, the plugin page, the lyrics and their pictures.
 class Display {
  public:
   Display(Board &board, uint32_t staleAfterMs) : board(board), staleAfterMs(staleAfterMs) {}
@@ -118,7 +120,7 @@ class Display {
   PluginPageState plugins;
   AlertBanner alertBanner;
   RenderScheduler scheduler;
-  UiState ui;                 // What the panel shows. Its texts are valid only while painting.
+  UiState ui;                 // What the panel shows. Its texts and pictures are valid only while painting.
   uint16_t *cover = nullptr;  // The decoded cover, UiState::kCoverSize squared.
   std::string coverId;
   bool lyricsView = false;  // Chosen by touch and kept on the device only.
@@ -210,6 +212,21 @@ class Display {
   bool receivePlugin(const char *body, size_t length, bool matchingSender) {
     const bool matchingSession = pluginSessionValid && !stale() && matchingSender;
     if (!plugins.receive(body, length, matchingSession)) return false;
+    scheduler.request();
+    return true;
+  }
+
+  // Every answer to a packet says which pictures of lyrics are missing: the member "lyric_pictures",
+  // without a comma. Returns its length, 0 when nothing is missing. size: LyricPictures::kMaxOrder.
+  size_t orderPictures(char *out, size_t size) {
+    matchPictures();  // The look may have changed since the last paint.
+    lyricPictures.want(lyrics, lyrics.select(liveMediaPosition()).current);
+    return lyricPictures.order(out, size);
+  }
+
+  // False for a damaged picture.
+  bool receiveLyric(const uint8_t *data, size_t length) {
+    if (!lyricPictures.receive(data, length)) return false;
     scheduler.request();
     return true;
   }
@@ -330,6 +347,12 @@ class Display {
     return musicStage(input, lyrics.breakAt(liveMediaPosition()));
   }
 
+  // Pictures belong to a look. After a change the lines are romaji until the PC has sent new ones.
+  void matchPictures() {
+    static_assert((int)Look::BigType == 0 && (int)Look::Gauges == 1 && (int)Look::Levels == 2, "lyric_pictures.h numbers the looks");
+    lyricPictures.use((uint8_t)config.look + 1);
+  }
+
   void addSetting(const char *label, const std::string &value, SettingKind kind = SettingKind::Choice, bool on = false) {
     Setting &row = ui.settings[ui.settingCount++];
     row.label = label; row.kind = kind; row.on = on;
@@ -396,6 +419,11 @@ class Display {
     const LyricsSelection lines = lyrics.select(ui.position);
     ui.previousLine = lyrics.text(lines.previous); ui.nextLine = lyrics.text(lines.next);
     ui.currentLine = ui.lyricsMessage ? lyricsMessage() : lyrics.text(lines.current);
+    matchPictures();
+    ui.previousPicture = lyricPictures.find(lyrics.id(lines.previous), LyricPictures::kNeighbour);
+    ui.currentPicture = lyricPictures.find(lyrics.id(lines.current), LyricPictures::kCurrent);
+    ui.nextPicture = lyricPictures.find(lyrics.id(lines.next), LyricPictures::kNeighbour);
+    ui.romaji = media.romaji;
     if (isLive && !config.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
     ui.bars = mediaOverUsb && !config.reducedMotion;
     if (lyricsViewActive()) {
@@ -496,6 +524,7 @@ class Display {
   LyricsState lyricsState = LYRICS_OFF;
   uint32_t trackChangedAt = 0;
   LyricsWindow lyrics;
+  LyricPictures lyricPictures;
   SpectrumBars spectrum;
   MusicFollow musicFollow;
   bool pluginSessionValid = false;

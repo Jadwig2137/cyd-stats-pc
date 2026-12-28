@@ -79,6 +79,7 @@ struct Rig {
   Display d{board, 5000};
   Packet packet;
   std::vector<std::pair<float, std::string>> lines;
+  std::vector<uint32_t> ids;  // The pictures of the lines, 0 or missing = none.
   bool lyricsOn = false;
   bool connected = true;  // Sends packet every second.
   uint32_t lastPacket = 0;
@@ -100,7 +101,7 @@ struct Rig {
     sent_ = true;
     lastPacket = board.now;
     d.receive(packet, lyricsOn, [&](LyricsWindow &window) {
-      for (const auto &line : lines) window.add(line.first, line.second.c_str());
+      for (size_t i = 0; i < lines.size(); i++) window.add(lines[i].first, lines[i].second.c_str(), i < ids.size() ? ids[i] : 0);
     });
   }
   // One pass of the loop with 5 ms after it.
@@ -1051,6 +1052,172 @@ static void usbIsReadAfterPaint() {
   CHECK(r.touchPaints == 1 && r.board.polls == r.stepPaints);
 }
 
+// A picture as the PC sends it: every pixel has the same strength, 0 to 3.
+static std::string lyricPicture(uint32_t id, int set, int kind, int width, int height, int strength = 3) {
+  std::string body;
+  for (int i = 0; i < 4; i++) body += (char)(id >> 8 * i);
+  body += (char)set;
+  body += (char)kind;
+  body += (char)width;
+  body += (char)(width >> 8);
+  body += (char)height;
+  return body + std::string((width + 3) / 4 * height, (char)(strength * 0x55));
+}
+static bool give(Rig &r, const std::string &body) { return r.d.receiveLyric((const uint8_t *)body.data(), body.size()); }
+static std::string ordered(Rig &r) {
+  char text[LyricPictures::kMaxOrder];
+  const size_t length = r.d.orderPictures(text, sizeof(text));
+  CHECK(length == strlen(text));
+  return text;
+}
+static bool has(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
+
+// Four lines, the second one is sung. The position does not move.
+static void openScript(Rig &r) {
+  r.playMusic();
+  r.packet.media.state = "paused";
+  r.lines = {{0, "Hitotsu"}, {8, "Futatsu"}, {60, "Mittsu"}, {70, "Yottsu"}};
+  r.ids = {11, 12, 13, 14};
+  openLyrics(r);
+  r.run(1500);
+  CHECK(r.d.ui.stage == Stage::None && !strcmp(r.d.ui.currentLine, "Futatsu"));
+}
+
+static void picturesAreOrderedAndShown() {
+  Rig r;
+  CHECK(ordered(r).empty());
+  openScript(r);
+  CHECK(!r.d.ui.previousPicture && !r.d.ui.currentPicture && !r.d.ui.nextPicture && r.d.ui.romaji);
+  // The current line first, then the next, the previous and the ones after.
+  CHECK(ordered(r) == "\"lyric_pictures\":{\"set\":1,\"width\":296,\"size\":28,\"height\":52,\"small\":16,\"center\":false,"
+                      "\"need\":[[12,0],[13,0],[13,1],[11,1],[12,1],[14,0],[14,1]]}");
+
+  // A picture is shown right after it came, without waiting for the next packet.
+  const Panel romaji = r.board.panel;
+  r.connected = false;
+  const uint32_t passes = r.d.scheduler.renderPasses;
+  CHECK(give(r, lyricPicture(12, 1, 0, 200, 28)));
+  r.run(100);
+  CHECK(r.d.scheduler.renderPasses > passes && r.d.ui.currentPicture && r.d.ui.currentPicture->width == 200);
+  CHECK(!r.d.ui.previousPicture && !r.d.ui.nextPicture);
+  CHECK(give(r, lyricPicture(11, 1, 1, 90, 16)) && give(r, lyricPicture(13, 1, 1, 110, 16)));
+  r.run(600);
+  CHECK(r.d.ui.previousPicture && r.d.ui.previousPicture->width == 90);
+  CHECK(r.d.ui.nextPicture && r.d.ui.nextPicture->width == 110);
+  CHECK(r.board.panel != romaji && r.board.panel == whole(r.d.ui));
+  CHECK(has(ordered(r), "\"need\":[[13,0],[12,1],[14,0],[14,1]]}"));
+
+  // A damaged one changes nothing. One nobody asked for is no error.
+  const uint32_t before = r.d.scheduler.renderPasses;
+  std::string damaged = lyricPicture(13, 1, 0, 200, 28);
+  damaged.pop_back();
+  CHECK(!give(r, damaged) && !give(r, "") && r.d.scheduler.renderPasses == before);
+  CHECK(give(r, lyricPicture(99, 1, 0, 200, 28)) && !has(ordered(r), "[99,"));
+
+  // Everything there: nothing to order.
+  CHECK(give(r, lyricPicture(13, 1, 0, 200, 28)) && give(r, lyricPicture(12, 1, 1, 90, 16)));
+  CHECK(give(r, lyricPicture(14, 1, 0, 200, 28)) && give(r, lyricPicture(14, 1, 1, 90, 16)));
+  CHECK(ordered(r).empty());
+
+  // The app without Japanese lyrics sends no ids, and the pictures go.
+  r.ids.clear();
+  r.connected = true;
+  r.run(1500);
+  CHECK(ordered(r).empty() && !r.d.ui.currentPicture && !r.d.ui.previousPicture && !r.d.ui.nextPicture);
+}
+
+// Three pictures within half a second: the repaint of each second cannot explain them all.
+static void everyPictureRepaints() {
+  Rig r;
+  r.d.config.animations = false;  // Otherwise the movement repaints too,
+  r.packet.overUsb = false;       // and over USB the spectrum.
+  openScript(r);
+  ordered(r);
+  r.connected = false;
+  const std::pair<std::string, const Picture *UiState::*> pictures[] = {
+    {lyricPicture(12, 1, 0, 200, 28), &UiState::currentPicture},
+    {lyricPicture(13, 1, 1, 110, 16), &UiState::nextPicture},
+    {lyricPicture(11, 1, 1, 90, 16), &UiState::previousPicture},
+  };
+  for (const auto &picture : pictures) {
+    CHECK(give(r, picture.first) && !(r.d.ui.*picture.second));
+    r.run(150);
+    CHECK(r.d.ui.*picture.second && r.board.panel == whole(r.d.ui));
+  }
+}
+
+static void picturesFollowTheSong() {
+  Rig r;
+  r.playMusic();
+  r.lines = {{0, "Hitotsu"}, {8, "Futatsu"}, {14, "Mittsu"}, {40, "Yottsu"}};
+  r.ids = {11, 12, 13, 14};
+  openLyrics(r);
+  r.run(100);
+  ordered(r);
+  CHECK(give(r, lyricPicture(12, 1, 0, 200, 28)) && give(r, lyricPicture(13, 1, 0, 120, 28)));
+  r.connected = false;  // The line changes between two packets.
+  r.run(200);
+  CHECK(r.d.ui.currentPicture && r.d.ui.currentPicture->width == 200);
+  while (r.board.now - r.lastPacket < 4300) r.pass();
+  CHECK(!strcmp(r.d.ui.currentLine, "Mittsu") && r.d.ui.currentPicture && r.d.ui.currentPicture->width == 120);
+  // The order follows the live position too.
+  CHECK(has(ordered(r), "\"need\":[[14,0],[14,1],[12,1],[13,1]]}"));
+
+  // Also in the dark, where nothing is painted: the lines are there when the light comes on.
+  Rig night;
+  night.playMusic();
+  night.lines = r.lines;
+  night.ids = r.ids;
+  openLyrics(night);
+  night.run(100);
+  night.d.config.sleepEnabled = true;
+  night.setClock(23, 30);
+  CHECK(night.dark() && !strcmp(night.d.ui.currentLine, "Futatsu"));
+  night.packet.position = 20;
+  night.run(1500);
+  CHECK(night.dark() && !strcmp(night.d.ui.currentLine, "Futatsu"));
+  CHECK(has(ordered(night), "\"need\":[[13,0],") && give(night, lyricPicture(13, 1, 0, 120, 28)));
+  night.setClock(12, 0);
+  CHECK(!night.dark() && night.d.ui.currentPicture && night.d.ui.currentPicture->width == 120);
+}
+
+static void picturesBelongToALook() {
+  static const char *const starts[] = {"{\"set\":1,\"width\":296,", "{\"set\":2,\"width\":284,", "{\"set\":3,\"width\":256,"};
+  Rig r;
+  openScript(r);
+  for (int i = 0; i < 3; i++) {
+    r.setLook(looks[i]);
+    // The order fits the new look at once, and the old sizes never reach the screen.
+    CHECK(has(ordered(r), starts[i]) && has(ordered(r), "[[12,0],"));
+    CHECK(!r.d.ui.currentPicture);
+    CHECK(give(r, lyricPicture(12, (i + 1) % 3 + 1, 0, 200, 28)));  // For another look.
+    r.run(600);
+    CHECK(!r.d.ui.currentPicture);
+    CHECK(give(r, lyricPicture(12, i + 1, 0, 200, 28)));
+    r.run(600);
+    CHECK(r.d.ui.currentPicture && r.board.panel == whole(r.d.ui));
+  }
+  // Ordered right after the change, before anything was painted.
+  DisplayConfig next = r.d.config;
+  next.look = Look::BigType;
+  r.d.configure(next);
+  CHECK(r.d.ui.look == Look::Levels && has(ordered(r), starts[0]));
+}
+
+static void romajiCanBeHidden() {
+  Rig r;
+  openScript(r);
+  ordered(r);
+  CHECK(give(r, lyricPicture(12, 1, 0, 200, 28)));
+  r.run(600);
+  const Panel both = r.board.panel;
+  r.packet.media.romaji = false;
+  r.run(1500);
+  CHECK(!r.d.ui.romaji && r.d.ui.currentPicture && r.board.panel != both && r.board.panel == whole(r.d.ui));
+  // An older app does not send it, which means yes.
+  CHECK(Media().romaji);
+}
+
 static void overflow() {
   darkAndWake(kNearOverflow);
   followsMusic(kNearOverflow);
@@ -1077,6 +1244,11 @@ int main() {
   spectrumPace();
   stageChangeRepaintsAll();
   usbIsReadAfterPaint();
+  picturesAreOrderedAndShown();
+  everyPictureRepaints();
+  picturesFollowTheSong();
+  picturesBelongToALook();
+  romajiCanBeHidden();
   overflow();
   puts("display_test passed");
 }

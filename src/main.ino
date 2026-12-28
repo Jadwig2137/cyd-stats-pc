@@ -15,6 +15,7 @@
 #include "display.h"
 #include "touch_gate.h"
 #include "plugin_http.h"
+#include "lyric_http.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -72,7 +73,7 @@ static const size_t COVER_BYTES = UiState::kCoverSize * UiState::kCoverSize * si
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
 static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
-enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12, SERIAL_PLUGIN = 13 };
+enum SerialMessageType : uint8_t { SERIAL_HELLO = 1, SERIAL_STATUS_REQUEST = 2, SERIAL_TELEMETRY = 3, SERIAL_DISPLAY_CONFIG = 4, SERIAL_ARTWORK = 5, SERIAL_TIME_SYNC = 6, SERIAL_SET_MODE = 7, SERIAL_ACK = 8, SERIAL_NACK = 9, SERIAL_STATUS = 10, SERIAL_MEDIA_COMMAND = 11, SERIAL_SPECTRUM = 12, SERIAL_PLUGIN = 13, SERIAL_LYRIC = 14 };
 
 WebServer server(80);
 TFT_eSPI tft;
@@ -334,7 +335,7 @@ bool validTelemetry(JsonDocument &doc) {
 // Lines that cannot be used are skipped; they never reject the packet.
 void addLyrics(JsonVariantConst incoming, LyricsWindow &lyrics) {
   for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
-    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>());
+    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>(), line["id"] | (uint32_t)0);
   }
 }
 
@@ -355,6 +356,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   packet.position = jsonFloat(incomingMedia["position_s"]);
   media.accent = incomingMedia["accent"] | (uint16_t)0;
   media.follows = incomingMedia["follow"] | false;
+  media.romaji = incomingMedia["romaji"] | true;
   JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command";
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
@@ -364,12 +366,28 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   return true;
 }
 
+// Every answer to telemetry says what the display is missing. start is an open JSON object.
+String telemetryReply(const String &start) {
+  char order[LyricPictures::kMaxOrder];
+  String reply = start;
+  if (display.plugins.syncNeeded()) reply += ",\"plugin_sync\":true";
+  if (display.orderPictures(order, sizeof(order))) { reply += ","; reply += order; }
+  return reply + "}";
+}
+
 void handleTelemetry() {
   if (!hasBearerToken(configuredTelemetryToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; }
   DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
   if (error || !applyTelemetry(doc, server.client().remoteIP().toString(), false)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
-  server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() +
-              (display.plugins.syncNeeded() ? ",\"plugin_sync\":true}" : "}"));
+  server.send(200, "application/json", telemetryReply(String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion()));
+}
+
+void handleLyric() {
+  const int status = lyricHttpStatus(server, hasBearerToken(configuredTelemetryToken()), [](const uint8_t *data, size_t length) { return display.receiveLyric(data, length); });
+  if (status == 200) server.send(200, "application/json", "{\"status\":\"ok\"}");
+  else if (status == 401) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
+  else if (status == 413) server.send(413, "application/json", "{\"error\":\"too large\"}");
+  else server.send(400, "application/json", "{\"error\":\"invalid lyric\"}");
 }
 
 void handlePlugin() {
@@ -554,8 +572,12 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   if (type == SERIAL_TELEMETRY) {
     DynamicJsonDocument doc(12288);
     if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry");
-    else if (display.plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true,\"plugin_sync\":true}");
-    else sendSerialAck(sequence);
+    else sendSerialText(SERIAL_ACK, sequence, telemetryReply("{\"ok\":true"));
+    return;
+  }
+  if (type == SERIAL_LYRIC) {
+    if (display.receiveLyric(payload, length)) sendSerialAck(sequence);
+    else sendSerialNack(sequence, "invalid lyric");
     return;
   }
   if (type == SERIAL_PLUGIN) {
@@ -730,7 +752,7 @@ void setupServer() {
     static const char *headers[] = {"Authorization", "X-Artwork-ID", "Content-Type", "Content-Length"}; server.collectHeaders(headers, 4);
     server.on("/", HTTP_GET, handleRoot); server.on("/status", HTTP_GET, handleStatus);
     server.on("/api/v2/telemetry", HTTP_POST, handleTelemetry); server.on("/api/v2/display/config", HTTP_PUT, handleDisplayConfig); server.on("/api/v2/media/artwork", HTTP_POST, handleArtwork, handleArtworkRaw); server.on("/api/v2/media/control", HTTP_GET, handleMediaControl);
-    server.on("/api/v2/plugin", HTTP_POST, handlePlugin);
+    server.on("/api/v2/plugin", HTTP_POST, handlePlugin); server.on("/api/v2/media/lyric", HTTP_POST, handleLyric);
     server.on("/ir/on_off", HTTP_GET, []() { irHandler(0x08E700FF); }); server.on("/ir/timer", HTTP_GET, []() { irHandler(0x08E7807F); }); server.on("/ir/fan", HTTP_GET, []() { irHandler(0x08E710EF); }); server.on("/ir/cool", HTTP_GET, []() { irHandler(0x08E728D7); }); server.on("/ir/temp_up", HTTP_GET, []() { irHandler(0x08E7A857); }); server.on("/ir/temp_down", HTTP_GET, []() { irHandler(0x08E7B04F); });
     server.on("/ir/led", HTTP_GET, handleLedIr); server.on("/ir/led", HTTP_POST, handleLedIr);
     server.onNotFound(handleNotFound); setupOTA(); handlersRegistered = true;

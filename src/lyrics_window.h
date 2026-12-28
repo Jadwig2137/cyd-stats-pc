@@ -41,13 +41,16 @@ class LyricsWindow {
   void clear() { count_ = 0; }
   uint8_t count() const { return count_; }
   const char *text(int index) const { return index >= 0 && index < count_ ? lines_[index].text : ""; }
+  // The number of the line's picture in its original script, 0 = none.
+  uint32_t id(int index) const { return index >= 0 && index < count_ ? lines_[index].id : 0; }
 
   // False when the line is skipped and the window stays as it was.
-  bool add(float seconds, const char *text) {
+  bool add(float seconds, const char *text, uint32_t id = 0) {
     if (!text || count_ >= kMaxLines) return false;
     if (!(seconds >= -10.0f && seconds <= 604800.0f)) return false;  // Also false for NAN.
     if (count_ && seconds <= lines_[count_ - 1].seconds) return false;
     lines_[count_].seconds = seconds;
+    lines_[count_].id = id;
     copy(lines_[count_].text, text);
     count_++;
     return true;
@@ -92,6 +95,7 @@ class LyricsWindow {
  private:
   struct Line {
     float seconds;
+    uint32_t id;
     char text[kMaxBytes + 1];
   };
 

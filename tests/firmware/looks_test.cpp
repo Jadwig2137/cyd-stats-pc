@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -128,6 +129,36 @@ static void withoutBars(UiState &s) {
   memset(s.spectrum, 0, sizeof(s.spectrum));
 }
 
+// Stands for a line drawn on the PC: a frame, so that a missing edge shows, with every shade inside.
+static const Picture *drawn(int width, int height) {
+  static std::vector<std::pair<Picture, std::vector<uint8_t>>> made;
+  if (made.empty()) made.reserve(32);
+  for (const auto &known : made) if (known.first.width == width && known.first.height == height) return &known.first;
+  CHECK(made.size() < 32);
+  const int stride = (width + 3) / 4;
+  std::vector<uint8_t> bits(stride * height);
+  for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+    const bool edge = !x || !y || x == width - 1 || y == height - 1;
+    bits[y * stride + x / 4] |= (edge ? 3 : (x / 5 + y / 5) % 4) << (6 - 2 * (x % 4));
+  }
+  made.emplace_back(Picture(), bits);
+  made.back().first = {made.back().second.data(), (uint16_t)width, (uint8_t)height};
+  return &made.back().first;
+}
+static int widest(const UiState &s) { return s.look == Look::BigType ? 296 : s.look == Look::Gauges ? 284 : 256; }
+static int tallest(const UiState &s) { return s.look == Look::BigType ? 52 : 50; }
+
+static const char *longRomaji = "wasureta hazu no merod\xC4\xAB ga mada mune no oku de chiisaku natteiru";
+// The three lines in Japanese script: a current line on one row or two.
+static void scriptOf(UiState &s, int rows, const char *romaji) {
+  stageOf(s, Stage::None);
+  s.previousLine = "kimi no koe"; s.currentLine = romaji; s.nextLine = "dare mo inai eki";
+  const int side = s.look == Look::BigType ? 18 : 17;
+  s.previousPicture = drawn(150, side);
+  s.currentPicture = rows == 1 ? drawn(201, 32) : drawn(widest(s), tallest(s));
+  s.nextPicture = drawn(widest(s), side);
+}
+
 static const char *longTitle = "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84 and a very long title that goes on";
 
 static void addSettings(UiState &s, int section) {
@@ -173,6 +204,13 @@ static const std::vector<Shot> shots = {
   {"lyrics_cover_wifi", [](UiState &s) { coverOf(s); withoutBars(s); }},
   {"lyrics_cover_banner", [](UiState &s) { coverOf(s); s.banner = &finished; }},
   {"lyrics_cover_long", [](UiState &s) { coverOf(s); s.title = longTitle; s.cover = nullptr; }},
+  {"script", [](UiState &s) { scriptOf(s, 1, "yoru no mado ni ame ga furu"); }},
+  {"script_two", [](UiState &s) { scriptOf(s, 2, "mada mune no oku de natteiru"); }},
+  {"script_long", [](UiState &s) { scriptOf(s, 2, longRomaji); s.accent = rgb(0x7FC8FF); }},
+  {"script_only", [](UiState &s) { scriptOf(s, 2, longRomaji); s.romaji = false; }},
+  {"script_banner", [](UiState &s) { scriptOf(s, 2, longRomaji); s.banner = &needsYou; }},
+  {"script_late", [](UiState &s) { scriptOf(s, 2, longRomaji); s.currentPicture = nullptr; }},
+  {"script_mixed", [](UiState &s) { scriptOf(s, 1, "Good night T\xC5\x8Dky\xC5\x8D"); s.previousPicture = s.nextPicture = nullptr; }},
   {"plugins", [](UiState &s) { s.screen = Screen::Plugins; s.page = &pairs; }},
   {"plugins_mixed", [](UiState &s) { s.screen = Screen::Plugins; s.page = &mixed; }},
   {"plugins_crowded", [](UiState &s) { s.screen = Screen::Plugins; s.page = &crowded; }},
@@ -319,6 +357,71 @@ static void checkSpectrumTop() {
       CHECK(spectrumTop(s) >= 130);
     }
   }
+}
+
+// Lines in Japanese script keep to their rows, also while a new one moves in: a repaint of the spectrum
+// alone would leave anything else behind.
+static void checkScriptRows() {
+  for (Look look : looks) for (int rows = 1; rows <= 2; rows++) for (const char *romaji : {"", "yoru no mado", longRomaji}) {
+    for (float lag : {0.0f, 0.02f, 0.3f, 0.7f, 0.99f, 1.0f}) {
+      UiState s = live(look);
+      scriptOf(s, rows, romaji);
+      s.lineLag = lag;
+      UiState empty = s;
+      empty.previousPicture = empty.currentPicture = empty.nextPicture = nullptr;
+      empty.previousLine = empty.currentLine = empty.nextLine = "";
+      const Panel with = whole(s), without = whole(empty);
+      const int top = look == Look::Gauges ? 62 : 66, bottom = look == Look::BigType ? 180 : look == Look::Gauges ? 172 : 170;
+      CHECK(!memcmp(with.data(), without.data(), top * 320 * 2));
+      CHECK(!memcmp(&with[bottom * 320], &without[bottom * 320], (240 - bottom) * 320 * 2));
+      CHECK(spectrumTop(s) == bottom);
+      if (lag < 0.5f) CHECK(with != without);
+    }
+  }
+}
+
+// Long romaji takes the place of the previous line, short romaji leaves it alone.
+static void checkScriptPrevious() {
+  for (Look look : looks) for (int rows = 1; rows <= 2; rows++) for (const char *romaji : {"", "yoru no mado", longRomaji}) for (bool shown : {true, false}) {
+    UiState s = live(look);
+    scriptOf(s, rows, romaji);
+    s.romaji = shown;
+    UiState alone = s;
+    alone.previousPicture = nullptr;
+    alone.previousLine = "";
+    CHECK((whole(s) == whole(alone)) == (shown && romaji == longRomaji));
+    // Hidden romaji leaves nothing behind.
+    UiState silent = s;
+    silent.currentLine = "";
+    if (!shown) CHECK(whole(s) == whole(silent));
+    else if (romaji[0]) CHECK(whole(s) != whole(silent));
+    // The whole frame of the picture is there, down to its last row.
+    const Panel panel = whole(s);
+    const uint16_t ink = look == Look::Levels ? rgb(0x14161B) : s.accent;
+    const int left = look == Look::BigType ? 12 : look == Look::Levels ? 56 : 18 + (284 - s.currentPicture->width) / 2;
+    int frames = 0;
+    for (int y = 60; y < 180; y++) {
+      const uint16_t *line = &panel[y * 320 + left];
+      frames += std::all_of(line, line + s.currentPicture->width, [&](uint16_t p) { return p == ink; });
+    }
+    CHECK(frames >= 2);
+  }
+}
+
+// A picture that comes late moves in once, like a new line.
+static void checkLatePicture() {
+  Motion motion;
+  const auto at = [&](uint32_t now, bool there) {
+    UiState s = live(Look::BigType);
+    scriptOf(s, 1, "yoru no mado");
+    if (!there) s.currentPicture = nullptr;
+    motion.apply(s, now, true);
+    return s.lineLag;
+  };
+  CHECK(at(1000, false) == 0 && at(1100, false) == 0);
+  CHECK(at(1200, true) == 1);
+  CHECK(at(1300, true) > 0 && at(1300, true) < 1);
+  CHECK(at(1700, true) == 0 && !motion.moving() && at(1800, true) == 0);
 }
 
 static bool atRest(const UiState &s) {
@@ -514,6 +617,9 @@ int main(int count, char **arguments) {
   checkNoBars();
   checkLongTime();
   checkSpectrumTop();
+  checkScriptRows();
+  checkScriptPrevious();
+  checkLatePicture();
   checkStage();
   checkMotion();
   checkGlide();
