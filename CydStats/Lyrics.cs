@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.IO.Hashing;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace CydStats;
@@ -9,7 +11,12 @@ namespace CydStats;
 public record TrackQuery(string Title, string Artist, string Album, double? DurationS);
 
 // T is seconds from the start of the track. An empty Text is an instrumental break.
-public record LyricLine(double T, string Text);
+// Original is the line in Japanese script. It stays on the PC, the display knows it by its Id.
+public record LyricLine(double T, string Text, [property: JsonIgnore] string? Original = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? Id => Original == null ? null : Math.Max(1, Crc32.HashToUInt32(Encoding.UTF8.GetBytes(Original)));
+}
 
 public static class Lrc
 {
@@ -28,7 +35,7 @@ public static class Lrc
     public static IReadOnlyList<LyricLine> Parse(string? text)
     {
         if (string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > MaxBytes) return [];
-        var found = new List<(long Ms, string Text)>();
+        var found = new List<(long Ms, string Text, string? Original)>();
         long offset = 0;
         int letters = 0, lost = 0, rows = 0, unreadable = 0;
         var source = text.Split('\n', '\r');
@@ -53,12 +60,13 @@ public static class Lrc
             lost += missing;
             if (shown.Length > 0) rows++;
             if (missing * 2 > all) unreadable++;
-            foreach (Capture stamp in stamps.Groups[1].Captures.Take(MaxLines - found.Count)) found.Add((Milliseconds(stamp.Value), shown));
+            var original = japanese && shown.Length > 0 && (Kana.IsMatch(words) || Han.IsMatch(words)) ? words.Trim() : null;
+            foreach (Capture stamp in stamps.Groups[1].Captures.Take(MaxLines - found.Count)) found.Add((Milliseconds(stamp.Value), shown, original));
         }
         // Lines count too, because a syllable of some scripts is one letter and a few English lines would outweigh them.
         if (lost * 2 > letters || unreadable * 2 > rows || found.All(l => l.Text.Length == 0)) return [];
         var lines = new List<LyricLine>();
-        foreach (var (ms, line) in found.OrderBy(l => l.Ms))
+        foreach (var (ms, line, original) in found.OrderBy(l => l.Ms))
         {
             var t = Math.Max(0, ms - offset) / 1000d;
             // The display needs ascending times with two decimals. Of lines moved before the start, the last one counts.
@@ -67,7 +75,7 @@ public static class Lrc
                 if (lines[^1].Text.Length > 0 && ms > offset) continue;
                 lines.RemoveAt(lines.Count - 1);
             }
-            if (line.Length > 0 || lines.Count == 0 || lines[^1].Text.Length > 0) lines.Add(new(t, line));
+            if (line.Length > 0 || lines.Count == 0 || lines[^1].Text.Length > 0) lines.Add(new(t, line, original));
         }
         return lines;
     }
