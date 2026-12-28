@@ -45,7 +45,7 @@ When the connection is lost, the last page stays and `Offline` appears at the to
 
 ### Alert banner
 
-A plugin alert shows a banner at the bottom of Home, Media, and Settings. Plugins has no banner, and the page of that plugin comes to the front.
+A plugin alert shows a banner at the bottom of Home, Media, and Settings, and on the [clock](#clock-while-the-pc-is-locked). Plugins has no banner, and the page of that plugin comes to the front.
 
 | Icon | Meaning |
 | --- | --- |
@@ -110,6 +110,20 @@ Settings are split into three tabs so every option fits on the screen:
 
 On-device changes persist across restarts. Choose **Display → Sync from CYD** in the Windows app to copy them to the PC.
 
+### Clock while the PC is locked
+
+Since 5.4.0, the whole display is a clock with the date and the weather while the PC is locked. Big type has a line under the time that fills within a minute, Gauges a ring that does the same, and Levels two tanks for the hour and the minute.
+
+- The clock lies over the open page. After unlocking you see that page again. It has no tabs.
+- A tap shows the page. While the PC is locked every tap counts, also one on a tab, and the clock is back 30 seconds after the last one.
+- A tap on an alert banner only hides the banner.
+- Lyrics of music that is playing stay. Music that starts under the clock opens the lyrics if **Follow music** is on, also when Settings is the open page.
+- There is no clock until the display knows the time.
+- After 5 seconds without data the page with its message replaces the clock, and after 30 seconds the display goes dark. Scheduled sleep stays dark as well.
+- The clock stands still during an update over Wi-Fi.
+
+The app has the switch for it, **Display → Clock while locked**. The display has none.
+
 ## OTA updates
 
 Over-the-air updates require a telemetry token: it is the password for ArduinoOTA and for ElegantOTA (user `admin`). Firmware built without a token has OTA off: ElegantOTA is not started and ArduinoOTA, which also provides mDNS, is locked with a random password that is never shown. Flash such a board over USB.
@@ -168,6 +182,16 @@ All of them are optional. The protocol version is still 2.
 | `media.romaji` | `false` hides the romaji under a picture. Missing: shown. |
 | `lyric_pictures` in the answer to telemetry | The pictures the display is missing. Missing itself when nothing is needed. |
 
+### Field added in 5.4.0
+
+It is at the top level of the telemetry message, not inside `media`. The protocol version is still 2.
+
+| Field | Value |
+| --- | --- |
+| `locked` | `true` while the PC is locked and **Clock while locked** is on. Missing or `false`: the PC counts as unlocked. |
+
+A change is sent at once, not with the next regular message.
+
 ### Lyric pictures (USB type 14 and HTTP)
 
 The display orders pictures in its answer to telemetry, over USB and Wi-Fi:
@@ -213,6 +237,8 @@ While the display has no plugin content for the current connection, its replies 
 ### Capabilities and compatibility
 
 Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
+
+Firmware 5.4.0 adds the clock while the PC is locked, with no new capability. A 5.4.0 app with older firmware, or an older app with 5.4.0 firmware, works like 5.3.0 without the clock.
 
 Firmware 5.3.0 adds lyrics in Japanese script, with no new capability: the app sends pictures only to a display that orders them. With an older app or older firmware, Japanese lyrics stay in romaji.
 

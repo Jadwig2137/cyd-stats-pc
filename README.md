@@ -6,6 +6,10 @@ CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows P
 
 ## What changed in v5
 
+New in 5.4:
+
+- **Clock while locked.** While the PC is locked, the display shows a large clock with the date and the weather. [Clock while locked](#clock-while-locked) is on by default.
+
 New in 5.3:
 
 - **Japanese lyrics in the original script.** Lines appear in kana and kanji, with small romaji under the current one. [Japanese lyrics](#japanese-lyrics) can also show only one of the two.
@@ -68,10 +72,12 @@ The script runs the tests, publishes the dashboard and optional CPU service, the
 
 V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
 
-The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, and Japanese script needs 5.3.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
+The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, Japanese script needs 5.3.0, and the clock while locked needs 5.4.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
 
 | App | Firmware | Result |
 | --- | --- | --- |
+| 5.4.0 | 5.3.0 | Works like 5.3.0. There is no clock. |
+| 5.3.0 | 5.4.0 | Works like 5.3.0. There is no clock. |
 | 5.3.0 | 5.2.0 | Works like 5.2.0. Japanese lyrics stay in romaji. |
 | 5.2.0 | 5.3.0 | Works like 5.2.0. Japanese lyrics stay in romaji. |
 | 5.2.0 | 5.1.0 | Works like 5.1.0. The display ignores the new fields. |
@@ -87,7 +93,7 @@ The Plugins page needs the 5.0.0 firmware, following the music and the music sta
 
 1. In **Connection**, review the imported settings or enter the device details. Keep the existing firmware tokens. Generating new tokens requires a matching firmware update via USB.
 2. Select **USB preferred**, **USB only** or **Wi-Fi** to match your setup.
-3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0, [plugins](#plugins) need 5.0.0, [following the music](#follow-music) needs 5.2.0 and [Japanese script](#japanese-lyrics) needs 5.3.0.
+3. If this is a new board, follow the [device guide](docs/device.md) and [flash the firmware over USB](#storage-and-firmware). Skip this step for a board already running compatible firmware. The [music view](#music-view) needs 4.0.0, [plugins](#plugins) need 5.0.0, [following the music](#follow-music) needs 5.2.0, [Japanese script](#japanese-lyrics) needs 5.3.0 and the [clock](#clock-while-locked) needs 5.4.0.
 4. Choose **Check device** to inspect protocol, firmware, heap, Wi-Fi signal and screen status. Wi-Fi status is public. A successful status request alone does not verify the telemetry token.
 5. Choose **Start sender** to save the current form and send telemetry. **Stop sender** releases the connection. Local CPU, GPU, memory, disk and network sampling continues while the dashboard is visible.
 6. On **Display**, choose **Sync from CYD** to pull the device’s settings, or **Apply to CYD** to send the current display form. Both persist only the display section. **Save settings** stores the complete form locally. It does not push display changes. Profile exports contain display preferences only.
@@ -188,6 +194,22 @@ The app shrinks a cover to the 112×112 pixels of the display and mixes its 65,5
 
 The display shows medium tones too bright. **Sources → Cover tone on the display** corrects this for covers: `natural` changes nothing, `deep` is the default and `deepest` is the strongest. Choose **Save settings** to see the change.
 
+## Clock while locked
+
+While the PC is locked, the whole display is a clock with the date and the weather, drawn in the chosen look. When you unlock the PC, the page from before is back.
+
+| When | What the display does |
+| --- | --- |
+| The PC is locked | Shows the clock. Switching to another Windows user counts as locked. Work over remote desktop counts as unlocked. |
+| Music plays on Media | The lyrics stay. The clock comes once the music has been off for 10 seconds. |
+| Music starts while the clock is shown | Opens the lyrics, if **Follow music** is on. |
+| An alert arrives | Shows its banner over the clock. Tap the banner to hide it. |
+| You tap the clock | Shows the open page. The clock is back 30 seconds after your last tap. |
+| Scheduled sleep | Dark. |
+| The connection to the PC is lost | After 5 seconds the page and its message replace the clock, after 30 seconds the display goes dark. |
+
+Turn it off with **Display → Clock while locked** in the app, then **Save settings**. It needs the 5.4.0 app and firmware. If the clock goes away while the PC is still locked, **Activity** says why the app changed the state.
+
 ## Plugins
 
 A plugin is a small JavaScript program that runs on the PC and describes what the display should draw. Open **Plugins** in the app to manage them:
@@ -201,7 +223,7 @@ On the display, plugins take turns on the **Plugins** page. Plugins with nothing
 
 ### Alerts
 
-On Home, Media and Settings an alert appears as a banner at the bottom. Tap it to hide it. The Plugins page never shows it. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes, those of coding agents after 30 seconds. A failed run stays for 5 minutes.
+On Home, Media and Settings an alert appears as a banner at the bottom. Tap it to hide it. The Plugins page never shows it, but the [clock](#clock-while-locked) does. When there are several alerts, "needs you" comes first, then "slow PC", then "finished". Finished alerts disappear after 5 minutes, those of coding agents after 30 seconds. A failed run stays for 5 minutes.
 
 Urgent alerts can wake the display during scheduled sleep. The built-in plugins may do this. Other plugins need a permission that you see before installing. Finished alerts never wake it.
 
@@ -333,6 +355,10 @@ Music view:
 - Pause the music for a minute and run `powercfg /requests` as administrator. CYD Stats must not hold an audio stream open.
 - Play for 30 minutes over USB. In `/status`, `min_free_heap` stays stable and `serial_crc_errors` does not rise.
 
+Clock while locked:
+
+- Go through the pending 5.4.0 list in the [verification snapshot](docs/verification.md).
+
 Following the music and the music stage:
 
 - Pause for 5 seconds, then for 15 seconds, resume, skip tracks and tap tabs in between, over USB and then Wi-Fi. The display moves as described under [Follow music](#follow-music).
@@ -349,5 +375,6 @@ Plugins and coding agents:
 Compatibility:
 
 - Run the 5.0.0 app with the 4.0.0 firmware, then the 4.0.0 app with the 5.0.0 firmware. Repeat with 3.0.1.
+- Run the 5.4.0 app with the 5.3.0 firmware, then the 5.3.0 app with the 5.4.0 firmware. There is no clock.
 - Run the 5.3.0 app with the 5.2.0 firmware, then the 5.2.0 app with the 5.3.0 firmware. Japanese lyrics are in romaji.
 - Run the 5.2.0 app with the 5.1.0 firmware, then the 5.1.0 app with the 5.2.0 firmware.

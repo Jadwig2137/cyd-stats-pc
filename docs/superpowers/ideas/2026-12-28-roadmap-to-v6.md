@@ -1,13 +1,13 @@
 # Roadmap from 5.2 to v6
 
-Written on 2026-12-28. 5.2, the web emulator and 5.3 are built, the rest is not. The versions are planned first, and each one gets its own design and plan before any code.
+Written on 2026-12-28. 5.2, the web emulator, 5.3 and 5.4 are built, the rest is not. The versions are planned first, and each one gets its own design and plan before any code.
 
 | Version | Theme | State |
 | :--- | :--- | :--- |
 | 5.2 | Follow the music | Built and merged on 2026-12-28: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
 | Web emulator | The display in a browser, for friends and ideas | Built on 2026-12-28 and [online](https://jadwig2137.github.io/cyd-stats-pc/): [design](../specs/2026-12-28-web-emulator-design.md). It is not a firmware version. |
 | 5.3 | Japanese lyrics in the original script | Built as 5.3.0, merged and pushed to `main` on 2026-12-28, with some checks on the board open: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
-| 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
+| 5.4 | Clock while the PC is locked | Built as 5.4.0 on a branch on 2026-12-28, waits for the board test: [v5.4 design](../specs/2026-12-28-v5.4-lock-clock-design.md) |
 | 5.5 | Smooth lyrics | Optional polish, to be decided after some days of use |
 | v6 | Plugins with touch and pictures | Outline only |
 
@@ -24,7 +24,7 @@ A public web page at https://jadwig2137.github.io/cyd-stats-pc/ shows the displa
 **What it does:**
 
 - The display, enlarged. A click works like a tap: tabs, lyrics, settings and the alert bar.
-- Six scenes: desktop, gaming, music with lyrics, music paused, an agent needs you, PC off.
+- Seven scenes: desktop, gaming, music with lyrics, music paused, an agent needs you, a locked PC (since 5.4), PC off.
 - Next to it the three looks, and sliders for CPU, GPU and GPU temperature.
 - **Copy link** saves the current view, so a friend can send exactly that.
 - All data is made up, also the songs, the covers and the lyrics. Nothing comes from the PC, and the page collects nothing from visitors.
@@ -76,10 +76,10 @@ Lines appear in the original script, with small romaji under the current line.
 
 - The clock stays on until the PC is unlocked. There is no time limit.
 - Being away without locking the PC changes nothing, because the clock could cover the stats while someone only reads or watches.
-- The app reports the lock to the display. Neither the app nor the firmware detects it today.
+- The app reports the lock to the display.
 - A setting turns the clock off.
 
-**Open:** what the clock looks like in each look, and whether a tap leaves it.
+**Decided with the design:** each look has its own clock, and a tap shows the open page for 30 s. See the [design](../specs/2026-12-28-v5.4-lock-clock-design.md). Open checks are in [the verification snapshot](../../verification.md).
 
 ## 5.5: smooth lyrics
 

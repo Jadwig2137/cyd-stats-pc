@@ -1,5 +1,35 @@
 # Verification snapshot
 
+## 5.4.0 (2026-12-28)
+
+Built on a branch. Nothing has been on the board yet. These results are from the steps of the build, on Windows:
+
+- Full C# suite: **868 passed**, after the app part was finished.
+- Firmware host tests: **14 of 14 passed**.
+- Python tests that were run: 41 firmware source tests, 3 font asset tests and 13 config manager tests passed.
+- All 123 pictures of `looks_test` built from the code before 5.4 are the same, byte for byte, with the clock added.
+- 1,450 emulator links and 162 pictures of started scenes gave the same pictures and links as before 5.4.
+- The app's lock state was tested with stand-ins for Windows. On the unlocked development PC, Windows answered "unlocked", as its documentation says.
+- The clock was looked at in pictures of all three looks: normal, with each kind of banner, with a long date, without weather and around midnight. Nothing overlaps. Long descriptions and alert details end in `...`, as elsewhere.
+- Firmware build (`cyd-2432s028`): **SUCCESS**.
+  - RAM: 103,452 / 327,680 bytes (31.6%), 40 more than before 5.4.
+  - Application flash: 1,598,765 / 1,966,080 bytes (81.3%), 62,636 more. The three digit fonts take 59.6 KB of it.
+- The emulator page with a seventh button was looked at in a browser, on the online page with the button added in the tab: one row at 1100 x 620, three rows at 375 and 320 px.
+
+**PENDING**: the final run of all tests, after the last fixes.
+
+**PENDING on GitHub**: the WebAssembly build and `emulator/check.mjs`. They need a push.
+
+**PENDING on the board**
+
+- [ ] Lock and unlock. That Windows really answers "locked" while the PC is locked. **Activity** says why the state changed. If the clock goes away after 1 to 3 s, look for `no event, Windows said unlocked twice`.
+- [ ] Switching to another Windows user and back.
+- [ ] Sleep and wake while locked.
+- [ ] Music while locked.
+- [ ] An alert while locked.
+- [ ] `last_render_ms` with Gauges, whose ring is large.
+- [ ] An hour of clock, with `min_free_heap` before and after.
+
 ## Web emulator (2026-12-28)
 
 The page and the display share `src/display.h` and the drawing code. The emulator changes nothing in the app or the firmware.
