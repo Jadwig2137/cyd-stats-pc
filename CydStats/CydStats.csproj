@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
     <AssemblyName>CydStats</AssemblyName>
-    <Version>5.4.1</Version>
+    <Version>5.4.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>cyd.ico</ApplicationIcon>
   </PropertyGroup>

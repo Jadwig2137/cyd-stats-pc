@@ -27,9 +27,10 @@ inline StageView musicStage(const StageInput &in, const LyricsBreak &pause) {
     view.stage = in.searching ? Stage::Break : Stage::Cover;
   } else if (pause.active) {
     view.stage = Stage::Break;
-    // They count up to the next line. Quarters, so that all three are lit for a moment.
+    // They count up to the moment the lines return. Quarters, so that all three are lit for a while.
     if (!isnan(pause.left)) {
-      const int quarters = (int)(4 * pause.left / pause.length);  // Still to come.
+      const float early = LyricsWindow::kReturn;
+      const int quarters = (int)(4 * (pause.left - early) / (pause.length - early));  // Still to come.
       view.dots = 3 - (quarters < 3 ? quarters : 3);
     }
   }

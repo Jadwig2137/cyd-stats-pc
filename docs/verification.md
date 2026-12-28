@@ -1,12 +1,13 @@
 # Verification snapshot
 
-## 5.4.1 (2026-12-28)
+## 5.4.2 (2026-12-28)
 
-The dots in a break count up to the next line, from none to three, instead of going out one by one. Nothing else changed.
+The dots in a break count up from none to three until the lines come back (5.4.1), and they stand above the bars instead of below (5.4.2). Nothing else changed.
 
-- Firmware host tests: **14 of 14 passed**. Before the change, the new checks failed as they should.
+- Firmware host tests: **14 of 14 passed**. Before each change, the new checks failed as they should. They cover the moment of each dot, also while only the bars are repainted.
 - Firmware source tests: 41 passed.
-- Looked at in pictures of all three looks: no dot, two dots, three dots.
+- Looked at in pictures of all three looks: no dot, two dots, three dots, and with a banner.
+- 5.4.1 was flashed over USB, and the board reported it. 5.4.2 has not been on the board yet.
 
 **PENDING on the board**
 

@@ -20,7 +20,7 @@ class GaugesLook {
 
   static int settingHeight(int count) { return 160 / count; }
   // The spectrum of the lyrics view: where it stands and how tall a bar can get.
-  static int barsBottom(const UiState &s) { return s.stageSize(202, 180, 202); }
+  static int barsBottom(const UiState &) { return 202; }
   static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - kBarsTop, s.stageSize(30, 106, 202 - kBarsTop)); }
 
  private:
@@ -273,6 +273,8 @@ class GaugesLook {
       progress(c, s, y + kProgressDrop);
     } else {
       smallTrack(c, s);
+      // Between the track and the bars. Drawn first, so that lines on their way out stay whole.
+      drawDots(c, s, 160, s.bars ? 78 : 134, s.bars ? 12 : 18, accent(s), kTrack, kGround);
       if (s.linesGone() < 1) lines(c, s);
     }
     const int bottom = barsBottom(s), tallest = barsHeight(s);
@@ -281,9 +283,6 @@ class GaugesLook {
       const int height = (level * tallest + 127) / 255;
       c.roundRect(15 + i * 37 / 2, bottom - height, 12, height, 4, kMint);
     }
-    c.clip(0, kNavTop);  // The dots rise from behind the tabs.
-    drawDots(c, s, 160, s.bars ? bottom + 12 : 134, s.bars ? 12 : 18, accent(s), kTrack, kGround);
-    c.unclip();
   }
 
   static uint16_t role(PluginColor color) {

@@ -19,11 +19,11 @@ int main() {
   const StageInput ready{true, true, true, false};
   CHECK(musicStage(ready, none).stage == Stage::None);
   CHECK(musicStage(ready, at(12)).stage == Stage::Break && musicStage(ready, at(12)).dots == 0);
-  // They count up, one more after each quarter, so that all three are lit before the line.
-  CHECK(musicStage(ready, at(9.1f)).dots == 0 && musicStage(ready, at(8.9f)).dots == 1);
-  CHECK(musicStage(ready, at(6.1f)).dots == 1 && musicStage(ready, at(5.9f)).dots == 2);
-  CHECK(musicStage(ready, at(3.1f)).dots == 2 && musicStage(ready, at(2.9f)).dots == 3);
-  CHECK(musicStage(ready, at(0)).dots == 3);
+  // They count up, one more after each quarter of the 11 s in which they are visible.
+  CHECK(musicStage(ready, at(9.3f)).dots == 0 && musicStage(ready, at(9.2f)).dots == 1);
+  CHECK(musicStage(ready, at(6.6f)).dots == 1 && musicStage(ready, at(6.4f)).dots == 2);
+  CHECK(musicStage(ready, at(3.8f)).dots == 2 && musicStage(ready, at(3.7f)).dots == 3);
+  CHECK(musicStage(ready, at(1)).dots == 3);
   CHECK(musicStage(ready, outro).stage == Stage::Break && musicStage(ready, outro).dots == StageView::kNoDots);
   CHECK(musicStage({true, true, false, true}, none).stage == Stage::Break);   // Searching.
   CHECK(musicStage({true, true, false, true}, none).dots == StageView::kNoDots);
