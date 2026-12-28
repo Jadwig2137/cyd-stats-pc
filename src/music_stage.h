@@ -14,7 +14,8 @@ struct StageInput {
 
 struct StageView {
   Stage stage = Stage::None;
-  uint8_t dots = 0;  // 0: no dots. 1 to 3: the number still lit.
+  static const int8_t kNoDots = -1;
+  int8_t dots = kNoDots;  // 0 to 3: the number that is lit.
 };
 
 // A large spectrum in breaks and while the lyrics are searched for, a large
@@ -26,10 +27,11 @@ inline StageView musicStage(const StageInput &in, const LyricsBreak &pause) {
     view.stage = in.searching ? Stage::Break : Stage::Cover;
   } else if (pause.active) {
     view.stage = Stage::Break;
-    // One dot for each third of the break still to come.
+    // They count up to the moment the lines return. Quarters, so that all three are lit for a while.
     if (!isnan(pause.left)) {
-      const int thirds = (int)(3 * pause.left / pause.length);
-      view.dots = 1 + (thirds < 2 ? thirds : 2);
+      const float early = LyricsWindow::kReturn;
+      const int quarters = (int)(4 * (pause.left - early) / (pause.length - early));  // Still to come.
+      view.dots = 3 - (quarters < 3 ? quarters : 3);
     }
   }
   return view;

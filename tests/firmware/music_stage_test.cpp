@@ -18,13 +18,16 @@ int main() {
   const auto at = [](float left) { return LyricsBreak{true, left, 12}; };
   const StageInput ready{true, true, true, false};
   CHECK(musicStage(ready, none).stage == Stage::None);
-  CHECK(musicStage(ready, at(12)).stage == Stage::Break && musicStage(ready, at(12)).dots == 3);
-  CHECK(musicStage(ready, at(7.9f)).dots == 2 && musicStage(ready, at(3.9f)).dots == 1);
-  CHECK(musicStage(ready, at(8)).dots == 3 && musicStage(ready, at(4)).dots == 2);  // A dot goes out after its third.
-  CHECK(musicStage(ready, outro).stage == Stage::Break && musicStage(ready, outro).dots == 0);
+  CHECK(musicStage(ready, at(12)).stage == Stage::Break && musicStage(ready, at(12)).dots == 0);
+  // They count up, one more after each quarter of the 11 s in which they are visible.
+  CHECK(musicStage(ready, at(9.3f)).dots == 0 && musicStage(ready, at(9.2f)).dots == 1);
+  CHECK(musicStage(ready, at(6.6f)).dots == 1 && musicStage(ready, at(6.4f)).dots == 2);
+  CHECK(musicStage(ready, at(3.8f)).dots == 2 && musicStage(ready, at(3.7f)).dots == 3);
+  CHECK(musicStage(ready, at(1)).dots == 3);
+  CHECK(musicStage(ready, outro).stage == Stage::Break && musicStage(ready, outro).dots == StageView::kNoDots);
   CHECK(musicStage({true, true, false, true}, none).stage == Stage::Break);   // Searching.
-  CHECK(musicStage({true, true, false, true}, none).dots == 0);
-  CHECK(musicStage({true, true, false, true}, at(12)).dots == 0);             // Old lines do not count.
+  CHECK(musicStage({true, true, false, true}, none).dots == StageView::kNoDots);
+  CHECK(musicStage({true, true, false, true}, at(12)).dots == StageView::kNoDots);  // Old lines do not count.
   CHECK(musicStage({true, true, false, false}, at(12)).stage == Stage::Cover);
   CHECK(musicStage({true, true, false, false}, none).stage == Stage::Cover);  // No lyrics exist.
   CHECK(musicStage({true, false, false, false}, none).stage == Stage::None);  // "Enable lyrics in Sources" stays.

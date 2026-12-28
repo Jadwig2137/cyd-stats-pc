@@ -1,5 +1,19 @@
 # Verification snapshot
 
+## 5.4.2 (2026-12-28)
+
+The dots in a break count up from none to three until the lines come back (5.4.1), and they stand above the bars instead of below (5.4.2). Nothing else changed.
+
+- Firmware host tests: **14 of 14 passed**. Before each change, the new checks failed as they should. They cover the moment of each dot, also while only the bars are repainted.
+- Firmware source tests: 41 passed.
+- Looked at in pictures of all three looks: no dot, two dots, three dots, and with a banner.
+- Full C# suite: **868 passed**. Firmware build: **SUCCESS**, RAM 103,452 bytes (31.6%), application flash 1,598,745 bytes (81.3%).
+- 5.4.2 was flashed over USB, and the board reported it with 116,208 bytes free.
+
+**PENDING on the board**
+
+- [ ] A song with an intro or a marked break: the dots fill from the left, and all three are lit just before the line.
+
 ## 5.4.0 (2026-12-28)
 
 Merged as `b73ad82`. All tests ran on the finished code (`9545ae7`), on Windows:

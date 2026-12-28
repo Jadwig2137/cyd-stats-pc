@@ -80,7 +80,7 @@ The spectrum appears only over USB. Its area stays empty over Wi-Fi, when **Audi
 
 With **Synced lyrics** on, the lyrics view fills the moments without words.
 
-- **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. One of three dots goes out after each third of the break, and the lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that has gone out stays as an outline.
+- **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. Three dots above the bars count up: none is lit at the start and one more after each quarter of the break. Before 5.4.1 they were below the bars and went out one by one. The lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that is not lit is an outline.
 - **Song without lyrics:** the cover at its full 112×112 pixels, with title and artist next to it and the progress and spectrum below.
 - **Searching:** for up to about 9 seconds after a track change or a restart of the app, the break layout without dots. The cover layout also follows after those 9 seconds when the player reports no position, even if the song has lyrics.
 

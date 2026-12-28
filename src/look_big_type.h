@@ -20,7 +20,7 @@ class BigTypeLook {
 
   static int settingHeight(int count) { return (kNavTop - 1 - kSettingsTop) / count; }
   // The spectrum of the lyrics view: where it stands and how tall a bar can get.
-  static int barsBottom(const UiState &s) { return s.stageSize(202, 180, 202); }
+  static int barsBottom(const UiState &) { return 202; }
   static int barsHeight(const UiState &s) { return s.barsWithin(barsBottom(s) - kBarsTop, s.stageSize(22, 106, 202 - kBarsTop)); }
 
  private:
@@ -265,6 +265,8 @@ class BigTypeLook {
   static void lyrics(Canvas &c, const UiState &s) {
     const bool large = s.stage == Stage::Cover;
     large ? track(c, s, s.bars ? kCoverTop : 40) : smallTrack(c, s);
+    // Between the track and the bars. Drawn first, so that lines on their way out stay whole.
+    drawDots(c, s, 160, s.bars ? 80 : 134, s.bars ? 12 : 18, accent(s), kLine, kBlack);
     const float lag = s.linesLag();
     if (lag < 1 && !large && s.currentPicture && c.touches(66, 114)) {
       const ScriptStyle style = {12, 296, 12, 296, Align::Left, kBarlow16, kBarlow16, kBarlow13, 66, 180, 18, 3, 0, 0, 34};
@@ -290,9 +292,6 @@ class BigTypeLook {
       const int height = (s.spectrum[i] * tallest + 127) / 255;
       c.rect(12 + i * 298 / 32, bottom - height, 7, height, kWhite);
     }
-    c.clip(0, kNavTop);  // The dots rise from behind the tabs.
-    drawDots(c, s, 160, s.bars ? bottom + 12 : 134, s.bars ? 12 : 18, accent(s), kLine, kBlack);
-    c.unclip();
   }
 
   static uint16_t role(PluginColor color) {

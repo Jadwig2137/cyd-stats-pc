@@ -25,7 +25,7 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.4.0";
+static const char *const FIRMWARE_VERSION = "5.4.2";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // After the last tap while the PC is locked.
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
@@ -186,8 +186,11 @@ class Display {
     const bool clock = clockDue() && board.localTime(time);
     if (clock != ui.lockClock || (clock && time.second != ui.second)) scheduler.request();
     if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) scheduler.request();
-    // A break ends shortly before its line, so no new line announces that.
-    if (lyricsViewActive() && currentStage().stage != ui.stage) scheduler.request();
+    // A break ends shortly before its line, so no new line announces that. Neither does one announce a dot.
+    if (lyricsViewActive()) {
+      const StageView view = currentStage();
+      if (view.stage != ui.stage || view.dots != ui.dots) scheduler.request();
+    }
     // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
     const uint32_t pace = inMotion ? std::max((uint32_t)Motion::kFrameMs, scheduler.lastRenderMs * 3 / 2) : 80;
     if (!backlightOff && (inMotion || scheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); board.painted(); }
@@ -492,9 +495,11 @@ class Display {
   void paintScreen(int top = 0) {
     uint32_t startedAt = millis();
     const Stage before = ui.stage;
+    const int8_t dotsBefore = ui.dots;
     const bool clockBefore = ui.lockClock;
     updateUi();
-    if (ui.stage != before || ui.lockClock != clockBefore) top = 0;  // The bottom rows alone cannot show a new stage, nor a clock that comes or goes.
+    // The bottom rows alone cannot show a new stage or dot, nor a clock that comes or goes.
+    if (ui.stage != before || ui.dots != dotsBefore || ui.lockClock != clockBefore) top = 0;
     board.startPixels();
     uint32_t sent = painter.paint(canvas, [this](Canvas &c) { drawScreen(c, ui); },
       [this](int x, int y, int width, int height, const uint16_t *pixels) { board.pixels(x, y, width, height, pixels); }, top);

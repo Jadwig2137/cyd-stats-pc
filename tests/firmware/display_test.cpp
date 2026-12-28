@@ -783,7 +783,7 @@ static void lyricsBetweenPackets() {
     r.send();
     const uint32_t start = r.board.now, end = (uint32_t)((next - 1 - 10) * 1000);
     r.run(200);
-    CHECK(r.d.ui.stage == Stage::Break && r.d.ui.dots == 1);
+    CHECK(r.d.ui.stage == Stage::Break && r.d.ui.dots == 3);
     while (r.board.now - start < end - 10) r.pass();
     CHECK(r.d.ui.stage == Stage::Break);
     r.run(100);
@@ -1008,6 +1008,27 @@ static void spectrumPace() {
   }
 }
 
+// The dots are above the part that the spectrum repaints. A new one shows at its moment, not at the next tick.
+static void dotsComeAtOnce() {
+  for (bool overUsb : {true, false}) for (float next : {24.0f, 25.3f}) {
+    Rig r;
+    r.d.config.animations = false;
+    r.packet.overUsb = overUsb;
+    r.playMusic();
+    r.lines = {{0, ""}, {next, "First"}};
+    openLyrics(r);
+    r.connected = false;
+    r.send();
+    const uint32_t start = r.board.now;
+    playSound(r, 300);
+    CHECK(r.d.ui.stage == Stage::Break && r.d.ui.dots == 1 && r.d.ui.bars == overUsb);
+    while (r.d.ui.dots == 1 && r.board.now - start < 4000) playSound(r, 5);
+    CHECK(r.d.ui.dots == 2 && r.board.panel == whole(r.d.ui));
+    const float due = (next - 1) / 2;
+    CHECK(r.d.ui.position >= due && r.d.ui.position < due + 0.1f);
+  }
+}
+
 static void stageChangeRepaintsAll() {
   Rig r;
   r.playMusic();
@@ -1036,13 +1057,13 @@ static void stageChangeRepaintsAll() {
   other.lines = {{0, ""}, {60, "First"}};
   openLyrics(other);
   other.run(200);
-  CHECK(other.d.ui.stage == Stage::Break && other.d.ui.dots > 0);
+  CHECK(other.d.ui.stage == Stage::Break && other.d.ui.dots == 0);
   other.tapTrack();
-  CHECK(!other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == 0);
+  CHECK(!other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == StageView::kNoDots);
   other.tapTrack();
   CHECK(other.d.ui.stage == Stage::Break);
   other.tapTab(0);
-  CHECK(other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == 0);
+  CHECK(other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == StageView::kNoDots);
 }
 
 static void usbIsReadAfterPaint() {
@@ -1727,6 +1748,7 @@ int main() {
   searchThenCover();
   lyricsMessages();
   spectrumPace();
+  dotsComeAtOnce();
   stageChangeRepaintsAll();
   usbIsReadAfterPaint();
   picturesAreOrderedAndShown();

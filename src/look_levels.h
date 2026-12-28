@@ -24,7 +24,7 @@ class LevelsLook {
   static int bannerTop(const UiState &s) { return s.screen == Screen::Home && s.layout == Layout::Balanced ? 172 : 192; }
   static int settingHeight(const UiState &s) { return ((s.banner ? bannerTop(s) : 240) - kSettingsTop) / s.settingCount; }
   // The spectrum of the lyrics view: where it stands and how tall a bar can get.
-  static int barsBottom(const UiState &s) { return s.banner ? s.stageSize(192, 168, 192) : s.stageSize(240, 216, 240); }
+  static int barsBottom(const UiState &s) { return s.banner ? 192 : 240; }
   static int barsHeight(const UiState &s) {
     return s.barsWithin(barsBottom(s) - kBarsTop, s.banner ? s.stageSize(20, 94, 192 - kBarsTop) : s.stageSize(66, 142, 240 - kBarsTop));
   }
@@ -246,6 +246,9 @@ class LevelsLook {
       c.text(312 - width, y + 2, width, kArchivo13, kInk, time);
       progress(c, s, y + kProgressDrop, 6);
     } else smallTrack(c, s);
+    // Between the track and the bars. Drawn first, so that lines on their way out stay whole.
+    // A paler shade would hardly show on a pale cover colour, so a dot that is not lit is an outline.
+    drawDots(c, s, 184, s.bars ? 81 : s.banner ? 128 : 152, s.bars ? 12 : 18, kInk, kInk, color, 2);
     const float lag = s.linesLag();
     if (lag < 1 && !large && s.currentPicture && c.touches(66, 104)) {
       const ScriptStyle style = {56, 256, 56, 256, Align::Left, kArchivo13, kArchivo13, kArchivo13, 66, 170, 17, 2, 0, 0, 36};
@@ -272,8 +275,6 @@ class LevelsLook {
       const int height = (s.spectrum[i] * tallest + 127) / 255, x = kRail + i * 17 / 2;
       c.rect(x, bottom - height, kRail + (i + 1) * 17 / 2 - x, height, kInk);
     }
-    // A paler shade would hardly show on a pale cover colour, so a dot that is out keeps its outline.
-    drawDots(c, s, 184, s.bars ? bottom + 12 : s.banner ? 128 : 152, s.bars ? 12 : 18, kInk, kInk, color, 2);
   }
 
   struct Block { uint16_t fill, ink; };

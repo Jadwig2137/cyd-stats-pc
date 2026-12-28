@@ -206,7 +206,9 @@ static const std::vector<Shot> shots = {
   {"lyrics_long", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.currentLine = "And this is a line of lyrics that is long enough to need two whole lines, or even more"; s.accent = rgb(0x7FC8FF); }},
   {"lyrics_message", [](UiState &s) { s.screen = Screen::Media; s.lyricsView = true; s.lyricsMessage = true; s.previousLine = s.nextLine = ""; s.currentLine = "No lyrics for this track"; }},
   {"lyrics_break", [](UiState &s) { breakOf(s); }},
-  {"lyrics_break_outro", [](UiState &s) { breakOf(s); s.dots = 0; s.nextLine = ""; }},
+  {"lyrics_break_outro", [](UiState &s) { breakOf(s); s.dots = StageView::kNoDots; s.nextLine = ""; }},
+  {"lyrics_break_start", [](UiState &s) { breakOf(s); s.dots = 0; }},
+  {"lyrics_break_end", [](UiState &s) { breakOf(s); s.dots = 3; }},
   {"lyrics_break_wifi", [](UiState &s) { breakOf(s); withoutBars(s); }},
   {"lyrics_break_banner", [](UiState &s) { breakOf(s); s.banner = &needsYou; }},
   {"lyrics_cover", [](UiState &s) { coverOf(s); }},
@@ -492,6 +494,27 @@ static void checkSpectrumTop() {
   }
 }
 
+// With bars the dots stand between the track and the bars, and a repaint of the bars leaves them alone.
+static void checkDotsAboveBars() {
+  for (Look look : looks) for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) {
+    UiState s = live(look);
+    breakOf(s);
+    s.banner = banner;
+    for (uint8_t &bar : s.spectrum) bar = 255;
+    s.dots = 0;
+    const Panel none = whole(s);
+    s.dots = 3;
+    const Panel all = whole(s);
+    int first = 240, last = -1;
+    for (int i = 0; i < 320 * 240; i++) if (none[i] != all[i]) { first = std::min(first, i / 320); last = i / 320; }
+    CHECK(first >= 68 && last >= first + 7 && last < spectrumTop(s));
+    // The tallest bars keep a gap to them.
+    for (uint8_t &bar : s.spectrum) bar = 0;
+    const Panel quiet = whole(s);
+    for (int i = 0; i < (last + 6) * 320; i++) CHECK(quiet[i] == all[i]);
+  }
+}
+
 // Lines in Japanese script keep to their rows, also while a new one moves in: a repaint of the spectrum
 // alone would leave anything else behind.
 static void checkScriptRows() {
@@ -767,6 +790,7 @@ int main(int count, char **arguments) {
   checkLongTime();
   checkClock();
   checkSpectrumTop();
+  checkDotsAboveBars();
   checkScriptRows();
   checkScriptPrevious();
   checkLatePicture();
