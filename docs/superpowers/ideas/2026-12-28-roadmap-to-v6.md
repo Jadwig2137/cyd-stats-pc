@@ -1,13 +1,14 @@
 # Roadmap from 5.2 to v6
 
-Written on 2026-12-28. Nothing here is built yet. The versions are planned first, and each one gets its own design and plan before any code.
+Written on 2026-12-28. 5.2 is built, the rest is not. The versions are planned first, and each one gets its own design and plan before any code.
 
 | Version | Theme | State |
 | :--- | :--- | :--- |
-| 5.2 | Follow the music | Design approved: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
+| 5.2 | Follow the music | Built and merged on 2026-12-28: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
 | Web emulator | The display in a browser, for friends and ideas | Idea accepted, comes after 5.2. It is not a firmware version. |
 | 5.3 | Japanese lyrics in the original script | Idea accepted, first memory test done |
 | 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
+| 5.5 | Smooth lyrics | Idea from the user, no design yet |
 | v6 | Plugins with touch and pictures | Outline only |
 
 The display stands under the monitor. It is mostly watched, not touched.
@@ -80,6 +81,27 @@ Lines appear in the original script, with small romaji under the current line.
 - A setting turns the clock off.
 
 **Open:** what the clock looks like in each look, and whether a tap leaves it.
+
+## 5.5: smooth lyrics
+
+The lines still jump from one to the next. They should move and change smoothly.
+
+**Why they jump today:** the display only moves the new text a little.
+
+- The old lines disappear at once. The new ones appear 18 to 36 px below their place and rise in 0.38 s.
+- The next line does not travel to the middle. It vanishes at the bottom and appears again in the middle, larger and in another colour.
+- A line on two rows is taller than one on a single row, so the lines around it change their place at the same moment.
+
+**Idea:** the lyrics scroll like one sheet. The next line moves up into the middle and takes on its colour on the way, the old one moves up and fades. Breaks and the music stage join in without a cut.
+
+**Open:**
+
+- The fonts have fixed sizes, so a line cannot simply grow. Either the size changes during a short fade, or all lines have the same size and only the colour changes.
+- Highlighting word by word needs lyrics with a time for every word. Whether the source has them is not checked.
+- The time a frame takes. All frames together averaged 21 ms with firmware 5.1.0, and a scroll redraws more of the screen. First measure it on the board.
+- The Japanese lines of 5.3 are pictures and have to move the same way.
+
+The web emulator helps here: movements can be tried and compared in the browser before anything is flashed.
 
 ## v6: plugins that do more
 
