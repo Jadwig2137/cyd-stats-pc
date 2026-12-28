@@ -1,19 +1,23 @@
 #pragma once
 
+#include <stdlib.h>
+
 #include "ui_state.h"
 
 // Bright screen: readings fill columns like tanks, the tabs stand on the left edge.
 class LevelsLook {
  public:
   static constexpr int kRail = 48, kTabTop = 30, kTabHeight = 46, kSettingsTop = 38;
+  static constexpr int kClockBanner = 176;  // Where the tanks of the clock end.
 
   static void draw(Canvas &c, const UiState &s) {
+    if (s.lockClock) return lockClock(c, s);
     c.rect(kRail, 0, 320 - kRail, 240, kPaper);
     if (s.screen == Screen::Home) home(c, s);
     else if (s.screen == Screen::Plugins) plugins(c, s);
     else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
     else settings(c, s);
-    if (const PluginAlert *alert = s.banner ? s.banner : s.leavingBanner) banner(c, *alert, bannerTop(s), (int)((240 - bannerTop(s)) * s.bannerLag));
+    if (const PluginAlert *alert = s.banner ? s.banner : s.leavingBanner) banner(c, *alert, bannerTop(s), kRail, (int)((240 - bannerTop(s)) * s.bannerLag));
     rail(c, s);
   }
 
@@ -28,6 +32,7 @@ class LevelsLook {
  private:
   static constexpr uint16_t kInk = rgb(0x14161B), kPaper = rgb(0xFFFDF7), kStone = rgb(0xECE8DC), kLine = rgb(0xCFCABB);
   static constexpr uint16_t kGrey = rgb(0x565A66), kWhite = rgb(0xFFFFFF), kYellow = rgb(0xFFD84A), kRed = rgb(0xD9230F);
+  static constexpr uint16_t kBlue = rgb(0x6EA8FF), kBlueTrack = rgb(0xD9E7FF), kOrange = rgb(0xFF9F55), kOrangeTrack = rgb(0xFFE4CD);
   // From the top of the large cover to the progress bar, and where bars below both may begin.
   static constexpr int kCoverTop = 8, kProgressDrop = 116, kBarsTop = kCoverTop + kProgressDrop + 10;
 
@@ -43,21 +48,45 @@ class LevelsLook {
     c.text(0, 222, kRail, kArchivo13, kWhite, s.link == Link::Waiting ? "Wait" : s.linkText(), Align::Center);
   }
 
-  static void banner(Canvas &c, const PluginAlert &alert, int y, int hidden) {
-    const uint16_t mark = alert.level == PluginAlertLevel::Finished ? rgb(0x5ED6AC) : alert.level == PluginAlertLevel::Slow ? rgb(0xFF9F55) : kYellow;
+  // Covers the whole screen while the PC is locked: a tank for the hour of the day and one for the minute of the hour.
+  static void lockClock(Canvas &c, const UiState &s) {
+    tank(c, 0, "Hour", hourText(s), 24, kBlue, kBlueTrack);
+    tank(c, 160, "Minute", minuteText(s), 60, kOrange, kOrangeTrack);
+    if (s.banner) return banner(c, *s.banner, kClockBanner, 0, 0);
+    c.rect(0, kClockBanner, 320, 240 - kClockBanner, kPaper);
+    c.text(12, kClockBanner + 10, 196, kArchivo22, kInk, s.weekday);
+    c.text(12, kClockBanner + 38, 196, kArchivo15, kGrey, s.date);
+    if (!s.weather) return;
+    const Text degrees = weatherTemperature(s, false);
+    const int width = Canvas::textWidth(kArchivo22, degrees), x = width > 64 ? 312 - width : 248;
+    c.icon(weatherIcon(s), x - 32, kClockBanner + 18, 28, kInk);
+    c.text(x, kClockBanner + 20, width, kArchivo22, kInk, degrees);
+  }
+
+  static void tank(Canvas &c, int x, const char *name, const char *digits, int full, uint16_t fill, uint16_t track) {
+    const int level = kClockBanner * atoi(digits) / full, width = Canvas::textWidth(kArchivo100, digits);
+    c.rect(x, 0, 160, kClockBanner - level, track);
+    c.rect(x, kClockBanner - level, 160, level, fill);
+    c.text(x + 12, 10, 136, kArchivo15, kInk, name);
+    c.text(x + (160 - width) / 2, kClockBanner - 14 - kArchivo100.baseline, width, kArchivo100, kInk, digits);
+  }
+
+  static void banner(Canvas &c, const PluginAlert &alert, int y, int left, int hidden) {
+    const uint16_t mark = alert.level == PluginAlertLevel::Finished ? rgb(0x5ED6AC) : alert.level == PluginAlertLevel::Slow ? kOrange : kYellow;
     const int height = 240 - y, middle = y + height / 2 + hidden;
     const bool tall = height > 60;
-    c.rect(kRail, y + hidden, 320 - kRail, height, kInk);
-    c.icon(alertIcon(alert.level), 60, middle - 14, 28, mark);
+    const int x = left + 52, width = 312 - x;
+    c.rect(left, y + hidden, 320 - left, height, kInk);
+    c.icon(alertIcon(alert.level), left + 12, middle - 14, 28, mark);
     const Font &title = tall ? kArchivo22 : kArchivo15;
-    if (!alert.detail[0]) return c.text(100, middle - title.size / 2, 212, title, kWhite, alert.title);
-    c.text(100, middle - (tall ? 24 : 18), 212, title, kWhite, alert.title);
-    c.text(100, middle + (tall ? 7 : 4), 212, kArchivo13, kWhite, alert.detail);
+    if (!alert.detail[0]) return c.text(x, middle - title.size / 2, width, title, kWhite, alert.title);
+    c.text(x, middle - (tall ? 24 : 18), width, title, kWhite, alert.title);
+    c.text(x, middle + (tall ? 7 : 4), width, kArchivo13, kWhite, alert.detail);
   }
 
   static void column(Canvas &c, const UiState &s, int index, int top, int bottom, const char *name, float value, const char *detail, bool warning) {
-    static const uint16_t fills[] = {rgb(0x6EA8FF), rgb(0xFF9F55), rgb(0xC9A1FF), rgb(0x5ED6AC)};
-    static const uint16_t tracks[] = {rgb(0xD9E7FF), rgb(0xFFE4CD), rgb(0xEFE3FF), rgb(0xD3F4E7)};
+    static const uint16_t fills[] = {kBlue, kOrange, rgb(0xC9A1FF), rgb(0x5ED6AC)};
+    static const uint16_t tracks[] = {kBlueTrack, kOrangeTrack, rgb(0xEFE3FF), rgb(0xD3F4E7)};
     const int x = kRail + index * 68, height = bottom - top, level = (int)s.fill(value, height);
     const uint16_t fill = s.offline() ? rgb(0xC4C1B8) : warning ? kRed : fills[index];
     // White text must stay on red, so a warning fills the whole column.

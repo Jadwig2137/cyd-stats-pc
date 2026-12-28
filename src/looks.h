@@ -19,7 +19,7 @@ inline int spectrumTop(const UiState &s) {
   return top / 10 * 10;
 }
 
-enum class TouchKind : uint8_t { None, Page, Banner, Previous, PlayPause, Next, Lyrics, Section, Setting };
+enum class TouchKind : uint8_t { None, Page, Banner, Previous, PlayPause, Next, Lyrics, Section, Setting, Clock };
 struct TouchAction {
   TouchKind kind;
   uint8_t index;  // Page, section or setting row.
@@ -28,6 +28,7 @@ struct TouchAction {
 // What a touch at (x, y) means on the screen described by s.
 inline TouchAction touchAction(const UiState &s, int x, int y) {
   const bool levels = s.look == Look::Levels;
+  if (s.lockClock) return {s.banner && y >= (levels ? LevelsLook::kClockBanner : BigTypeLook::kNavTop) ? TouchKind::Banner : TouchKind::Clock, 0};
   const int left = levels ? LevelsLook::kRail : 0;
   if (levels && x < left) {
     if (y < LevelsLook::kTabTop) return {TouchKind::None, 0};

@@ -18,7 +18,7 @@
 
 static const Look looks[] = {Look::BigType, Look::Gauges, Look::Levels};
 static const char *const lookNames[] = {"big_type", "gauges", "levels"};
-static const Scene scenes[] = {Scene::Desktop, Scene::Gaming, Scene::Music, Scene::Paused, Scene::Agent, Scene::Off};
+static const Scene scenes[] = {Scene::Desktop, Scene::Gaming, Scene::Music, Scene::Paused, Scene::Agent, Scene::Off, Scene::Locked};
 static const char *const kFirstSong = "Paper Lanterns", *const kSecondSong = "Night Bus";
 
 // The page on a computer with 60 pictures per second, and what a visitor does with it.
@@ -51,6 +51,7 @@ struct Page {
   void tapPlayPause() { e.tap(levels() ? 150 : 160, 175); }
   void tapNext() { e.tap(levels() ? 218 : 267, 175); }
   void tapBanner() { e.tap(200, 222); }
+  void tapClock() { e.tap(160, 100); }
 
   bool hiddenAlert() {
     const PluginAlert &alert = d().plugins.snapshot().alert;
@@ -110,6 +111,13 @@ static void scenesShowWhatTheyPromise() {
       Page page = after(Scene::Off);
       CHECK(page.ui().screen == Screen::Home && page.ui().link == Link::Offline);
       CHECK(page.ui().offlineSeconds >= 21 && page.ui().offlineSeconds <= 22);
+    }
+    {
+      Page page = after(Scene::Locked);
+      const UiState &ui = page.ui();
+      CHECK(ui.lockClock && !strcmp(ui.weekday, "Monday") && !strcmp(ui.date, "28 December") && ui.second <= 2);
+      CHECK(ui.screen == Screen::Home && ui.link == Link::Live && !ui.banner && !ui.title[0]);
+      CHECK(ui.weather && ui.temperature == 21.4f && !strcmp(ui.weatherText, "Partly cloudy"));
     }
   }
 
@@ -175,6 +183,73 @@ static void scenesGoOn() {
   CHECK(!strcmp(page.ui().title, kSecondSong) && page.ui().stage == Stage::Cover && page.ui().cover);
   page.run(29000);
   CHECK(!strcmp(page.ui().title, kFirstSong) && page.ui().position < 2 && page.ui().stage == Stage::Break && page.ui().dots == 3);
+}
+
+// Only the scene Locked has the clock. A tap shows the page under it for 30 s.
+static void lockedPcShowsTheClock() {
+  for (Scene scene : scenes) {
+    Page page(scene);
+    CHECK(page.ui().lockClock == (scene == Scene::Locked));  // From the first picture on.
+    page.run(3000);
+    CHECK(page.ui().lockClock == (scene == Scene::Locked));
+  }
+  for (Look look : looks) {
+    Page page(Scene::Locked);
+    page.e.setLook(look);
+    page.run(5000);
+    CHECK(page.ui().lockClock && page.ui().look == look);
+    page.tapClock();
+    CHECK(!page.ui().lockClock && page.ui().screen == Screen::Home);
+    page.run(29500);
+    CHECK(!page.ui().lockClock);
+    page.run(700);
+    CHECK(page.ui().lockClock && !strcmp(page.ui().clock, "14:32"));
+
+    // The tabs work meanwhile, and each tap starts the 30 s again. The clock comes back over the open page.
+    page.tapClock();
+    page.run(20000);
+    page.tapTab(1);
+    page.run(20000);
+    CHECK(!page.ui().lockClock && page.ui().screen == Screen::Plugins);
+    page.run(10500);
+    CHECK(page.ui().lockClock && page.d().currentPage == 1 && !strcmp(page.ui().clock, "14:33"));
+
+    // Without music the playback buttons do nothing, as in Desktop.
+    page.tapClock();
+    page.tapTab(2);
+    page.tapPlayPause();
+    page.run(1500);
+    CHECK(page.ui().screen == Screen::Media && !page.ui().playing && !page.ui().title[0]);
+    page.run(29000);
+    CHECK(page.ui().lockClock && page.d().currentPage == 2);
+  }
+
+  // A slider changes what is under the clock.
+  Page page(Scene::Locked);
+  page.e.setSlider(Slider::Cpu, 95);
+  page.run(1100);
+  CHECK(page.ui().lockClock && page.d().stats.cpu == 95 && page.e.slider(Slider::Cpu) == 95);
+  page.tapClock();
+  CHECK(!page.ui().lockClock && page.ui().cpuAlert);
+
+  // The next scene is not locked, and this one starts with its clock again.
+  page.e.start(Scene::Desktop);
+  page.run(100);
+  CHECK(!page.ui().lockClock && page.ui().screen == Screen::Home);
+  page.e.start(Scene::Locked);
+  page.run(100);
+  CHECK(page.ui().lockClock && page.d().currentPage == 0);
+}
+
+// Monday, 28 December ends and the calendar goes on. In the dark nothing is painted, which makes these nine hours short.
+static void theCalendarRunsOn() {
+  Page page(std::string("scene=locked&t=3600&sleep=1&sleep-from=15:00&sleep-to=00:00"));
+  CHECK(page.e.asleep());
+  int minutes = 0;
+  for (; page.e.dark() && minutes < 600; minutes++) for (int i = 0; i < 600; i++) page.e.advance(100);
+  page.run(100);
+  CHECK(minutes == 8 * 60 + 28 && page.ui().lockClock);
+  CHECK(!strcmp(page.ui().clock, "00:00") && !strcmp(page.ui().weekday, "Tuesday") && !strcmp(page.ui().date, "29 December"));
 }
 
 // One line of the song needs two rows, the others one, and none is cut. Widths and fonts are those of the looks.
@@ -317,6 +392,7 @@ static void checkLink(Page &page) {
   if (!page.e.dark()) {
     CHECK(a.ui.screen == b.ui.screen && a.ui.stage == b.ui.stage && a.ui.look == b.ui.look && a.ui.link == b.ui.link);
     CHECK(!a.ui.banner == !b.ui.banner && !strcmp(a.ui.clock, b.ui.clock));
+    CHECK(a.ui.lockClock == b.ui.lockClock && !strcmp(a.ui.weekday, b.ui.weekday) && !strcmp(a.ui.date, b.ui.date));
     CHECK(isnan(a.ui.position) ? isnan(b.ui.position) : fabsf(a.ui.position - b.ui.position) < 1);
   }
   CHECK(copy.e.link() == page.e.link());
@@ -336,6 +412,7 @@ static void linkKeepsTheView() {
     if (scene == Scene::Music || scene == Scene::Paused) page.tapTrack();
     if (scene == Scene::Agent) page.tapBanner();
     if (scene == Scene::Off) page.tapTab(2);
+    if (scene == Scene::Locked) page.tapClock();
     page.run(400);
     CHECK(page.hiddenAlert() == (scene == Scene::Agent));
     checkLink(page);
@@ -399,6 +476,43 @@ static void linkKeepsTheView() {
     CHECK(copy.e.dark());
   }
 
+  for (Look look : looks) {  // The clock, the page under it, and one that was tapped away.
+    Page page(Scene::Locked);
+    page.e.setLook(look);
+    page.run(5500);
+    const std::string start = "scene=locked&t=", name = look == Look::BigType ? "" : look == Look::Gauges ? "&look=gauges" : "&look=levels";
+    CHECK(page.e.link() == start + "5&page=home" + name);
+    page.tapClock();
+    page.tapTab(1);
+    page.run(500);
+    CHECK(page.e.link() == start + "6&page=plugins" + name + "&clock=hidden");
+    checkLink(page);
+    Page copy(page.e.link());
+    CHECK(!copy.ui().lockClock && copy.ui().screen == Screen::Plugins);
+    copy.run(29000);
+    CHECK(!copy.ui().lockClock);
+    copy.run(2000);
+    CHECK(copy.ui().lockClock && copy.d().currentPage == 1);
+    page.run(30000);
+    CHECK(page.ui().lockClock && page.e.link() == start + "36&page=plugins" + name);
+    checkLink(page);
+  }
+  {  // The settings opened from the clock, up to a schedule that makes it dark.
+    Page page(Scene::Locked);
+    page.run(1000);
+    page.tapClock();
+    page.tapTab(3);
+    page.tapSection(2);
+    page.run(400);
+    checkLink(page);
+    page.e.open("scene=locked&page=settings&section=2&sleep-from=14:00&sleep-to=15:00&clock=hidden");
+    CHECK(!page.e.dark() && page.ui().screen == Screen::Settings && !page.ui().lockClock);
+    page.tapRow(0);
+    page.run(100);
+    CHECK(page.e.dark() && page.e.asleep());
+    checkLink(page);
+  }
+
   // A link keeps at most an hour.
   Page page(std::string("scene=desktop&t=3595&page=home"));
   page.run(8000);
@@ -430,6 +544,10 @@ static void brokenLinks() {
   Page page(std::string("scene=gaming&look=7&cpu=-5&gpu=1e99&temp=60&sleep-from=99:99&page=settings"));
   CHECK(page.e.scene() == Scene::Gaming && page.d().config.look == Look::BigType && page.ui().screen == Screen::Settings);
   CHECK(page.e.slider(Slider::Cpu) == 64 && page.e.slider(Slider::Gpu) == 97 && page.e.slider(Slider::Temperature) == 60);
+  // Only a locked PC has a clock to hide.
+  CHECK(Page(std::string("scene=desktop&t=5&page=home&clock=hidden")).e.link() == "scene=desktop&t=5&page=home");
+  CHECK(Page(std::string("scene=locked&clock=x")).ui().lockClock && Page(std::string("scene=locked&clock=")).ui().lockClock);
+  CHECK(!Page(std::string("scene=locked&clock=hidden.")).ui().lockClock);
   // The song decides how far it goes, wherever it stands in the link.
   CHECK(Page(std::string("at=45&song=2&scene=music")).d().media.title == kSecondSong);
   CHECK(Page(std::string("at=45&song=2&scene=music")).ui().position < 1);
@@ -632,16 +750,16 @@ static void save(const std::string &path, const uint16_t *panel) {
 }
 
 static void savePictures(const std::string &folder) {
-  static const char *const names[] = {"desktop", "gaming", "music", "paused", "agent", "off"};
+  static const char *const names[] = {"desktop", "gaming", "music", "paused", "agent", "off", "locked"};
   for (int look = 0; look < 3; look++) {
     const std::string start = folder + "/" + lookNames[look] + "-";
-    for (int scene = 0; scene < 6; scene++) {
+    for (int scene = 0; scene < kSceneCount; scene++) {
       Page page(scenes[scene]);
       page.e.setLook(looks[look]);
       page.run(2000);
       save(start + names[scene] + ".ppm", page.e.panel());
       page.tapTab(1);
-      if (page.d().currentPage != 1) page.tapTab(1);  // The first tap hid the banner.
+      if (page.d().currentPage != 1) page.tapTab(1);  // The first tap hid the banner or the clock.
       page.run(1000);
       save(start + names[scene] + "-plugins.ppm", page.e.panel());
     }
@@ -662,6 +780,8 @@ static void savePictures(const std::string &folder) {
 int main(int count, char **arguments) {
   scenesShowWhatTheyPromise();
   scenesGoOn();
+  lockedPcShowsTheClock();
+  theCalendarRunsOn();
   linesFit();
   everySceneHasAPluginPage();
   slidersHold();

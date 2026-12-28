@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 #include <memory>
@@ -121,6 +122,8 @@ class Emulator : public Board {
     if (alert.present && !display_->alertBanner.active(alert)) add("alert", "hidden");
     // The data is too old for a lit display, so a tap has woken it. The light needs a moment to go off.
     if (scene_ == Scene::Off && !dark() && sceneMs() > AUTO_BACKLIGHT_OFF_AFTER_MS - kOffAgeMs + 100) add("awake", "1");
+    // A tap has put the clock of the locked PC away. In the dark that makes no difference.
+    if (scene_ == Scene::Locked && !dark() && !display_->clockShown()) add("clock", "hidden");
     return out;
   }
 
@@ -131,6 +134,7 @@ class Emulator : public Board {
     show(view, kLeadMs);
     if (view.hidden && display_->ui.banner) display_->alertBanner.tap();
     if (view.awake && view.scene == Scene::Off && dark()) display_->touch(0, 0);
+    if (view.clockHidden && view.scene == Scene::Locked) display_->touch(0, 0);
     display_->settingsSection = view.section;
     if (view.page >= 0) display_->openPage(view.page);
     display_->scheduler.request();
@@ -140,9 +144,10 @@ class Emulator : public Board {
 
   // Board
   uint32_t millis() override { return now_; }
-  bool localTime(int &hour, int &minute) override {
-    hour = minuteOfDay() / 60;
-    minute = minuteOfDay() % 60;
+  bool localTime(LocalTime &out) override {
+    const time_t moment = kFirstDay + kClockStart * 60 + sceneMs() / 1000;
+    const tm &parts = *gmtime(&moment);
+    out = {parts.tm_hour, parts.tm_min, parts.tm_sec, parts.tm_wday, parts.tm_mday, parts.tm_mon + 1};
     return true;
   }
   void startPixels() override {}
@@ -183,6 +188,7 @@ class Emulator : public Board {
   static const uint32_t kSceneStartMs = 60000;  // The scene's time 0 on the clock of the board.
   static const uint32_t kOffAgeMs = 20000;      // How old the last data is when Off starts.
   static const uint32_t kLeadMs = 12000;        // Longer than the display searches for lyrics.
+  static const time_t kFirstDay = 1798416000;   // Every scene starts on Monday, 28 December 2026.
   static const int kLastSecond = 3600;
   static const int kSliders = 3;
   static constexpr const char *kPages[] = {"home", "plugins", "media", "settings"};
@@ -197,7 +203,7 @@ class Emulator : public Board {
     Scene scene = Scene::Music;
     DisplayConfig config;
     int seconds = 0, page = -1, section = 0;  // Page -1: the one that the scene opens.
-    bool lyricsView = true, hidden = false, awake = false;
+    bool lyricsView = true, hidden = false, awake = false, clockHidden = false;
     float sliders[kSliders] = {NAN, NAN, NAN};
     int song = 0, at = 0;
     bool playing = true;
@@ -301,6 +307,7 @@ class Emulator : public Board {
     Packet packet;
     packet.overUsb = true;
     packet.sender = "Example PC";
+    packet.locked = scene_ == Scene::Locked;
     packet.weather = sceneWeather();
     Telemetry &stats = packet.stats;
     stats.cpu = reading(Slider::Cpu);
@@ -442,6 +449,7 @@ class Emulator : public Board {
     else if (name == "playing") whole(value, 0, 1, playing);
     else if (name == "alert") view.hidden = word(value) == "hidden";
     else if (name == "awake") yesNo(value, view.awake);
+    else if (name == "clock") view.clockHidden = word(value) == "hidden";
     else {
       for (int i = 0; i < kSliders; i++) if (name == kSliderNames[i]) number(value, 0, 100, view.sliders[i]);
     }

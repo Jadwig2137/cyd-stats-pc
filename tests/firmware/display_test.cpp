@@ -22,8 +22,10 @@ static const uint32_t kNearOverflow = UINT32_MAX - 8000;
 
 struct FakeBoard : Board {
   uint32_t now = 1000;
-  int hour = 14, minute = 32;
+  int hour = 14, minute = 32, second = 20, weekday = 1, day = 28, month = 12;
   bool timeKnown = true;
+  bool timeComes = false;  // It arrives in the middle of every paint: unknown when a paint first asks, then known.
+  bool asked = true;
   Panel panel = Panel(320 * 240, 0xF81F);
   std::string log;  // "p" for each paint, "+" and "-" for the light, in order.
   std::string command;
@@ -36,10 +38,11 @@ struct FakeBoard : Board {
   uint32_t textsMs = 0;  // How long collecting its texts takes.
 
   uint32_t millis() override { return now; }
-  bool localTime(int &h, int &m) override {
-    if (!timeKnown) return false;
-    h = hour;
-    m = minute;
+  bool localTime(LocalTime &out) override {
+    const bool first = !asked;
+    asked = true;
+    if (!timeKnown || (timeComes && first)) return false;
+    out = {hour, minute, second, weekday, day, month};
     return true;
   }
   void startPixels() override {
@@ -69,6 +72,7 @@ struct FakeBoard : Board {
     strcpy(out.connection, "192.168.1.20, -58 dBm");
     strcpy(out.memory, "214 KB, OTA off");
     now += textsMs;
+    asked = false;
   }
   void painted() override { polls++; }
   int paints() const { return (int)paintedAt.size(); }
@@ -1218,9 +1222,490 @@ static void romajiCanBeHidden() {
   CHECK(Media().romaji);
 }
 
+static void setLocked(Rig &r, bool locked) {
+  r.packet.locked = locked;
+  r.send();
+  r.run(100);
+}
+
+// What the panel shows, which is also what the rules say. Only a whole picture counts.
+static bool clockThere(Rig &r) {
+  CHECK(r.d.clockShown() == r.d.ui.lockClock);
+  CHECK(r.board.panel == whole(r.d.ui));
+  return r.d.ui.lockClock;
+}
+
+// Runs until the clock is gone. That takes no more than 100 ms.
+static void clockLeaves(Rig &r) {
+  for (int i = 0; i < 20 && r.d.ui.lockClock; i++) r.pass();
+  CHECK(!r.d.ui.lockClock);
+}
+
+static void until(Rig &r, uint32_t from, uint32_t ms) {
+  while (r.board.now - from < ms) r.pass();
+}
+
+static bool still(const UiState &s) {
+  return s.screenLag == 0 && s.sectionLag == 0 && s.vramLag == 0 && s.partLag == 0 && s.empty == 0 && s.titleLag == 0 && s.lineLag == 0 &&
+         s.stageLag == 0 && s.bannerLag == 0 && s.coverFade == 0 && s.press == 0 && !s.leavingBanner;
+}
+
+static void clockWhileLocked() {
+  for (Look look : looks) for (uint8_t page = 0; page < 4; page++) {
+    Rig r;
+    r.setLook(look);
+    r.d.openPage(page);
+    r.run(1000);
+    CHECK(!clockThere(r));
+    r.packet.stats.cpu = 80;  // A movement that is under way ends with the page.
+    setLocked(r, true);
+    CHECK(clockThere(r) && r.d.currentPage == page && still(r.d.ui));
+    CHECK(!strcmp(r.d.ui.clock, "14:32") && r.d.ui.second == 20 && !strcmp(r.d.ui.weekday, "Monday") && !strcmp(r.d.ui.date, "28 December"));
+    r.run(60000);
+    CHECK(clockThere(r));
+
+    // The page comes back at once and at rest, although its numbers have changed.
+    r.packet.stats.cpu = 10;
+    r.packet.locked = false;
+    r.send();
+    clockLeaves(r);
+    CHECK(still(r.d.ui) && r.d.ui.cpu == 10);
+    CHECK(!clockThere(r) && r.d.currentPage == page && r.board.saves == 1);
+  }
+  CHECK(!Packet().locked);  // Older apps do not send it.
+
+  // The light comes on with the clock already there.
+  Rig r;
+  r.d.config.sleepEnabled = true;
+  r.setClock(23, 30);
+  setLocked(r, true);
+  CHECK(r.dark() && r.logEnds("-"));
+  const std::string before = r.board.log;
+  r.tap(160, 100);
+  CHECK(r.dark());
+  r.board.hour = 7;
+  while (r.dark()) r.pass();
+  CHECK(r.board.log.compare(0, before.size() + 2, before + "p+") == 0 && r.d.ui.lockClock);
+  CHECK(clockThere(r));
+}
+
+static void clockFollowsTheTime() {
+  struct Moment { int hour, minute, second, weekday, day, month; const char *clock, *name, *date; };
+  static const Moment moments[] = {
+    {23, 59, 59, 4, 31, 12, "23:59", "Thursday", "31 December"}, {0, 0, 0, 5, 1, 1, "00:00", "Friday", "1 January"},
+    {23, 59, 59, 3, 30, 9, "23:59", "Wednesday", "30 September"}, {0, 0, 0, 4, 1, 10, "00:00", "Thursday", "1 October"},
+    {23, 59, 59, 0, 28, 2, "23:59", "Sunday", "28 February"}, {0, 0, 0, 1, 1, 3, "00:00", "Monday", "1 March"},
+    {9, 5, 7, 2, 7, 4, "09:05", "Tuesday", "7 April"}, {9, 5, 7, 6, 7, 5, "09:05", "Saturday", "7 May"},
+    {1, 2, 3, 1, 7, 6, "01:02", "Monday", "7 June"}, {1, 2, 3, 1, 7, 7, "01:02", "Monday", "7 July"},
+    {1, 2, 3, 1, 7, 8, "01:02", "Monday", "7 August"}, {1, 2, 3, 1, 7, 11, "01:02", "Monday", "7 November"}};
+  for (Look look : looks) {
+    Rig r;
+    r.setLook(look);
+    setLocked(r, true);
+    for (const Moment &moment : moments) {
+      r.board.hour = moment.hour; r.board.minute = moment.minute; r.board.second = moment.second;
+      r.board.weekday = moment.weekday; r.board.day = moment.day; r.board.month = moment.month;
+      r.run(1100);
+      CHECK(clockThere(r) && !strcmp(r.d.ui.clock, moment.clock) && r.d.ui.second == moment.second);
+      CHECK(!strcmp(r.d.ui.weekday, moment.name) && !strcmp(r.d.ui.date, moment.date));
+    }
+  }
+  // Each second comes when it begins, not with the next packet or the next look at everything.
+  Rig r;
+  r.connected = false;
+  setLocked(r, true);
+  for (int i = 0; i < 8; i++) {
+    r.board.second++;
+    r.run(100);
+    CHECK(clockThere(r) && r.d.ui.second == r.board.second);
+  }
+}
+
+// Without the time there is no clock, and never a wrong one.
+static void clockNeedsTheTime() {
+  Rig r;
+  r.board.timeKnown = false;
+  setLocked(r, true);
+  r.run(3000);
+  CHECK(!clockThere(r) && r.d.ui.screen == Screen::Home);
+  r.board.timeKnown = true;
+  r.run(100);
+  CHECK(clockThere(r) && !strcmp(r.d.ui.clock, "14:32"));
+  r.board.timeKnown = false;
+  r.run(100);
+  CHECK(!clockThere(r));
+}
+
+// Every message carries the state, so a lost one only delays the change.
+static void clockSurvivesLostMessages() {
+  Rig r;
+  setLocked(r, true);
+  CHECK(clockThere(r));
+  r.connected = false;
+  r.run(2500);  // The PC was unlocked, but nobody heard it.
+  CHECK(clockThere(r));
+  setLocked(r, false);
+  CHECK(!clockThere(r));
+}
+
+static void clockGoesWithTheData() {
+  for (Look look : looks) {
+    Rig r;
+    r.setLook(look);
+    setLocked(r, true);
+    r.silentFor(4900);
+    CHECK(clockThere(r));
+    r.silentFor(5200);
+    CHECK(!clockThere(r) && r.d.ui.link == Link::Offline && r.d.ui.screen == Screen::Home);
+    r.silentFor(29900);
+    CHECK(!clockThere(r) && !r.dark());
+    r.silentFor(30100);
+    CHECK(r.dark());
+    // A tap in the dark only wakes it. That is no tap on the clock.
+    r.tap(160, 100);
+    CHECK(!r.dark() && !r.d.ui.lockClock);
+    r.connected = true;
+    r.run(200);
+    CHECK(clockThere(r));
+  }
+}
+
+static void clockAndMusic() {
+  const auto pause = [](Rig &r) {
+    r.packet.media.state = "paused";
+    r.send();
+    return r.board.now;
+  };
+  for (bool follow : {true, false}) {  // Lyrics that are there stay until the music has been off for 10 s.
+    Rig r;
+    r.d.config.followMusic = follow;
+    r.d.setLyricsView(true);
+    r.playMusic();
+    r.d.openPage(2);
+    r.run(1500);
+    setLocked(r, true);
+    r.run(3000);
+    CHECK(!r.d.clockShown() && !r.d.ui.lockClock && r.d.currentPage == 2);
+    uint32_t paused = pause(r);  // Between two songs.
+    until(r, paused, 9000);
+    r.packet.media.state = "playing";
+    r.send();
+    r.run(5000);
+    CHECK(!r.d.clockShown() && !r.d.ui.lockClock);
+    paused = pause(r);
+    until(r, paused, 9900);
+    CHECK(!r.d.clockShown() && !r.d.ui.lockClock);
+    until(r, paused, 10200);
+    CHECK(clockThere(r) && still(r.d.ui) && r.d.currentPage == (follow ? 0 : 2));
+    setLocked(r, false);
+    CHECK(!clockThere(r) && r.d.currentPage == (follow ? 0 : 2));
+  }
+  for (bool follow : {true, false}) for (uint8_t page : {0, 1, 3}) {  // Music starts under the clock.
+    Rig r;
+    r.d.config.followMusic = follow;
+    r.d.openPage(page);
+    setLocked(r, true);
+    CHECK(clockThere(r));
+    r.playMusic();
+    r.send();
+    if (follow) clockLeaves(r);
+    CHECK(still(r.d.ui));
+    r.run(1000);
+    CHECK(r.d.ui.lockClock == !follow && r.d.currentPage == (follow ? 2 : page));
+    if (!follow) continue;
+    until(r, pause(r), 10200);
+    CHECK(clockThere(r) && r.d.currentPage == 0);
+  }
+  {  // Somebody who looks at the settings keeps them.
+    Rig r;
+    r.d.openPage(3);
+    setLocked(r, true);
+    r.tap(160, 100);
+    r.playMusic();
+    r.run(2000);
+    CHECK(!clockThere(r) && r.d.currentPage == 3);
+  }
+  {  // Music on another page does not hold the clock off,
+    Rig r;
+    r.playMusic();
+    r.run(1500);
+    r.tapTab(0);
+    setLocked(r, true);
+    CHECK(clockThere(r) && r.d.currentPage == 0);
+  }
+  {  // and neither does something else that plays, like a video.
+    Rig r;
+    r.playMusic();
+    r.packet.media.follows = false;
+    r.d.openPage(2);
+    r.run(1500);
+    setLocked(r, true);
+    CHECK(clockThere(r) && r.d.currentPage == 2);
+  }
+}
+
+static void alertOverTheClock() {
+  for (Look look : looks) for (uint8_t page = 0; page < 4; page++) {
+    Rig r;
+    r.setLook(look);
+    r.d.openPage(page);
+    setLocked(r, true);
+    CHECK(r.plugin(alertBody(1, "needs_you", true)));
+    r.run(100);
+    CHECK(clockThere(r) && r.d.ui.banner && still(r.d.ui));
+    r.tap(200, 222);
+    CHECK(clockThere(r) && !r.d.ui.banner && r.touchPaints == 1 && r.d.currentPage == page);
+    r.run(2000);
+    CHECK(clockThere(r) && !r.d.ui.banner);
+    CHECK(r.plugin(alertBody(2, "finished", false)));
+    r.run(100);
+    CHECK(clockThere(r) && r.d.ui.banner);
+    r.tap(200, 100);  // Next to it is the clock.
+    CHECK(!clockThere(r) && (page == 1) == !r.d.ui.banner && still(r.d.ui));
+  }
+  // An urgent one lights a sleeping display, and the clock is there too.
+  Rig r;
+  r.d.config.sleepEnabled = true;
+  r.setClock(23, 30);
+  setLocked(r, true);
+  CHECK(r.dark() && r.plugin(alertBody(3, "needs_you", true)));
+  r.run(100);
+  CHECK(!r.dark() && clockThere(r) && r.d.ui.banner);
+  r.tap(200, 222);
+  CHECK(r.dark());
+}
+
+static void tapOnTheClock(uint32_t start = 1000) {
+  for (Look look : looks) for (uint8_t page = 0; page < 4; page++) {
+    // Places of tabs, sections, setting rows and playback buttons.
+    for (const auto &place : std::vector<std::pair<int, int>>{{20, 53}, {20, 100}, {20, 145}, {20, 191}, {40, 222}, {120, 222}, {200, 222}, {280, 222}, {200, 18}, {200, 60}, {200, 110}, {160, 175}, {280, 175}}) {
+      Rig r(start);
+      r.setLook(look);
+      r.d.openPage(page);
+      setLocked(r, true);
+      const int saves = r.board.saves;
+      r.tap(place.first, place.second);
+      CHECK(!clockThere(r) && r.touchPaints == 1 && still(r.d.ui));
+      CHECK(r.d.currentPage == page && r.d.settingsSection == 0 && !r.d.lyricsView && r.board.saves == saves && r.board.viewSaves == 0 && r.board.command.empty());
+    }
+  }
+  Rig r(start);
+  setLocked(r, true);
+  uint32_t tapped = r.board.now;
+  r.tap(160, 100);
+  until(r, tapped, 29900);
+  CHECK(!clockThere(r));
+  until(r, tapped, 30200);
+  CHECK(clockThere(r));
+
+  // Every tap on the page starts the 30 s again, also one that does nothing there.
+  r.tap(160, 100);
+  r.run(20000);
+  r.tapTab(1);
+  CHECK(!clockThere(r) && r.d.currentPage == 1);
+  r.run(20000);
+  tapped = r.board.now;
+  r.tap(160, 100);
+  until(r, tapped, 29900);
+  CHECK(!clockThere(r) && r.d.currentPage == 1);
+  until(r, tapped, 30200);
+  CHECK(clockThere(r) && r.d.currentPage == 1);
+
+  // A tap from before the lock does not hold the clock off, nor does one from the lock before.
+  r.tap(160, 100);
+  setLocked(r, false);
+  r.tapTab(0);
+  setLocked(r, true);
+  CHECK(clockThere(r));
+
+  // The same when the PC is unlocked already and only the picture is still that of the clock.
+  r.packet.locked = false;
+  r.send();
+  CHECK(r.d.ui.lockClock);
+  r.d.touch(160, 100);
+  CHECK(!clockThere(r) && r.d.currentPage == 0);
+  setLocked(r, true);
+  CHECK(clockThere(r));
+}
+
+// Every tap on a page counts while the PC is locked, not only those after a tap on the clock.
+static void tapsWhileLocked(uint32_t start = 1000) {
+  const auto playing = [](Rig &r, Look look, bool lyricsView) {
+    r.setLook(look);
+    r.d.setLyricsView(lyricsView);
+    r.playMusic();
+    r.run(1500);
+    CHECK(r.d.currentPage == 2);
+  };
+  const auto clockAfter = [](Rig &r, uint32_t tapped, uint8_t page) {
+    until(r, tapped, 29900);
+    CHECK(!clockThere(r) && r.d.currentPage == page);
+    until(r, tapped, 30200);
+    CHECK(clockThere(r) && r.d.currentPage == page);
+  };
+  for (Look look : looks) {
+    {  // A tab on the lyrics shows its page.
+      Rig r(start);
+      playing(r, look, true);
+      setLocked(r, true);
+      r.run(40000);
+      const uint32_t tapped = r.board.now;
+      r.tapTab(0);
+      CHECK(!clockThere(r) && r.d.currentPage == 0 && r.d.ui.screen == Screen::Home);
+      clockAfter(r, tapped, 0);
+    }
+    {  // A playback button too, so the music is off for 10 s before the 30 s are over.
+      Rig r(start);
+      playing(r, look, false);
+      setLocked(r, true);
+      const uint32_t tapped = r.board.now;
+      r.tap(look == Look::Levels ? 150 : 160, 175);
+      CHECK(r.board.command == "play_pause");
+      r.packet.media.state = "paused";
+      r.send();
+      until(r, tapped, 10300);
+      CHECK(!clockThere(r) && r.d.currentPage == 0);
+      clockAfter(r, tapped, 0);
+    }
+    {  // One from before the lock does not.
+      Rig r(start);
+      playing(r, look, false);
+      r.tap(look == Look::Levels ? 150 : 160, 175);
+      setLocked(r, true);
+      r.packet.media.state = "paused";
+      r.send();
+      const uint32_t paused = r.board.now;
+      until(r, paused, 10200);
+      CHECK(clockThere(r) && r.d.currentPage == 0);
+    }
+    {  // A banner on a page is a part of it. One over the clock is not, so the clock stays.
+      Rig r(start);
+      r.setLook(look);
+      setLocked(r, true);
+      CHECK(r.plugin(alertBody(1, "needs_you", true)));
+      r.run(100);
+      r.tap(200, 222);
+      CHECK(clockThere(r) && !r.d.ui.banner);
+      r.tap(160, 100);
+      CHECK(r.plugin(alertBody(2, "needs_you", true)));
+      r.run(20000);
+      const uint32_t tapped = r.board.now;
+      r.tap(200, 222);
+      CHECK(!clockThere(r) && !r.d.alertBanner.active(r.d.plugins.snapshot().alert));
+      clockAfter(r, tapped, 0);
+    }
+  }
+}
+
+// The clock is painted when a second begins and when a packet comes, not a third time.
+static void clockPaintsOnlyWhatIsNew() {
+  Rig r;
+  r.d.config.animations = false;
+  setLocked(r, true);
+  r.connected = false;
+  r.send();
+  r.run(200);
+  const int before = r.board.paints();
+  for (int i = 0; i < 4; i++) {
+    r.board.second++;
+    r.run(1000);
+    CHECK(clockThere(r) && r.d.ui.second == r.board.second);
+  }
+  CHECK(r.board.paints() == before + 4);
+  // Under a page every second counts again, from the first one on.
+  r.connected = true;
+  setLocked(r, false);
+  r.connected = false;
+  CHECK(!clockThere(r));
+  for (int i = 0; i < 4; i++) {
+    const int paints = r.board.paints();
+    r.run(1100);
+    CHECK(r.board.paints() > paints);
+  }
+}
+
+// A paint asks once whether the clock is there. Otherwise the time that arrives meanwhile takes the stage off the lyrics.
+static void oneDecisionPerPaint() {
+  Rig r;
+  r.d.config.followMusic = false;
+  r.playMusic();
+  r.packet.media.follows = false;
+  openLyrics(r);
+  r.run(12000);
+  CHECK(r.d.ui.stage == Stage::Cover);
+  r.board.timeKnown = false;
+  setLocked(r, true);
+  CHECK(!clockThere(r) && r.d.ui.stage == Stage::Cover);
+  r.board.timeKnown = r.board.timeComes = true;
+  const uint32_t passes = r.d.scheduler.renderPasses;
+  while (r.d.scheduler.renderPasses == passes) r.pass();
+  CHECK(!r.d.ui.lockClock && r.d.ui.stage == Stage::Cover);
+  r.board.timeComes = false;
+  r.run(100);
+  CHECK(clockThere(r) && r.d.ui.stage == Stage::None);
+}
+
+// Tapping the clock shortly before millis() overflows.
+static void tapNearOverflow() {
+  for (uint32_t before : {1u, 5000u, 29995u, 30000u}) {
+    Rig r(UINT32_MAX - 40000);
+    setLocked(r, true);
+    while (UINT32_MAX - r.board.now > before) r.pass();
+    CHECK(clockThere(r));
+    const uint32_t tapped = r.board.now;
+    r.tap(160, 100);
+    until(r, tapped, 29900);
+    CHECK(!clockThere(r));
+    until(r, tapped, 30200);
+    CHECK(clockThere(r));
+    // After 49.7 days the same numbers come again.
+    r.board.now = tapped + 5000;
+    r.send();
+    r.run(100);
+    CHECK(clockThere(r));
+  }
+}
+
+// The spectrum repaints the bottom of the lyrics view, but never under the clock.
+static void noSpectrumUnderTheClock() {
+  for (Look look : looks) {
+    Rig r;
+    r.d.config.look = look;
+    r.d.config.followMusic = false;
+    openSpectrum(r);
+    r.packet.media.follows = false;  // Not music any more, so after 10 s the clock may cover the lyrics.
+    r.connected = true;
+    r.run(12000);
+    r.connected = false;
+    setLocked(r, true);
+    CHECK(clockThere(r) && r.d.currentPage == 2 && r.d.lyricsView && r.d.ui.stage == Stage::None);
+    const uint32_t spectra = r.d.scheduler.maxSpectrumRenderMs;
+    const uint32_t passes = r.d.scheduler.renderPasses;
+    const int paints = r.board.paints();
+    r.board.paintMs = 3;
+    playSound(r, 3000);
+    CHECK(r.board.paints() - paints == (int)(r.d.scheduler.renderPasses - passes));
+    CHECK(clockThere(r) && r.d.scheduler.maxSpectrumRenderMs == spectra);
+    // When the clock goes, no pass may leave half of it behind. Right after a paint the spectrum comes first.
+    const uint32_t painted = r.d.scheduler.renderPasses;
+    r.board.second++;
+    while (r.d.scheduler.renderPasses == painted) r.pass();
+    CHECK(clockThere(r));
+    r.packet.locked = false;
+    r.send();
+    for (int i = 0; i < 20 && r.d.ui.lockClock; i++) playSound(r, 5);
+    CHECK(!r.d.ui.lockClock && r.board.panel == whole(r.d.ui) && r.d.ui.bars);
+    playSound(r, 500);
+    CHECK(r.d.scheduler.maxSpectrumRenderMs > spectra);
+  }
+}
+
 static void overflow() {
   darkAndWake(kNearOverflow);
   followsMusic(kNearOverflow);
+  tapOnTheClock(kNearOverflow);
+  tapsWhileLocked(kNearOverflow);
+  tapNearOverflow();
 }
 
 int main() {
@@ -1249,6 +1734,18 @@ int main() {
   picturesFollowTheSong();
   picturesBelongToALook();
   romajiCanBeHidden();
+  clockWhileLocked();
+  clockFollowsTheTime();
+  clockNeedsTheTime();
+  clockSurvivesLostMessages();
+  clockGoesWithTheData();
+  clockAndMusic();
+  alertOverTheClock();
+  tapOnTheClock();
+  tapsWhileLocked();
+  clockPaintsOnlyWhatIsNew();
+  oneDecisionPerPaint();
+  noSpectrumUnderTheClock();
   overflow();
   puts("display_test passed");
 }

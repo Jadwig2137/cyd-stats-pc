@@ -9,7 +9,7 @@ Friends without the board should be able to click through the display and send i
 ## Goals
 
 - A public page shows the display enlarged. A click works like a tap.
-- Six ready-made scenes, the three looks and three sliders show it in different situations.
+- Seven ready-made scenes, the three looks and three sliders show it in different situations.
 - **Copy link** saves the current view, so a friend can send exactly that.
 - The page always behaves like the firmware, because it is the same code.
 
@@ -23,7 +23,8 @@ It has failed if the page shows something the display would not do, if the displ
   CYD Stats                                     Source code on GitHub
   A small display next to a PC. Click it like a touch screen.
 
-  [Desktop] [Gaming] [Music] [Music paused] [Agent needs you] [PC off]
+  [Desktop] [Gaming] [Music] [Music paused] [Agent needs you]
+  [PC locked] [PC off]
 
   +--------------------------------------+   Look
   |                                      |   (Big type) (Gauges) (Levels)
@@ -54,6 +55,7 @@ It has failed if the page shows something the display would not do, if the displ
 | Music | The lyrics of a made-up song: an intro with dots, normal lines, a line on two rows, a marked break and an ending. |
 | Music paused | The lyrics with the music just paused. After 10 s the display goes to Home by itself, as in 5.2. |
 | Agent needs you | Home with the alert banner. A tap hides it. The Plugins page shows the agent. |
+| PC locked | The clock with weather, on a quiet PC without music. A tap shows the open page for 30 s. Because there is no music, the scene cannot show music opening the lyrics. Added with 5.4. |
 | PC off | The last data is 20 s old: grey readings and a message. 10 s later the display goes dark. A click wakes it for 30 s. |
 
 - Scenes are alive: a new set of readings arrives every second and varies a little, and the spectrum moves with a made-up rhythm.
@@ -61,7 +63,7 @@ It has failed if the page shows something the display would not do, if the displ
 - Choosing a scene starts it from its beginning. The look and the display's own settings stay. One exception: a sleep schedule that would keep the display dark is switched off, because nothing else on the page could wake it.
 - There are two songs. The second has no lyrics and shows the large cover. The songs follow each other, and the playback buttons work.
 - Song, artist, cover and lyrics are written for the page. No real names, no real lyrics.
-- The clock starts at 14:32 and runs on. The visitor's own time is not used, so a link shows everyone the same.
+- The clock starts at 14:32 on Monday, 28 December and runs on. The visitor's own time is not used, so a link shows everyone the same.
 
 ### Controls
 
@@ -72,7 +74,7 @@ It has failed if the page shows something the display would not do, if the displ
 
 ### Copy link
 
-The address holds the scene and its time, the open page and settings section, lyrics or buttons, the look, changed display settings, moved sliders, the song with its position and whether it plays, and a hidden alert.
+The address holds the scene and its time, the open page and settings section, lyrics or buttons, the look, changed display settings, moved sliders, the song with its position and whether it plays, a hidden alert, and `clock=hidden` while a tap has put the clock of a locked PC away.
 
 - It opens at that moment and then runs on. Movements that were under way are not saved.
 - It is readable text after a `#`, for example `#scene=music&look=levels&song=1&at=42`. Browsers do not send that part to the server.

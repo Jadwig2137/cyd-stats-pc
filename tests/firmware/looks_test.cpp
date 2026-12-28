@@ -23,7 +23,7 @@ static Canvas canvas;
 static uint16_t art[UiState::kCoverSize * UiState::kCoverSize];
 static PluginPageState pluginState;
 static PluginPage pairs, mixed, crowded, unknown;
-static PluginAlert needsYou, finished;
+static PluginAlert needsYou, finished, slow;
 
 static uint32_t paint(TilePainter &painter, const UiState &s, Panel &panel, int top = 0) {
   return painter.paint(canvas, [&](Canvas &c) { drawScreen(c, s); },
@@ -81,6 +81,7 @@ static void prepare() {
   CHECK(unknown.present && !unknown.rowCount);
   needsYou = alertOf(PluginAlertLevel::NeedsYou, "Claude needs you", "cyd-stats-pc: permission to run a command");
   finished = alertOf(PluginAlertLevel::Finished, "Claude finished", "");
+  slow = alertOf(PluginAlertLevel::Slow, "Claude is still working", "garden-planner: 45 min");
 }
 
 static UiState live(Look look) {
@@ -178,6 +179,14 @@ static void addSettings(UiState &s, int section) {
   for (int i = 0; i < s.settingCount; i++) s.settings[i] = rows[section][i];
 }
 
+static void clockOf(UiState &s, const char *clock = "14:32", int second = 40, const char *weekday = "Monday", const char *date = "28 December") {
+  s.lockClock = true;
+  s.second = (uint8_t)second;
+  strcpy(s.clock, clock);
+  strcpy(s.weekday, weekday);
+  strcpy(s.date, date);
+}
+
 struct Shot { const char *name; std::function<void(UiState &)> change; };
 static const std::vector<Shot> shots = {
   {"home", [](UiState &) {}},
@@ -221,6 +230,14 @@ static const std::vector<Shot> shots = {
   {"settings_display_banner", [](UiState &s) { addSettings(s, 0); s.banner = &needsYou; }},
   {"settings_alerts", [](UiState &s) { addSettings(s, 1); }},
   {"settings_device", [](UiState &s) { addSettings(s, 2); }},
+  {"clock", [](UiState &s) { clockOf(s); }},
+  {"clock_needs_you", [](UiState &s) { clockOf(s); s.banner = &needsYou; }},
+  {"clock_slow", [](UiState &s) { clockOf(s); s.banner = &slow; }},
+  {"clock_finished", [](UiState &s) { clockOf(s); s.banner = &finished; }},
+  {"clock_long", [](UiState &s) { clockOf(s, "07:05", 12, "Wednesday", "30 September"); s.temperature = -12.5f; s.weatherText = "Thunderstorm with slight hail and more words"; s.weatherCode = 96; }},
+  {"clock_no_weather", [](UiState &s) { clockOf(s); s.weather = false; }},
+  {"clock_midnight", [](UiState &s) { clockOf(s, "00:00", 0, "Friday", "1 January"); }},
+  {"clock_last_second", [](UiState &s) { clockOf(s, "23:59", 59, "Thursday", "31 December"); s.screen = Screen::Plugins; }},
 };
 static const Look looks[] = {Look::BigType, Look::Gauges, Look::Levels};
 static const char *lookNames[] = {"big_type", "gauges", "levels"};
@@ -334,6 +351,122 @@ static void checkLongTime() {
   CHECK(shows(whole(s), "100:42", kArchivo13, 312, 10, rgb(0x14161B), s.accent));
   s.look = Look::Gauges;
   CHECK(shows(whole(s), "100:42", kRubik13, 308, 94, rgb(0xA9C4BB), rgb(0x0F2421)));
+}
+
+static void checkClock() {
+  for (Look look : looks) {
+    const auto at = [&](const char *clock, int second, const PluginAlert *banner = nullptr) {
+      UiState s = live(look);
+      clockOf(s, clock, second, "Wednesday", "30 September");
+      s.banner = banner;
+      return s;
+    };
+    // It covers everything: the page under it does not matter, nor does a movement there.
+    UiState s = at("14:32", 40), other = s;
+    other.screen = Screen::Media;
+    other.lyricsView = true;
+    other.cpu = 99;
+    other.screenLag = other.bannerLag = other.empty = other.stageLag = 1;
+    other.leavingBanner = &needsYou;
+    CHECK(whole(s) == whole(other));
+    CHECK(whole(s) != whole(live(look)));
+
+    // A second moves a little, a minute more, and the full minute empties the line.
+    TilePainter painter;
+    Panel panel(320 * 240, 0);
+    for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) {
+      paint(painter, at("14:32", 0, banner), panel);
+      for (int second = 1; second < 60; second++) {
+        const uint32_t sent = paint(painter, at("14:32", second, banner), panel);
+        CHECK(look == Look::Levels ? sent == 0 : sent > 0 && sent <= 320 * 240 / 40);
+        CHECK(panel == whole(at("14:32", second, banner)));
+      }
+      CHECK(paint(painter, at("14:33", 0, banner), panel) > 0);
+      CHECK(panel == whole(at("14:33", 0, banner)));
+    }
+
+    // The line and the ring are as full as the minute.
+    for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) for (int second : {0, 15, 30, 59}) {
+      if (look == Look::Levels) continue;
+      panel = whole(at("14:32", second, banner));
+      if (look == Look::BigType) {
+        for (int x = 0; x < 320; x++) CHECK(panel[140 * 320 + x] == (x < 24 || x >= 296 ? 0 : x < 24 + 272 * second / 60 ? rgb(0xFFFFFF) : rgb(0x3A3A3A)));
+        continue;
+      }
+      // The middle of each second on the ring. Its round ends reach a little into the seconds next to them.
+      for (int i = 0; i < 60; i++) {
+        if (second && (i == second || i == 59)) continue;
+        const float angle = (6 * i + 3) * 0.01745329252f, radius = banner ? 96 : 112;
+        const int x = (int)(160 + radius * sinf(angle)), y = (int)((banner ? 100 : 120) - radius * cosf(angle));
+        CHECK(panel[y * 320 + x] == (i < second ? rgb(0x7FE3B4) : rgb(0x2A514A)));
+      }
+    }
+
+    // The unit of the temperature is there too. Levels has no room for it.
+    for (bool fahrenheit : {false, true}) {
+      UiState warm = s;
+      warm.fahrenheit = fahrenheit;
+      const std::string degrees = std::string("21.4 \xC2\xB0") + (fahrenheit ? "F" : "C"), all = degrees + "  Partly cloudy";
+      const int width = Canvas::textWidth(kRubik17, degrees.c_str());
+      if (look == Look::Gauges) CHECK(shows(whole(warm), degrees.c_str(), kRubik17, 160 - (width + 26) / 2 + 26 + width, 55, rgb(0xFBF3DF), rgb(0x0F2421)));
+      if (look == Look::BigType) CHECK(shows(whole(warm), all.c_str(), kBarlow17, 50 + Canvas::textWidth(kBarlow17, all.c_str()), 181, rgb(0xA3A3A3), 0));
+    }
+
+    // The longest names stand there uncut.
+    panel = whole(s);
+    if (look == Look::BigType) {
+      const char *text = "Wednesday, 30 September";
+      CHECK(shows(panel, text, kBarlow22, 24 + Canvas::textWidth(kBarlow22, text), 152, rgb(0xFFFFFF), 0));
+    } else if (look == Look::Gauges) {
+      const int day = Canvas::textWidth(kRubik17, "Wednesday"), date = Canvas::textWidth(kRubik15, "30 September");
+      CHECK(shows(panel, "Wednesday", kRubik17, 80 + (160 - day) / 2 + day, 154, rgb(0xFBF3DF), rgb(0x0F2421)));
+      CHECK(shows(panel, "30 September", kRubik15, 80 + (160 - date) / 2 + date, 176, rgb(0xA9C4BB), rgb(0x0F2421)));
+    } else {
+      CHECK(shows(panel, "Wednesday", kArchivo22, 12 + Canvas::textWidth(kArchivo22, "Wednesday"), 186, rgb(0x14161B), rgb(0xFFFDF7)));
+      CHECK(shows(panel, "30 September", kArchivo15, 12 + Canvas::textWidth(kArchivo15, "30 September"), 214, rgb(0x565A66), rgb(0xFFFDF7)));
+      // So does any temperature, with the edge of the screen free.
+      for (float temperature : {3.4f, -12.5f, 104.5f}) {
+        s.temperature = temperature;
+        const Text text = weatherTemperature(s, false);
+        const int width = Canvas::textWidth(kArchivo22, text), left = width > 64 ? 312 - width : 248;
+        CHECK(shows(whole(s), text, kArchivo22, left + width, 196, rgb(0x14161B), rgb(0xFFFDF7)));
+      }
+    }
+
+    // Without weather its place is empty, and everything else stays where it is.
+    UiState bare = at("14:32", 40);
+    s = bare;
+    bare.weather = false;
+    const Panel with = whole(s), without = whole(bare);
+    const int top = look == Look::BigType ? 180 : look == Look::Gauges ? 54 : 194, bottom = look == Look::BigType ? 204 : look == Look::Gauges ? 75 : 222;
+    CHECK(with != without);
+    for (int i = 0; i < 320 * 240; i++) CHECK(with[i] == without[i] || (i / 320 >= top && i / 320 < bottom));
+
+    // The digits are in the middle. A 0 is symmetric.
+    const Panel zeros = whole(at("00:00", 0));
+    const uint16_t ink = look == Look::BigType ? rgb(0xFFFFFF) : look == Look::Gauges ? rgb(0xFBF3DF) : rgb(0x14161B);
+    const int row = look == Look::BigType ? 70 : look == Look::Gauges ? 120 : 125, columns = look == Look::Levels ? 2 : 1;
+    for (int i = 0; i < columns; i++) {
+      const uint16_t *line = &zeros[row * 320 + i * 160];
+      const int width = 320 / columns;
+      const int first = (int)(std::find(line, line + width, ink) - line);
+      int last = width - 1;
+      while (last > 0 && line[last] != ink) last--;
+      CHECK(first < last && abs(first + last + 1 - width) <= 2);
+    }
+  }
+
+  // The tanks: a full one would be the next day or hour.
+  const auto level = [](const Panel &panel, int x, uint16_t fill) {
+    int rows = 0;
+    for (int y = 0; y < 176; y++) rows += panel[y * 320 + x] == fill;
+    return rows;
+  };
+  for (const auto &time : std::vector<std::pair<const char *, std::pair<int, int>>>{{"00:00", {0, 0}}, {"12:30", {88, 88}}, {"23:59", {168, 173}}}) {
+    UiState s = live(Look::Levels);
+    clockOf(s, time.first);
+    CHECK(level(whole(s), 2, rgb(0x6EA8FF)) == time.second.first && level(whole(s), 162, rgb(0xFF9F55)) == time.second.second);
+  }
 }
 
 static void checkSpectrumTop() {
@@ -571,6 +704,22 @@ static void checkTouch() {
     for (int i = 0; i < 6; i++) CHECK(is(touchAction(s, 200, rowsTop + tight / 2 + i * tight), TouchKind::Setting, i));
     s.banner = nullptr;
 
+    // Under the clock nothing can be touched.
+    UiState covered = s;
+    clockOf(covered);
+    for (const PluginAlert *banner : {(const PluginAlert *)nullptr, (const PluginAlert *)&needsYou}) {
+      covered.banner = banner;
+      const Panel panel = whole(covered);
+      covered.banner = nullptr;
+      const Panel bare = whole(covered);
+      covered.banner = banner;
+      for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x += 5) {
+        const TouchAction action = touchAction(covered, x, y);
+        CHECK(action.kind == (banner && y >= (levels ? 176 : 204) ? TouchKind::Banner : TouchKind::Clock));
+      }
+      CHECK((panel != bare) == (banner != nullptr));
+    }
+
     addSettings(s, 1);
     for (int i = 0; i < 3; i++) CHECK(is(touchAction(s, levels ? 93 + i * 91 : look == Look::Gauges ? 59 + i * 101 : 30 + i * 78, 18), TouchKind::Section, i));
     const int top = levels ? 38 : look == Look::Gauges ? 40 : 35;
@@ -616,6 +765,7 @@ int main(int count, char **arguments) {
   checkRowsAbove();
   checkNoBars();
   checkLongTime();
+  checkClock();
   checkSpectrumTop();
   checkScriptRows();
   checkScriptPrevious();

@@ -169,6 +169,17 @@ public class SettingsTests
     }
 
     [Fact]
+    public void ClockWhileLockedIsOnAndSurvivesASync()
+    {
+        var saved = Wire.Parse<Settings>("{\"time\":{\"gmt_offset_sec\":3600}}"); // A file from 5.3.
+        Assert.True(saved.Time.WhileLocked);
+        saved.Time.WhileLocked = false;
+        saved.Display = Wire.Parse<Display>("{}"); // What Sync from CYD does.
+        Assert.False((bool)JsonNode.Parse(Wire.Encode(saved.Copy()))!["time"]!["while_locked"]!);
+        Assert.DoesNotContain("locked", System.Text.Encoding.UTF8.GetString(saved.Display.Payload()));
+    }
+
+    [Fact]
     public void FollowMusicIsOnUnlessTurnedOff()
     {
         Assert.True((bool)JsonNode.Parse(new Display().Payload())!["follow_music"]!);

@@ -27,16 +27,19 @@ FONTS = (
     ("Barlow30", 30, SEMIBOLD, False),
     ("Barlow44", 44, SEMIBOLD, True),
     ("Barlow80", 80, SEMIBOLD, True),
+    ("Barlow140", 140, SEMIBOLD, True),
     ("Rubik13", 13, (RUBIK, [400]), False),
     ("Rubik15", 15, (RUBIK, [500]), False),
     ("Rubik17", 17, (RUBIK, [500]), False),
     ("Rubik21", 21, (RUBIK, [500]), False),
     ("Rubik34", 34, (RUBIK, [500]), True),
+    ("Rubik58", 58, (RUBIK, [500]), True),
     ("Archivo13", 13, (ARCHIVO, [500, 100]), False),
     ("Archivo15", 15, (ARCHIVO, [700, 100]), False),
     ("Archivo22", 22, (ARCHIVO, [700, 100]), False),
     ("Archivo26", 26, (ARCHIVO, [700, 100]), False),
     ("Archivo36", 36, (ARCHIVO, [700, 100]), True),
+    ("Archivo100", 100, (ARCHIVO, [700, 100]), True),
 )
 ICON_SIZES = (14, 20, 28)
 

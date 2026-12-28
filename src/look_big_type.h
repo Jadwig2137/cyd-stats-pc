@@ -9,6 +9,7 @@ class BigTypeLook {
 
   static void draw(Canvas &c, const UiState &s) {
     c.rect(0, 0, 320, 240, kBlack);
+    if (s.lockClock) return lockClock(c, s);
     if (s.screen == Screen::Home) home(c, s);
     else if (s.screen == Screen::Plugins) plugins(c, s);
     else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
@@ -46,6 +47,26 @@ class BigTypeLook {
     c.icon(alertIcon(alert.level), 12, y + 8, 20, kBlack);
     c.text(40, alert.detail[0] ? y + 3 : y + 10, 272, kBarlow17, kBlack, alert.title);
     if (alert.detail[0]) c.text(40, y + 20, 272, kBarlow13, kBlack, alert.detail);
+  }
+
+  // Covers the whole screen while the PC is locked. The line fills up within a minute.
+  static void lockClock(Canvas &c, const UiState &s) {
+    const Text hour = hourText(s), minute = minuteText(s);
+    const int baseline = 122, gap = 24, width = Canvas::textWidth(kBarlow140, hour);
+    const int x = (320 - 2 * width - gap) / 2, y = baseline - kBarlow140.baseline;
+    c.text(x, y, width, kBarlow140, kWhite, hour);
+    c.text(x + width + gap, y, width, kBarlow140, kWhite, minute);
+    for (int above : {68, 22}) c.rect(x + width + 7, baseline - above, 11, 11, kWhite);
+    bar(c, 24, 138, 272, 272 * s.second / 60, kWhite, kLine);
+    char text[64];
+    snprintf(text, sizeof(text), "%s, %s", s.weekday, s.date);
+    c.text(24, 152, 272, kBarlow22, kWhite, text);
+    if (s.weather) {
+      snprintf(text, sizeof(text), "%s  %s", (const char *)weatherTemperature(s, true), s.weatherText);
+      c.icon(weatherIcon(s), 24, 180, 20, kGrey);
+      c.text(50, 181, 246, kBarlow17, kGrey, text);
+    }
+    if (s.banner) banner(c, *s.banner, kNavTop);
   }
 
   static void linkMark(Canvas &c, const UiState &s) {

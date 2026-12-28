@@ -9,6 +9,29 @@ namespace CydStats.Tests;
 public class WindowTests
 {
     [Fact]
+    public void SenderOfTheWindowKnowsTheLock()
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var session = new SessionLock(() => true, _ => { }, _ => { });
+                var window = new MainWindow(true, session: session);
+                var sender = window.CreateSender(_ => { }); // Not started.
+                Assert.Same(session, sender.Session);
+                Assert.NotNull(sender.Plugins);
+                ((IDisposable)window.FindName("Tray")).Dispose();
+            }
+            catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
+        Assert.Null(error);
+    }
+
+    [Fact]
     public void RenderAllPagesAndReadDefaultsWithoutConnecting()
     {
         Exception? error = null;
@@ -52,6 +75,13 @@ public class WindowTests
                 Assert.Equal("Original with romaji", script.SelectedItem);
                 script.SelectedItem = "Original only";
                 Assert.Equal("original", ((Settings)read.Invoke(window, [Array.Empty<string>()])!).Music.JapaneseLyrics);
+                var clock = (System.Windows.Controls.CheckBox)fields["time.while_locked"];
+                Assert.Equal("Clock while locked", System.Windows.Automation.AutomationProperties.GetName(clock));
+                Assert.True(clock.IsChecked);
+                clock.IsChecked = false;
+                typeof(MainWindow).GetMethod("Fill", flags)!.Invoke(window, [new Settings(), "display."]); // Sync from CYD.
+                Assert.False(((Settings)read.Invoke(window, [Array.Empty<string>()])!).Time.WhileLocked);
+                Assert.True(((Settings)read.Invoke(window, [new[] { "display" }])!).Time.WhileLocked); // Apply to CYD.
                 // The picker saves the id, shows the name and keeps an output that is not connected.
                 Assert.Equal("", music.SpectrumDevice);
                 var picker = (System.Windows.Controls.ComboBox)fields["music.spectrum_device"];

@@ -91,6 +91,8 @@ public sealed class Clock
     public string Timezone { get; set; } = "CET-1CEST,M3.5.0,M10.5.0/3";
     public int GmtOffsetSec { get; set; } = 3600;
     public int DaylightOffsetSec { get; set; }
+    // Whether the display shows a clock while the PC is locked. Not in Display, because Sync from CYD replaces that part.
+    public bool WhileLocked { get; set; } = true;
 }
 public sealed class Device { public string Ip { get; set; } = "192.168.1.22"; }
 public sealed class Link

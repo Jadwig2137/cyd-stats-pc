@@ -37,8 +37,13 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("if (display.backlightOff) return;", self.function("void updateBacklight(bool force = false)"))
         self.assertIn("if (on) updateBacklight(true); else writeBacklightPWM(0);", self.function("void CydBoard::light(bool on)"))
         self.assertIn("void CydBoard::brightnessChanged() { updateBacklight(true); }", self.source)
-        # getLocalTime() waits up to 5 s while no time is set.
-        self.assertIn("if (timeSynced && getLocalTime(&info))", self.function("bool CydBoard::localTime(int &hour, int &minute)"))
+        # Asked several times per pass, so it may neither wait for a time nor miss one: getLocalTime() waits
+        # up to 5 s by default, and with a limit of 0 it fails whenever a millisecond ends inside it.
+        local_time = self.function("bool CydBoard::localTime(LocalTime &out)")
+        self.assertIn("if (!timeSynced) return false;", local_time)
+        self.assertIn("if (info.tm_year <= 2016 - 1900) return false;", local_time)
+        self.assertEqual(self.source.count("getLocalTime(&info"), 1)
+        self.assertIn("if (getLocalTime(&info, 20)) timeSynced = true;", self.source)
         # Asked on every paint, so the signal strength is read only where it is shown.
         texts = self.function("void CydBoard::texts(BoardTexts &out)")
         only = texts.index("if (display.currentPage != 3 || display.settingsSection != 2) return;")
@@ -169,7 +174,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('if (doc["version"].as<int>() != configuredProtocolVersion()) return false;', self.source)
 
     def test_firmware_version_is_single_source(self):
-        self.assertIn('FIRMWARE_VERSION = "5.3.0"', self.display)
+        self.assertIn('FIRMWARE_VERSION = "5.4.0"', self.display)
         self.assertNotIn("FIRMWARE_VERSION =", self.source)
         self.assertIn('String("<h1>CYD PC Monitor v") + FIRMWARE_VERSION', self.source)
         self.assertNotIn("CYD PC Monitor v2.4.1", self.source)
@@ -345,6 +350,16 @@ class FirmwareSourceTests(unittest.TestCase):
         status = self.function("void populateStatus(JsonDocument &doc)")
         for capability in ("media_lyrics", "media_accent", "audio_spectrum"):
             self.assertIn(f'capabilities.add("{capability}");', status)
+
+    def test_the_lock_is_optional_and_the_clock_has_its_date(self):
+        apply = self.function("bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb)")
+        self.assertIn('packet.locked = doc["locked"] | false;', apply)
+        self.assertNotIn("locked", self.function("bool validTelemetry(JsonDocument &doc)"))
+        # struct tm counts the months from 0.
+        self.assertIn(
+            "out = {info.tm_hour, info.tm_min, info.tm_sec, info.tm_wday, info.tm_mday, info.tm_mon + 1};",
+            self.function("bool CydBoard::localTime(LocalTime &out)"),
+        )
 
     def test_follow_music_setting_is_optional(self):
         self.assertIn('media.follows = incomingMedia["follow"] | false;', self.source)

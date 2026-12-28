@@ -9,7 +9,7 @@
 // To change a scene or a song, change the tables. Nothing is random, because a link has
 // to bring back the same picture.
 
-enum class Scene : uint8_t { Desktop, Gaming, Music, Paused, Agent, Off };
+enum class Scene : uint8_t { Desktop, Gaming, Music, Paused, Agent, Off, Locked };
 enum class Slider : uint8_t { Cpu, Gpu, Temperature };
 
 // Songs
@@ -105,7 +105,7 @@ struct SceneData {
   const char *plugins;
 };
 
-static const int kSceneCount = 6;
+static const int kSceneCount = 7;
 static const SceneData kScenes[kSceneCount] = {  // In the order of Scene.
   {"desktop", 12, 5, 41, 38, 14, 0.3f, 0.05f, 0.8f, 0.4f, false, false, 0, kProgramsPage},
   {"gaming", 64, 97, 78, 71, 83, 1.6f, 0.4f, 46, 3.2f, false, false, 0, kGameProgramsPage},
@@ -113,6 +113,7 @@ static const SceneData kScenes[kSceneCount] = {  // In the order of Scene.
   {"paused", 34, 22, 52, 46, 27, 0.6f, 0.1f, 2, 1.1f, true, false, 30, kMusicProgramsPage},
   {"agent", 34, 22, 52, 58, 24, 2.4f, 0.6f, 12, 8, false, false, 0, kAgentsPage},
   {"off", 34, 22, 52, 46, 27, 0.6f, 0.1f, 2, 1.1f, false, false, 0, kMusicProgramsPage},
+  {"locked", 8, 4, 38, 37, 14, 0.2f, 0.04f, 0.5f, 0.3f, false, false, 0, kProgramsPage},
 };
 
 static const uint64_t kMemoryBytes = 32ull << 30, kVideoMemoryBytes = 12ull << 30;

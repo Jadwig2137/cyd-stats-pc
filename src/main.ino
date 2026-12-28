@@ -122,7 +122,7 @@ const char *configuredDefaultTransportMode() { return CYD_DEFAULT_TRANSPORT_MODE
 // What the display needs from the hardware.
 struct CydBoard : Board {
   uint32_t millis() override { return ::millis(); }
-  bool localTime(int &hour, int &minute) override;
+  bool localTime(LocalTime &out) override;
   void startPixels() override;
   void pixels(int x, int y, int width, int height, const uint16_t *rows) override;
   void endPixels() override;
@@ -139,10 +139,16 @@ Display display(board, configuredStaleAfterMs());
 // The length makes this safe for a String that ran out of memory and has no buffer.
 std::string plainText(const String &value) { return std::string(value.c_str(), value.length()); }
 
-bool CydBoard::localTime(int &hour, int &minute) {
+bool CydBoard::localTime(LocalTime &out) {
+  if (!timeSynced) return false;
+  // Like getLocalTime(), but without waiting: this runs several times per pass. Its limit cannot be 0, because
+  // then it does not even look when a millisecond ends inside it, and a sleeping display would flash.
+  const time_t now = time(nullptr);
   struct tm info;
-  if (timeSynced && getLocalTime(&info)) { hour = info.tm_hour; minute = info.tm_min; return true; }
-  return false;
+  localtime_r(&now, &info);
+  if (info.tm_year <= 2016 - 1900) return false;  // Not a real time.
+  out = {info.tm_hour, info.tm_min, info.tm_sec, info.tm_wday, info.tm_mday, info.tm_mon + 1};
+  return true;
 }
 
 void writeBacklightPWM(int value) { ledcWrite(TFT_BRIGHT_CHANNEL, constrain(value, 0, 255)); }
@@ -343,6 +349,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   if (!validTelemetry(doc)) return false;
   JsonObject system = doc["system"], gpu = doc["gpu"], incomingMedia = doc["media"];
   Packet packet; packet.overUsb = fromUsb; packet.sender = plainText(senderLabel);
+  packet.locked = doc["locked"] | false;  // Absent from apps before 5.4.
   Telemetry &stats = packet.stats; Media &media = packet.media; Weather &weather = packet.weather;
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);

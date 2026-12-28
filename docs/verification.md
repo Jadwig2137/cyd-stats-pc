@@ -1,5 +1,36 @@
 # Verification snapshot
 
+## 5.4.0 (2026-12-28)
+
+Built on a branch. All tests ran on the finished code (`9545ae7`), on Windows:
+
+- Full C# suite: **868 passed**.
+- Firmware host tests: **14 of 14 passed**.
+- Python: 41 firmware source tests and 3 font asset tests passed. The 13 config manager tests passed before the last fixes.
+- All 123 pictures of `looks_test` built from the code before 5.4 are the same, byte for byte, with the clock added.
+- 1,450 emulator links and 162 pictures of started scenes gave the same pictures and links as before 5.4. This was compared once, before the last fixes.
+- The app's lock state was tested with stand-ins for Windows. On the unlocked development PC, Windows answered "unlocked", as its documentation says.
+- The clock was looked at in pictures of all three looks: normal, with each kind of banner, with a long date, without weather and around midnight. Nothing overlaps. Long descriptions and alert details end in `...`, as elsewhere.
+- Firmware build (`cyd-2432s028`): **SUCCESS**.
+  - RAM: 103,452 / 327,680 bytes (31.6%), 40 more than before 5.4.
+  - Application flash: 1,598,797 / 1,966,080 bytes (81.3%), 62,668 more. The three digit fonts take 59.6 KB of it.
+- The emulator page with a seventh button was looked at in a browser, on the online page with the button added in the tab: one row at 1100 x 620, three rows at 375 and 320 px.
+
+**PENDING on GitHub**: the WebAssembly build and `emulator/check.mjs`. They need a push.
+
+**On the board** (2026-12-28): 5.4.0 was flashed over USB from the app, and the board reported firmware 5.4.0 with 116,964 bytes free. The user locked the PC three times, for 8, 9 and 17 s, and reported that it works. The app's log shows that each lock ended only with the unlock, so Windows does answer "locked" while the PC is locked.
+
+**PENDING on the board**
+
+- [ ] The clock is back 30 s after a tap. The three locks were shorter.
+- [ ] Switching to another Windows user and back, and remote desktop.
+- [ ] Sleep and wake while locked.
+- [ ] Music while locked, and a tab tapped on the lyrics.
+- [ ] The clock after a restart of the board in **USB only**, and the cable pulled while locked with Wi-Fi available.
+- [ ] An alert while locked.
+- [ ] `last_render_ms` with Gauges, whose ring is large.
+- [ ] An hour of clock, with `min_free_heap` before and after.
+
 ## Web emulator (2026-12-28)
 
 The page and the display share `src/display.h` and the drawing code. The emulator changes nothing in the app or the firmware.

@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     readonly CpuSource temperatures;
     readonly PluginService plugins;
     readonly ProgramSource programs = new();
+    readonly SessionLock? session;
     readonly string settingsFile;
     bool busy, closed, quitting, settingsNotBackedUp;
     readonly CancellationTokenSource lifetime = new();
@@ -23,7 +24,8 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(false) { }
 
-    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null)
+    public MainWindow(bool previewOnly, PluginService? plugins = null, string? settingsFile = null, AgentService? agents = null,
+        SessionLock? session = null)
     {
         this.agents = agents ?? (plugins == null ? CreateAgents() : null);
         this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker, Programs = programs.Read };
@@ -32,6 +34,7 @@ public partial class MainWindow : Window
         Ask = ShowPrompt;
         InitializeComponent();
         CreatePages();
+        this.session = session ?? (previewOnly ? null : new SessionLock(log: Log));
         if (previewOnly)
         {
             Fill(saved);
@@ -103,6 +106,8 @@ public partial class MainWindow : Window
         logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}\n");
         logBox.ScrollToEnd();
     }
+    internal Sender CreateSender(Action<Live> update) =>
+        new(saved.Copy(), update, Log, () => temperatures.Temperature) { Plugins = plugins, Session = session };
     void Start()
     {
         if (active != null || quitting) return;
@@ -112,10 +117,10 @@ public partial class MainWindow : Window
             return;
         }
         var owner = active = new CancellationTokenSource();
-        var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
+        var service = runningSender = CreateSender(live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
-        }), Log, () => temperatures.Temperature) { Plugins = plugins };
+        }));
         Toggle.Content = "Stop sender";
         Connection.Text = "Connecting";
         Log("Sender started.");
@@ -366,6 +371,7 @@ public partial class MainWindow : Window
         lifetime.Cancel();
         if (busy) return;
         await Stop();
+        session?.Dispose();
         // Lets a change in progress finish, but a stuck script must not hold up closing. The helper ends with the app.
         var ending = Task.WhenAll(plugins.DisposeAsync().AsTask(), agents?.DisposeAsync().AsTask() ?? Task.CompletedTask);
         programs.Dispose();

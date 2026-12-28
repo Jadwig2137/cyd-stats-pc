@@ -36,6 +36,9 @@ struct UiState {
   bool usb = false;
   uint32_t offlineSeconds = 0;
   char clock[8] = "";
+  bool lockClock = false;                // The clock of a locked PC lies over the screen.
+  uint8_t second = 0;                    // It also shows this and the date. Its hour and minute are those of clock.
+  char weekday[12] = "", date[16] = "";  // "Monday", "28 December"
   char wifiText[48] = "", usbText[32] = "", sender[48] = "";
 
   float cpu = NAN, cpuTemp = NAN, gpu = NAN, gpuTemp = NAN, memory = NAN;
@@ -127,6 +130,18 @@ struct Text {
   char value[24];
   operator const char *() const { return value; }
 };
+
+// The two digits of the hour or the minute. The large fonts have no colon.
+inline Text hourText(const UiState &s) {
+  Text out = {};
+  memcpy(out.value, s.clock, 2);
+  return out;
+}
+inline Text minuteText(const UiState &s) {
+  Text out = {};
+  memcpy(out.value, s.clock + 3, 2);
+  return out;
+}
 
 // A colour that comes out of the ground while something moves in. lag as in UiState.
 inline uint16_t arriving(uint16_t color, uint16_t ground, float lag) { return lag > 0 ? mix(color, ground, (uint32_t)(lag * 32)) : color; }
