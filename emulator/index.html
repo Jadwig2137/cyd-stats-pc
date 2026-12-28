@@ -61,7 +61,8 @@
       </fieldset>
 
       <div>
-        <button type="button" id="copy" aria-live="polite">Copy link</button>
+        <button type="button" id="copy">Copy link</button>
+        <span id="copied" class="unseen" role="status"></span>
         <input type="text" id="address" aria-label="Link" readonly hidden>
       </div>
     </div>
@@ -69,13 +70,10 @@
     <p class="note">Everything here is made up. Colours look a little different on the real display.</p>
   </main>
 
-  <section id="fallback" hidden>
+  <!-- Stays when emulator.js does not run. The style sheet waits a moment before it shows this. -->
+  <section id="fallback">
     <p>This page needs a newer browser.</p>
     <img src="looks.png" width="2016" height="1536" loading="lazy" alt="The display in its three looks">
   </section>
-  <noscript>
-    <p>This page needs a newer browser.</p>
-    <img src="looks.png" width="2016" height="1536" alt="The display in its three looks">
-  </noscript>
 </body>
 </html>

@@ -151,7 +151,9 @@ The [web page](https://jadwig2137.github.io/cyd-stats-pc/) shows the display in 
 | `src/main.ino` | The firmware. Implements `Board` with the hardware, reads touch, USB and Wi-Fi, checks the JSON messages, decodes covers and hands the results to `Display`. |
 | `emulator/emulator.h` | Implements `Board` in memory and plays the PC: a clock, a picture of the panel, the sliders and the link. |
 | `emulator/scenes.h` | The made-up scenes, songs and rhythm. |
-| `emulator/emulator.cpp`, `index.html`, `emulator.js` | Connect this to the browser: the picture, clicks and the controls. |
+| `emulator/emulator.cpp` | The functions that JavaScript calls: the picture, taps and the controls. |
+| `emulator/index.html`, `emulator.css`, `emulator.js`, `icon.svg` | The page itself. |
+| `emulator/check.mjs` | Runs the finished WebAssembly once in Node, without a browser. |
 
 `display.h` includes nothing from Arduino, so a change to what the display shows is made once. One pass of the loop is the same on both: `expire()`, `followMusic()`, `touch()` if there is a tap, then `step()`.
 
@@ -161,9 +163,10 @@ Where the page differs from the board:
 - A computer paints much faster than the board. The page's clock therefore counts 31 ms for each full screen of pixels sent, so the display picks about the same pace. This is an estimate: the time for drawing in memory is missing.
 - The clock starts at 14:32 and readings and rhythm are calculated from the scene's time, never at random. A copied link can therefore bring a view back. Movements under way are not saved.
 - In a hidden tab the time stands still.
+- A finger counts when it is lifted, not when it touches. Scrolling the page from the display is therefore not a tap.
 - Colours differ a little, because the panel shows medium tones brighter than a monitor.
 
-`tests/firmware/display_test.cpp` runs `Display` with a made-up clock, and `tests/firmware/emulator_test.cpp` runs the scenes and links. Neither needs a board or a browser.
+`tests/firmware/display_test.cpp` runs `Display` with a made-up clock, and `tests/firmware/emulator_test.cpp` runs the scenes and links. Neither needs a board or a browser. GitHub Actions also runs `emulator/check.mjs` on the finished WebAssembly: every scene in every look, the order of the colours, and each function that the page calls.
 
 ## Protocol
 

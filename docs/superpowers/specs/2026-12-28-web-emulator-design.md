@@ -1,6 +1,6 @@
 # Web emulator: the display in a browser
 
-Status: approved on 2026-12-28. Not built yet.
+Status: approved and built on 2026-12-28. The page is at https://jadwig2137.github.io/cyd-stats-pc/.
 
 ## Why
 
@@ -40,7 +40,7 @@ It has failed if the page shows something the display would not do, if the displ
 - On a phone the display fills the width and the controls stand below it.
 - The page opens on **Music**, because the lyrics are what the display is watched for most.
 - Pixels stay sharp. On a computer the display is enlarged in whole steps.
-- A click or a finger counts once, also when it is held.
+- A click or a finger counts once, also when it is held. A click counts when it goes down, as on the board. A finger counts when it is lifted, because it may only want to scroll the page. (Changed after the first review: every scroll that began on the display was a tap.)
 - When the display is dark, a line below it says `The display is off. Click it to wake it.`
 - The page texts are English, like the app. Only the display itself needs a pointer; scenes, looks, sliders and the link button also work with the keyboard.
 - If the browser cannot run the page, a short message and the picture `docs/looks.png` appear instead.

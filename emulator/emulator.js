@@ -84,21 +84,41 @@ function run(display) {
 
   let last;
   function frame(now) {
-    last ??= now;
+    try {
+      paint(now);
+      requestAnimationFrame(frame);
+    } catch (error) {
+      giveUp(error);
+    }
+  }
+  function paint(now) {
+    if (last === undefined) last = now;
     const passed = Math.floor(now - last);  // Whole milliseconds. The rest counts in the next frame.
     last += passed;
     if (display.advance(passed)) context.putImageData(display.picture(), 0, 0);
     showState();
-    requestAnimationFrame(frame);
   }
 
-  // Only the start of a touch or click counts, as on the board. A mouse event that follows a touch is ignored.
+  // A mouse or pen counts when it goes down, as on the board. A finger may be about to scroll the
+  // page, so it counts when it is lifted, at the place where it went down. When the browser starts
+  // to scroll or zoom, it sends pointercancel instead.
+  let finger = null;
   canvas.addEventListener('pointerdown', (event) => {
+    finger = null;  // Two fingers are no tap.
     if (!event.isPrimary || event.button !== 0) return;
     const box = canvas.getBoundingClientRect();
     const place = (at, size, pixels) => Math.min(pixels - 1, Math.max(0, Math.floor(at / size * pixels)));
-    display.tap(place(event.clientX - box.left, box.width, WIDTH), place(event.clientY - box.top, box.height, HEIGHT));
+    const x = place(event.clientX - box.left, box.width, WIDTH), y = place(event.clientY - box.top, box.height, HEIGHT);
+    if (event.pointerType === 'touch') finger = { id: event.pointerId, x, y };
+    else display.tap(x, y);
   });
+  canvas.addEventListener('pointerup', (event) => {
+    if (!finger || event.pointerId !== finger.id) return;
+    const { x, y } = finger;
+    finger = null;
+    display.tap(x, y);
+  });
+  canvas.addEventListener('pointercancel', () => { finger = null; });
   for (const button of scenes) button.addEventListener('click', () => display.start(Number(button.dataset.scene)));
   for (const button of looks) button.addEventListener('click', () => display.setLook(Number(button.dataset.look)));
   for (const slider of sliders) {
@@ -106,14 +126,18 @@ function run(display) {
   }
 
   let copied;
+  function showCopied(yes) {
+    copy.textContent = yes ? 'Copied' : 'Copy link';
+    element('copied').textContent = yes ? 'Copied' : '';  // For screen readers. Only this change is read out.
+  }
   copy.addEventListener('click', async () => {
     const link = `${location.href.split('#')[0]}#${display.link()}`;
     try {
       await navigator.clipboard.writeText(link);
       address.hidden = true;
-      copy.textContent = 'Copied';
+      showCopied(true);
       clearTimeout(copied);
-      copied = setTimeout(() => { copy.textContent = 'Copy link'; }, 2000);
+      copied = setTimeout(showCopied, 2000, false);
     } catch {
       address.value = link;
       address.hidden = false;
@@ -127,11 +151,15 @@ function run(display) {
   requestAnimationFrame(frame);
 }
 
-fit();
-window.addEventListener('resize', fit);
-element('app').hidden = false;
-load().then(run, (error) => {
+function giveUp(error) {
   console.error(error);
   element('app').hidden = true;
+  element('fallback').style.animation = 'none';  // At once, without the pause of the style sheet.
   element('fallback').hidden = false;
-});
+}
+
+fit();
+window.addEventListener('resize', fit);
+element('fallback').hidden = true;
+element('app').hidden = false;
+load().then(run).catch(giveUp);
