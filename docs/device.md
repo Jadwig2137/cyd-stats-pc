@@ -18,7 +18,7 @@ The display has three looks, which you choose in **Settings → Display → Look
 
 **Big type** and **Gauges** have the Home, Plugins, Media, and Settings tabs at the bottom, where an [alert banner](#alert-banner) can cover them. **Levels** has them on the left edge. One touch triggers one action; holding a finger on the screen does not repeat it.
 
-With **Follow music** on, the display also opens Media when music starts and returns from it to Home when the music has been off for 10 seconds. A tapped tab stays until the music next starts or stops, and Settings is never left. The [README](../README.md#follow-music) lists all the rules and what counts as music.
+With **Follow music** on, the display also opens Media when music starts and returns from it to Home when the music has been off for 10 seconds. A tapped tab stays until the music next starts or stops, and Settings is never left, except under the [clock](#clock-while-the-pc-is-locked). The [README](../README.md#follow-music) lists all the rules and what counts as music.
 
 ### Home
 
@@ -118,7 +118,7 @@ Since 5.4.0, the whole display is a clock with the date and the weather while th
 - A tap shows the page. While the PC is locked every tap counts, also one on a tab, and the clock is back 30 seconds after the last one.
 - A tap on an alert banner only hides the banner.
 - Lyrics of music that is playing stay. Music that starts under the clock opens the lyrics if **Follow music** is on, also when Settings is the open page.
-- There is no clock until the display knows the time.
+- There is no clock until the display knows the time. The app sends it when it connects over USB; over Wi-Fi it comes from the time server.
 - After 5 seconds without data the page with its message replaces the clock, and after 30 seconds the display goes dark. Scheduled sleep stays dark as well.
 - The clock stands still during an update over Wi-Fi.
 
@@ -238,7 +238,7 @@ While the display has no plugin content for the current connection, its replies 
 
 Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
 
-Firmware 5.4.0 adds the clock while the PC is locked, with no new capability. A 5.4.0 app with older firmware, or an older app with 5.4.0 firmware, works like 5.3.0 without the clock.
+Firmware 5.4.0 adds the clock while the PC is locked, with no new capability. A 5.4.0 app with older firmware, or an older app with 5.4.0 firmware, works like the older of the two, without the clock.
 
 Firmware 5.3.0 adds lyrics in Japanese script, with no new capability: the app sends pictures only to a display that orders them. With an older app or older firmware, Japanese lyrics stay in romaji.
 

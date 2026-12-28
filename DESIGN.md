@@ -81,7 +81,7 @@ The clock is not a page. It lies over the open one, so nothing has to be remembe
 - 24 hours and English names. Without weather its place stays empty. Without a known time there is no clock.
 - No tabs, because it is for looking at. Only the clock and its banner can be touched.
 - The line and the ring are readings, not effects: they also move with **Animations** off or **Reduced motion**. Page and clock change at once.
-- In Big type and Gauges a second repaints at most 1/40 of the screen.
+- In Big type and Gauges a second repaints at most 1/40 of the screen, except at the full minute.
 
 ## Japanese lyrics
 

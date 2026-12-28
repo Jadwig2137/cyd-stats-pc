@@ -124,7 +124,7 @@ The display opens Media when music plays and leaves it when the music stops.
 | Music has been off for 10 seconds | Goes from Media to Home. Plugins and Settings stay open. |
 | Music is off for less than 10 seconds, as between two tracks | Nothing. |
 | You tap a tab | That page stays until the music next starts or stops. A tap during the 10 seconds also cancels the return to Home. |
-| Settings is open | It stays open. A start during that time is skipped. |
+| Settings is open | It stays open, except under the [clock](#clock-while-locked). A start during that time is skipped. |
 | The connection to the PC is lost | Nothing. The 10 seconds start again when data returns. |
 | Scheduled sleep | The page may change, but the display stays dark. |
 
@@ -196,7 +196,7 @@ The display shows medium tones too bright. **Sources → Cover tone on the displ
 
 ## Clock while locked
 
-While the PC is locked, the whole display is a clock with the date and the weather, drawn in the chosen look. When you unlock the PC, the page from before is back.
+While the PC is locked, the whole display is a clock with the date and the weather, drawn in the chosen look. When you unlock the PC, the open page is back.
 
 | When | What the display does |
 | --- | --- |
@@ -204,7 +204,7 @@ While the PC is locked, the whole display is a clock with the date and the weath
 | Music plays on Media | The lyrics stay. The clock comes once the music has been off for 10 seconds. |
 | Music starts while the clock is shown | Opens the lyrics, if **Follow music** is on. |
 | An alert arrives | Shows its banner over the clock. Tap the banner to hide it. |
-| You tap the clock | Shows the open page. The clock is back 30 seconds after your last tap. |
+| You tap the clock | Shows the open page. Every tap while the PC is locked counts, and the clock is back 30 seconds after the last one. |
 | Scheduled sleep | Dark. |
 | The connection to the PC is lost | After 5 seconds the page and its message replace the clock, after 30 seconds the display goes dark. |
 

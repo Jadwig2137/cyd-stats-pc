@@ -2,30 +2,29 @@
 
 ## 5.4.0 (2026-12-28)
 
-Built on a branch. Nothing has been on the board yet. These results are from the steps of the build, on Windows:
+Built on a branch. Nothing has been on the board yet. All tests ran on the finished code (`9545ae7`), on Windows:
 
-- Full C# suite: **868 passed**, after the app part was finished.
+- Full C# suite: **868 passed**.
 - Firmware host tests: **14 of 14 passed**.
-- Python tests that were run: 41 firmware source tests, 3 font asset tests and 13 config manager tests passed.
+- Python: 41 firmware source tests and 3 font asset tests passed. The 13 config manager tests passed before the last fixes.
 - All 123 pictures of `looks_test` built from the code before 5.4 are the same, byte for byte, with the clock added.
-- 1,450 emulator links and 162 pictures of started scenes gave the same pictures and links as before 5.4.
+- 1,450 emulator links and 162 pictures of started scenes gave the same pictures and links as before 5.4. This was compared once, before the last fixes.
 - The app's lock state was tested with stand-ins for Windows. On the unlocked development PC, Windows answered "unlocked", as its documentation says.
 - The clock was looked at in pictures of all three looks: normal, with each kind of banner, with a long date, without weather and around midnight. Nothing overlaps. Long descriptions and alert details end in `...`, as elsewhere.
 - Firmware build (`cyd-2432s028`): **SUCCESS**.
   - RAM: 103,452 / 327,680 bytes (31.6%), 40 more than before 5.4.
-  - Application flash: 1,598,765 / 1,966,080 bytes (81.3%), 62,636 more. The three digit fonts take 59.6 KB of it.
+  - Application flash: 1,598,797 / 1,966,080 bytes (81.3%), 62,668 more. The three digit fonts take 59.6 KB of it.
 - The emulator page with a seventh button was looked at in a browser, on the online page with the button added in the tab: one row at 1100 x 620, three rows at 375 and 320 px.
-
-**PENDING**: the final run of all tests, after the last fixes.
 
 **PENDING on GitHub**: the WebAssembly build and `emulator/check.mjs`. They need a push.
 
 **PENDING on the board**
 
 - [ ] Lock and unlock. That Windows really answers "locked" while the PC is locked. **Activity** says why the state changed. If the clock goes away after 1 to 3 s, look for `no event, Windows said unlocked twice`.
-- [ ] Switching to another Windows user and back.
+- [ ] Switching to another Windows user and back, and remote desktop.
 - [ ] Sleep and wake while locked.
-- [ ] Music while locked.
+- [ ] Music while locked, and a tab tapped on the lyrics.
+- [ ] The clock after a restart of the board in **USB only**, and the cable pulled while locked with Wi-Fi available.
 - [ ] An alert while locked.
 - [ ] `last_render_ms` with Gauges, whose ring is large.
 - [ ] An hour of clock, with `min_free_heap` before and after.
