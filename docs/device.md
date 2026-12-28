@@ -88,7 +88,15 @@ The large bars need USB and **Audio spectrum** on. With **Audio spectrum** off, 
 
 With a colourful cover, Big type and Gauges use a colour taken from the cover for the progress and the current line. Levels fills the whole page with it.
 
-Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. Lyrics are romanized the same way. This is pronunciation-oriented romanization, not translation.
+Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. The same goes for the romaji of lyrics. This is pronunciation-oriented romanization, not translation.
+
+#### Japanese lyrics
+
+Since 5.3.0, Japanese lines appear in their original script. The current line stands on one row or two with small romaji under it, the previous and next line are smaller. If the romaji needs two rows, the previous line gives up its place. The choice between script, romaji and both is made in the app under **Sources → Japanese lyrics**.
+
+![Japanese lyrics in the three looks](japanese-lyrics.png)
+
+The PC draws these lines. A line whose picture is not there yet appears in romaji, and the picture then comes in like a new line.
 
 ### Settings
 
@@ -115,6 +123,7 @@ The firmware exposes these local-network endpoints:
 - `POST /api/v2/telemetry` — authenticated (`telemetry_token`) PC, weather, and optional media telemetry
 - `PUT /api/v2/display/config` — authenticated (`telemetry_token`) display settings persisted in NVS
 - `POST /api/v2/media/artwork` — authenticated (`telemetry_token`) cover upload identified by `X-Artwork-ID`: `image/jpeg` up to 24 KB, or `image/x-rgb565` with exactly 25,088 bytes
+- `POST /api/v2/media/lyric`: authenticated (`telemetry_token`) picture of a lyric line as Base64 in `text/plain`, see [lyric pictures](#lyric-pictures-usb-type-14-and-http)
 - `POST /api/v2/plugin`: authenticated (`telemetry_token`) plugin page and alert, limited to 4096 bytes
 - `GET /api/v2/media/control` — authenticated (`media_control_token`) media action (`action=previous|play_pause|next`)
 - `GET /ir/on_off`, `/ir/timer`, `/ir/fan`, `/ir/cool`, `/ir/temp_up`, `/ir/temp_down` — authenticated (`media_control_token`) NEC IR transmitter triggers
@@ -149,6 +158,46 @@ Both fields are optional. The protocol version is still 2.
 
 The display follows while `media.state` is `playing` and `media.follow` is `true`.
 
+### Fields added in 5.3.0
+
+All of them are optional. The protocol version is still 2.
+
+| Field | Value |
+| --- | --- |
+| `media.lyrics[].id` | Whole number from 1 to 4294967295 that stands for the line in Japanese script. Equal lines have the same number. Missing for lines without a picture. |
+| `media.romaji` | `false` hides the romaji under a picture. Missing: shown. |
+| `lyric_pictures` in the answer to telemetry | The pictures the display is missing. Missing itself when nothing is needed. |
+
+### Lyric pictures (USB type 14 and HTTP)
+
+The display orders pictures in its answer to telemetry, over USB and Wi-Fi:
+
+```json
+{"ok":true,"lyric_pictures":{"set":1,"width":296,"size":28,"height":52,"small":16,"center":false,"need":[[3735928559,0],[305419896,1]]}}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `set` | Number of these sizes. It changes with the look. |
+| `width` | Widest row in pixels |
+| `size`, `height` | Letter size of a current line on one row, and the tallest picture of a current line. Two rows hold letters of up to `height / 2 - 2`. |
+| `small` | Letter size of the lines above and below |
+| `center` | `true` when two rows are centred on each other |
+| `need` | Up to 7 pairs of `id` and kind, the most urgent first. Kind 0 is the current line, kind 1 a line above or below. |
+
+The app answers with one message for each picture, `LYRIC` = 14 over USB or `POST /api/v2/media/lyric` over Wi-Fi. Over Wi-Fi the message is Base64 text, because the web server of the board blocks for seconds when it receives raw bytes. Numbers are little endian:
+
+| Bytes | Content |
+| --- | --- |
+| 0 to 3 | `id` |
+| 4 | `set` |
+| 5 | Kind |
+| 6 to 7 | Width in pixels |
+| 8 | Height in pixels, at most `height`, or `small + 2` for kind 1 |
+| from 9 | Rows with 2 bits of coverage per pixel, the first pixel in the highest bits. Each row is padded to a whole byte. |
+
+Every message is answered. The display accepts and ignores a picture that it no longer needs or that belongs to another `set`, and refuses a damaged one. The app sends a refused picture up to three times. It keeps 3 current lines and 4 small ones, always two lines in advance.
+
 ### Spectrum frame (USB type 12)
 
 `SPECTRUM` = 12 goes from the app to the display with sequence 0 and exactly 32 bytes, one level (0–255) per band, lowest band first. The display never answers it with ACK or NACK, even before authentication or when the length is wrong. It fades the spectrum out after 500 ms without frames. A damaged frame gets no answer either, but it still counts in `serial_crc_errors`. There is no HTTP equivalent.
@@ -165,6 +214,8 @@ While the display has no plugin content for the current connection, its replies 
 
 Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
 
+Firmware 5.3.0 adds lyrics in Japanese script, with no new capability: the app sends pictures only to a display that orders them. With an older app or older firmware, Japanese lyrics stay in romaji.
+
 Firmware 5.2.0 adds following the music and the music stage, with no new capability. A 5.2.0 app with 5.1.0 firmware works like 5.1.0, because the display ignores the new fields. With a 5.1.0 app and 5.2.0 firmware the music stage works, but the display does not follow the music.
 
 Firmware 5.0.0 adds `plugin_pages` to `capabilities` in `/status` and removes `extended_trends`. The app sends plugin messages only to a display that lists `plugin_pages`.
@@ -179,7 +230,7 @@ Firmware 4.0.0 added three entries to `capabilities` in `/status`: `media_lyrics
 
 ## Fonts
 
-Barlow Condensed, Rubik and Archivo glyphs are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. Japanese text is romanized by the sender because the firmware font intentionally remains a compact Latin font.
+Barlow Condensed, Rubik and Archivo glyphs are committed in `src/ui_fonts.h`, so no SPIFFS/LittleFS font upload is needed. The character set covers Basic Latin, Latin-1, Latin Extended-A, Polish letters, and common punctuation. The firmware font intentionally remains a compact Latin font, so the sender romanizes Japanese titles and draws [Japanese lyrics](#japanese-lyrics) itself, with Yu Gothic UI from Windows.
 
 The source font and OFL license are in `assets/fonts`. To regenerate the firmware arrays, run the following from the root with Pillow installed.
 

@@ -218,7 +218,11 @@ class LevelsLook {
       progress(c, s, y + kProgressDrop, 6);
     } else smallTrack(c, s);
     const float lag = s.linesLag();
-    if (lag < 1 && !large && c.touches(66, 104)) {
+    if (lag < 1 && !large && s.currentPicture && c.touches(66, 104)) {
+      const ScriptStyle style = {56, 256, 56, 256, Align::Left, kArchivo13, kArchivo13, kArchivo13, 66, 170, 17, 2, 0, 0, 36};
+      const uint16_t ink = arriving(kInk, color, lag);
+      scriptLines(c, s, style, ScriptLayout(s, style), ink, ink, ink);
+    } else if (lag < 1 && !large && c.touches(66, 104)) {
       const WrappedText line(s.currentLine, 256, s.lyricsMessage ? kArchivo15 : kArchivo26, s.lyricsMessage ? kArchivo15 : kArchivo22);
       // The three lines stay close together, however tall the middle one is.
       const int step = line.font->size + 2, tall = line.second[0] ? 2 * step : step;
@@ -226,12 +230,12 @@ class LevelsLook {
       const int lift = (int)(18 * s.lineLag);
       const uint16_t ink = arriving(kInk, color, lag);
       if (lift) c.clip(previous - 5, 22);
-      c.text(56, previous + lift, 256, kArchivo13, ink, s.previousLine);
+      sideLine(c, 56, previous + lift, 256, kArchivo13, ink, s.previousLine, s.previousPicture);
       if (lift) c.clip(current - 1, tall + 2);
       c.text(56, current + 2 * lift, 256, *line.font, ink, line.first);
       if (line.second[0]) c.text(56, current + step + 2 * lift, 256, *line.font, ink, line.second);
       if (lift) c.clip(next - 4, 170 - next + 4);
-      c.text(56, next + lift, 256, kArchivo13, ink, s.nextLine);
+      sideLine(c, 56, next + lift, 256, kArchivo13, ink, s.nextLine, s.nextPicture);
       c.unclip();
     }
     const int bottom = barsBottom(s), tallest = barsHeight(s);

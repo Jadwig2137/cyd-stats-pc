@@ -8,7 +8,7 @@ namespace CydStats;
 
 public enum Op : byte
 {
-    Hello = 1, StatusRequest, Telemetry, Display, Artwork, Time, Mode, Ack, Nack, Status, Media, Spectrum, Plugin
+    Hello = 1, StatusRequest, Telemetry, Display, Artwork, Time, Mode, Ack, Nack, Status, Media, Spectrum, Plugin, Lyric
 }
 
 public record Frame(Op Type, ushort Sequence, byte[] Body)

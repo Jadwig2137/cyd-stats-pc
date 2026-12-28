@@ -51,6 +51,7 @@
     "spectrum": true,
     "spectrum_device": "",
     "lyrics_offset_ms": 0,
+    "japanese_lyrics": "both",
     "cover_tone": "deep"
   },
   "security": {

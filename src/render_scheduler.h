@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Arduino.h>
+#include <stdint.h>
 
 class RenderScheduler {
  public:
@@ -43,6 +43,8 @@ class RenderScheduler {
   uint32_t minFreeHeap = 0;
 
  private:
+  static uint32_t max(uint32_t a, uint32_t b) { return a > b ? a : b; }
+
   bool pending_ = true;
   uint32_t lastLoopAt_ = 0;
   uint64_t totalRenderMs = 0;
