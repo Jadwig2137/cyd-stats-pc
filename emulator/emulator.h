@@ -304,9 +304,9 @@ class Emulator : public Board {
     stats.gpuTemp = reading(Slider::Temperature);
     stats.memoryPct = data().memory + wobble(second, 3) / 5;
     stats.memoryTotal = kMemoryBytes;
-    stats.memoryUsed = (uint64_t)(kMemoryBytes / 100 * stats.memoryPct);
+    stats.memoryUsed = (uint64_t)((float)(kMemoryBytes / 100) * stats.memoryPct);
     stats.gpuMemoryTotal = kVideoMemoryBytes;
-    stats.gpuMemoryUsed = (uint64_t)(kVideoMemoryBytes / 100 * (data().videoMemory + wobble(second, 4) / 5));
+    stats.gpuMemoryUsed = (uint64_t)((float)(kVideoMemoryBytes / 100) * (data().videoMemory + wobble(second, 4) / 5));
     stats.networkRx = bytesPerSecond(data().down, 5);
     stats.networkTx = bytesPerSecond(data().up, 6);
     stats.diskRead = bytesPerSecond(data().read, 7);

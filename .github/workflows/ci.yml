@@ -37,6 +37,23 @@ jobs:
             "./build/$name"
           done
 
+  emulator:
+    runs-on: ubuntu-latest
+    container: emscripten/emsdk:7.0.5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p build/site/fonts
+          em++ -std=c++17 -O2 -Wall -Werror -fno-exceptions -Isrc emulator/emulator.cpp -o build/site/display.mjs --no-entry \
+            -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web,node -sFILESYSTEM=0 -sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU8
+          cp emulator/index.html emulator/emulator.css emulator/emulator.js emulator/icon.svg docs/looks.png build/site/
+          cp assets/fonts/*OFL.txt build/site/fonts/
+          node emulator/check.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: emulator
+          path: build/site
+
   firmware:
     runs-on: ubuntu-latest
     steps:
