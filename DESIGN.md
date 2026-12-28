@@ -110,11 +110,11 @@ Every movement starts fast and slows down. A page never slides, because sending 
 
 Nothing is ever erased on the panel.
 
-1. `updateUi()` in `main.ino` collects everything the screen shows into one `UiState`.
+1. `updateUi()` in `src/display.h` collects everything the screen shows into one `UiState`.
 2. The look draws the whole screen in memory, in eight bands of 320x30 pixels (`src/canvas.h`).
 3. `src/tile_painter.h` hashes every 16x10 pixel tile and sends only the tiles that differ from the last sent picture.
 
-There are no regions to clear and no page-specific redraw rules. A request to repaint that changes nothing sends nothing, so `main.ino` simply asks for a repaint every second and after every event.
+There are no regions to clear and no page-specific redraw rules. A request to repaint that changes nothing sends nothing, so `src/display.h` simply asks for a repaint every second and after every event.
 
 Measured on the PC with test data, share of the screen's pixels sent:
 

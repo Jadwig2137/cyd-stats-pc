@@ -49,6 +49,25 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 - [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music.
 - [ ] 5.3.0 app with 5.2.0 firmware, and 5.2.0 app with 5.3.0 firmware.
 
+### Together with the shared display part (5.2.1)
+
+5.2.1 moved everything that decides what the display shows from `main.ino` to `src/display.h`. It was never on a board by itself; 5.3.0 contains it. All results above are from before that. Verified on Windows afterwards:
+
+- Full C# suite: **832 passed**. In a first run `SendsOnePictureAtATimeInTheOrderOfTheDisplay` failed for Wi-Fi. The test gave a reply from another thread only 5 ms. A slower reply caused the same failure every time, and the test now waits for the reply itself.
+- Firmware host tests: **13 of 13 passed**. `display` now also checks the order of the pictures, a repaint after each one, the live position, a change of the look and hidden romaji. Seven mistakes put into `src/display.h` on purpose were all found.
+- Python tests: **93 of 97 passed**, among them the 40 firmware source tests. The other four need the same missing packages as before.
+- All 102 screens of 5.2.0 are the same, and the whole path without a board gives a complete result again.
+- Firmware build without device settings: **SUCCESS**. RAM: 103,420 bytes (31.6%). Application flash: 1,535,893 bytes (78.1%). `firmware.bin`: 1,542,464 bytes; SHA-256 `C4A9F85F3E1EAAEAFD700FAA6FC6DC6F86334E3FE61081F4E431E981418DC257`.
+
+**PENDING** on the board, with **Reduced motion** off. The first items cover what 5.2.1 moved:
+
+- [ ] Every tab, and one change in each part of the settings. The changes are still there after unplugging.
+- [ ] Follow music: Media opens with music, and Home comes back 10 s after pausing.
+- [ ] An alert banner appears, and a tap hides it.
+- [ ] Without the app: offline after 5 s and dark after 30 s. A tap wakes the display, and it is live again when the app starts.
+- [ ] Scheduled sleep.
+- [ ] The open items of 5.3.0 above.
+
 The unfinished checks from 5.2.0 and earlier below are still pending too.
 
 ## 5.2.0 (2026-12-28)

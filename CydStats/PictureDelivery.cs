@@ -40,6 +40,7 @@ public sealed class PictureDelivery : IDisposable
     }
 
     public bool Busy => pending != null;
+    internal Task? Pending => pending;
     public bool Waiting => !held && queue.Count > 0;
     // A picture could go out right now.
     public bool Ready => Waiting && queue.Any(x => Find(x)?.IsCompleted == true);

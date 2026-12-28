@@ -73,7 +73,8 @@ public class PictureDeliveryTests
         public async Task<int> Pump(int free = 48)
         {
             int wait = Delivery.Pump(free);
-            await Task.Delay(Link.Route.StartsWith("Wi-Fi") ? 5 : 0); // Wi-Fi replies come from another thread.
+            // Wi-Fi replies come from another thread. A device that stays silent never answers.
+            if (Delivery.Pending is { } reply && !Device.Silent) await Task.WhenAny(reply, Task.Delay(5000));
             Now += 50;
             return wait;
         }
