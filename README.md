@@ -2,6 +2,8 @@
 
 CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows PC dashboard. The .NET 10 WPF app sends hardware readings, media, album artwork, synced lyrics, weather and plugin pages over USB or Wi-Fi using protocol 2.
 
+**[Try the display in your browser](https://jadwig2137.github.io/cyd-stats-pc/).** The page shows it enlarged and clickable, with made-up data, and runs the same display code as the firmware.
+
 ## What changed in v5
 
 New in 5.3:
@@ -66,7 +68,7 @@ The script runs the tests, publishes the dashboard and optional CPU service, the
 
 V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
 
-The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, and Japanese script needs 5.3.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. Mixed versions still work, but may lack the new features:
+The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, and Japanese script needs 5.3.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
 
 | App | Firmware | Result |
 | --- | --- | --- |
@@ -279,6 +281,8 @@ The app copies current firmware sources into `%LOCALAPPDATA%\CydStats\v3\firmwar
 ## Development
 
 Open [CydStats.slnx](CydStats.slnx) to work on the [desktop app](CydStats/), [CPU service](CpuService/), [tests](CydStats.Tests/) and [sample plugin](examples/plugins/). The [ESP32 firmware](src/) uses [PlatformIO](platformio.ini). See the [pin map](PINS.md), [display design](DESIGN.md) and [plugin format](docs/plugins/format.md).
+
+Everything that decides what the display shows is in [src/display.h](src/display.h), plain C++ without Arduino. The firmware and the [web page](https://jadwig2137.github.io/cyd-stats-pc/) both use it. The page is in [emulator/](emulator/), with its made-up scenes and songs in [scenes.h](emulator/scenes.h). GitHub Actions compiles it to WebAssembly and publishes it from `main`, so a change to the display reaches the page too. See [Board and web page](DESIGN.md#board-and-web-page).
 
 To run the tests and launch the dashboard from source, exit the tray app and run
 
