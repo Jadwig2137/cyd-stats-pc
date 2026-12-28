@@ -8,7 +8,7 @@
 
 **Tech Stack:** .NET 10 / WPF / xUnit, Arduino-ESP32 2.0.17 (PlatformIO), Python `unittest`, GitHub Actions.
 
-**Spec:** Osobnej specyfikacji nie ma. Wymaganiem jest tabela „Problemy” poniżej, z przeglądu kodu z 2026-12-25 (commit `849481f`).
+**Spec:** Osobnej specyfikacji nie ma. Wymaganiem jest tabela „Problemy” poniżej, z przeglądu kodu z 2026-12-25 (commit `9add885`).
 
 | # | Problem | Zadanie |
 | --- | --- | --- |

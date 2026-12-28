@@ -4,7 +4,7 @@
 
 The page and the display share `src/display.h` and the drawing code. The emulator changes nothing in the app or the firmware.
 
-- GitHub built the branch `web-emulator` at `cd05a85` with Emscripten 7.0.5, and all jobs passed: app, Python, firmware and page. `emulator/check.mjs` ran the finished WebAssembly in all 6 scenes and 3 looks.
+- GitHub built the branch `web-emulator` at `846576c` with Emscripten 7.0.5, and all jobs passed: app, Python, firmware and page. `emulator/check.mjs` ran the finished WebAssembly in all 6 scenes and 3 looks.
 - Firmware host tests on Windows: **14 of 14 passed**. The new one is `emulator`.
 - That build was then opened in the browser of the Claude app, at 1280 x 860 and 375 x 812:
   - Every scene in every look shows its picture. Some of them were looked at while the bars were still moving.
@@ -37,7 +37,7 @@ Verified on Windows, on a branch, before the board was flashed:
   - Application flash: 1,531,793 / 1,966,080 bytes (77.9%), 4,076 more than 5.2.0.
   - `firmware.bin`: 1,538,368 bytes; SHA-256 `DE5F1F8E003E32A9043D7A373D6E62526F55A7EB78430E8F4C19D00FCFE4B3E0`.
 
-**On the board** (2026-12-28): app and firmware 5.3.0 were built from `4993786`, and the firmware was flashed over USB. The user was asked to look at the text size, flicker, jumps in the song, the other looks, and the spectrum and touch, and answered "All good" about a minute after the app had started. `/status` was read right after that:
+**On the board** (2026-12-28): app and firmware 5.3.0 were built from `d40a85e`, and the firmware was flashed over USB. The user was asked to look at the text size, flicker, jumps in the song, the other looks, and the spectrum and touch, and answered "All good" about a minute after the app had started. `/status` was read right after that:
 
 - Firmware 5.3.0 over USB, Big type, no rejected frames and no CRC errors.
 - 114,740 bytes of heap at the lowest. 5.2.0 had 146,944 bytes free after connecting; 17,064 of the difference are the places for the pictures.
@@ -84,7 +84,7 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 - All 102 screens of 5.2.0 are the same, and the whole path without a board gives a complete result again.
 - Firmware build without device settings: **SUCCESS**. RAM: 103,412 bytes (31.6%). Application flash: 1,536,129 bytes (78.1%). `firmware.bin`: 1,542,704 bytes; SHA-256 `30BE51E0E7C9950AA50DB04C330EA8D426C4A70244006A39AF63C71C4584935D`.
 
-**On the board** (2026-12-28): app and firmware were built from `242ea5e` and flashed over USB. The display settings were still there afterwards. The user switched the app to **Wi-Fi**, played a Japanese song with **Reduced motion** off, and wrote that it still works great. `/status` was read five times between 17:25:46 and 17:26:20, in Big type. The first three answers named USB and the last two Wi-Fi, and the app log shows Wi-Fi from 17:24:45 to at least 17:25:10:
+**On the board** (2026-12-28): app and firmware were built from `72f604e` and flashed over USB. The display settings were still there afterwards. The user switched the app to **Wi-Fi**, played a Japanese song with **Reduced motion** off, and wrote that it still works great. `/status` was read five times between 17:25:46 and 17:26:20, in Big type. The first three answers named USB and the last two Wi-Fi, and the app log shows Wi-Fi from 17:24:45 to at least 17:25:10:
 
 - `max_loop_gap_ms`: 792 until 17:26:20, after a Japanese song over Wi-Fi, and 754 before the music. So normal playback with pictures did not stop the loop.
 - **One pause of 5.2 s:** at 17:27:13 `max_loop_gap_ms` was 5208, and it stayed there until 17:36:23. The user had been changing the app from USB preferred to Wi-Fi, and says the display needs a moment to catch up then. Two earlier changes to Wi-Fi had caused no such pause. The stale limit of 5 s explains what the screen shows after a change, but not this number, which grows only while the loop itself waits. The cause in the firmware is not proven. Nothing ties it to the lyric pictures.
@@ -121,7 +121,7 @@ Verified on Windows, before the board was flashed:
   - RAM: 86,212 / 327,680 bytes (26.3%).
   - Application flash: 1,527,717 / 1,966,080 bytes (77.7%).
   - `firmware.bin`: 1,534,288 bytes; SHA-256 `2E8F61F386C93353C9089622A0E8E2AFF8134F6C6EE11E8D6199366A7152BBCA`.
-- `publish.ps1`: all 791 C# tests and the self-test passed. `publish/CydStats.exe` is 104,630,895 bytes, SHA-256 `C1AB1DA3B2A1FB93B245BC66F2244F7F45011B8E473BE986B8A29C799AB5266D`. It was built from `7c353a1`; no app code changed after it.
+- `publish.ps1`: all 791 C# tests and the self-test passed. `publish/CydStats.exe` is 104,630,895 bytes, SHA-256 `C1AB1DA3B2A1FB93B245BC66F2244F7F45011B8E473BE986B8A29C799AB5266D`. It was built from `c893464`; no app code changed after it.
 
 **On the board** (2026-12-28): the user flashed 5.2.0 and used it with music. The app reported firmware 5.2.0 with 146,944 bytes free after connecting. The user reported that everything works. They had been asked to look at:
 
