@@ -7,7 +7,8 @@ The dots in a break count up from none to three until the lines come back (5.4.1
 - Firmware host tests: **14 of 14 passed**. Before each change, the new checks failed as they should. They cover the moment of each dot, also while only the bars are repainted.
 - Firmware source tests: 41 passed.
 - Looked at in pictures of all three looks: no dot, two dots, three dots, and with a banner.
-- 5.4.1 was flashed over USB, and the board reported it. 5.4.2 has not been on the board yet.
+- Full C# suite: **868 passed**. Firmware build: **SUCCESS**, RAM 103,452 bytes (31.6%), application flash 1,598,745 bytes (81.3%).
+- 5.4.2 was flashed over USB, and the board reported it with 116,208 bytes free.
 
 **PENDING on the board**
 
