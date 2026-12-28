@@ -1,5 +1,28 @@
 # Verification snapshot
 
+## Web emulator (2026-12-28)
+
+The page and the display share `src/display.h` and the drawing code. The emulator changes nothing in the app or the firmware.
+
+- GitHub built the branch `web-emulator` at `cd05a85` with Emscripten 7.0.5, and all jobs passed: app, Python, firmware and page. `emulator/check.mjs` ran the finished WebAssembly in all 6 scenes and 3 looks.
+- Firmware host tests on Windows: **14 of 14 passed**. The new one is `emulator`.
+- That build was then opened in the browser of the Claude app, at 1280 x 860 and 375 x 812:
+  - Every scene in every look shows its picture. Some of them were looked at while the bars were still moving.
+  - Tabs, settings, pause, next song, and the change between buttons and lyrics follow a click.
+  - Sliders follow the mouse and the arrow keys.
+  - A link opens the same view, in the same tab and in a new page. Four broken links did no harm.
+  - **PC off** goes dark and wakes with a click. A display that sleeps on its schedule wakes with a new scene.
+  - About 100 frames per second, no errors from the page, and nothing loaded from other sites.
+- **Copy link** was tried with a stand-in, because this browser blocks the clipboard. Without the clipboard the page shows the link to copy by hand.
+- Touch was tried with made-up events, on a preview of the page: scrolling gives no tap, one touch gives exactly one.
+- In a hidden tab the browser draws about one picture per second, and the clock of the display slows down with it.
+
+**PENDING**
+
+- [ ] A real phone: tapping, scrolling and **Copy link**.
+- [ ] A tab that was hidden for more than a minute.
+- [ ] Browsers other than Chromium.
+
 ## 5.3.0 (2026-12-28)
 
 Verified on Windows, on a branch, before the board was flashed:

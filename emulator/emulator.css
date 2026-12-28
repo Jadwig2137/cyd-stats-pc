@@ -1,0 +1,210 @@
+/* A quiet dark page, so that the display is the brightest thing on it. The choices look
+   like the tabs of the look Levels: a dark strip with a yellow block. */
+
+:root {
+  color-scheme: dark;
+  --ground: #1b1d21;
+  --ink: #0b0c0e;
+  --line: #34373e;
+  --text: #f2f1ec;
+  --quiet: #a9adb7;
+  --track: #6b707c;
+  --active: #ffd84a;
+
+  /* emulator.js sets the width of the display, so that its pixels are whole pixels of the
+     screen, and knows the other three sizes. */
+  --display: 640px;
+  --rim: 10px;
+  --gap: 36px;
+  --side: 264px;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  width: calc(var(--display) + 2 * var(--rim) + var(--gap) + var(--side));
+  margin: 0 auto;
+  padding: 16px 0 32px;
+  background: var(--ground);
+  color: var(--text);
+  font: 15px/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+h1, h2, p { margin: 0; }
+h1 { font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; }
+h2 { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+
+header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  column-gap: 24px;
+  row-gap: 2px;
+  margin-bottom: 14px;
+}
+header p { grid-column: 1 / -1; color: var(--quiet); }
+
+a { color: var(--text); text-decoration-color: var(--track); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
+
+:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+
+#app {
+  display: grid;
+  grid-template-columns: calc(var(--display) + 2 * var(--rim)) var(--side);
+  column-gap: var(--gap);
+  row-gap: 10px;
+}
+.scenes { grid-column: 1; }
+.stage { grid-column: 1; }
+.controls { grid-column: 2; }
+.note { grid-column: 1 / -1; font-size: 14px; color: var(--quiet); }
+
+/* The display */
+
+.housing {
+  padding: var(--rim);
+  border-radius: 12px;
+  background: #000;
+  box-shadow: 0 0 0 1px var(--line);
+}
+#display {
+  display: block;
+  width: var(--display);
+  height: auto;
+  aspect-ratio: 4 / 3;
+  image-rendering: pixelated;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#status { min-height: 1.4em; margin-top: 10px; }
+
+/* Buttons */
+
+button {
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--ink);
+}
+.choices button { flex: 1 1 auto; background: transparent; color: var(--quiet); }
+.choices button:hover { background: #24272d; color: var(--text); }
+.choices button[aria-pressed="true"] { background: var(--active); color: var(--ink); }
+
+#copy { min-width: 112px; padding: 4px 16px; background: var(--text); color: var(--ink); }
+#copy:hover { background: #fff; }
+
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background-color 0.12s, color 0.12s; }
+}
+
+/* Sliders */
+
+.controls { display: flex; flex-direction: column; gap: 26px; }
+#sliders { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#sliders:disabled { opacity: 0.4; }
+
+.slider { display: grid; grid-template-columns: 1fr auto; }
+.slider label { color: var(--quiet); }
+.slider .value { font-weight: 600; font-variant-numeric: tabular-nums; }
+.slider input { grid-column: 1 / -1; }
+
+input[type="range"] {
+  --fill: linear-gradient(to right, var(--text) var(--at, 0%), var(--track) var(--at, 0%));
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+input[type="range"]:disabled { cursor: default; }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--fill); }
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--fill); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--text); }
+
+/* Only for screen readers. */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+#address {
+  width: 100%;
+  height: 40px;
+  margin-top: 12px;
+  padding: 0 10px;
+  border: 1px solid var(--track);
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--text);
+  font: inherit;
+}
+
+/* The end of the page, and the page with the licences */
+
+footer { margin-top: 10px; font-size: 14px; }
+footer a { color: var(--quiet); }
+
+.licences h2 { margin-top: 22px; }
+.licences ul { margin: 0; padding: 0; list-style: none; }
+.licences li { padding: 5px 0; }
+.licences p { margin-top: 22px; max-width: 60ch; color: var(--quiet); }
+
+/* Without the display. emulator.js hides this when it starts. Until then nothing is shown for a
+   while, so that the message does not flash on each visit. */
+
+#fallback { animation: wait 3s; }
+@keyframes wait { from, 99% { visibility: hidden; } }
+#fallback p { margin: 16px 0; }
+#fallback img { display: block; width: 100%; height: auto; }
+
+/* The controls stand below the display. */
+@media (max-width: 1039.98px) {
+  body { width: calc(var(--display) + 2 * var(--rim)); }
+  #app { grid-template-columns: 100%; }
+  .controls { grid-column: 1; }
+}
+
+/* Phones: the display fills the width, fingers get larger targets. */
+@media (max-width: 799.98px) {
+  body { width: auto; padding: 14px 16px 28px; }
+  .housing { margin: 0 -16px; padding: 0; border-radius: 0; box-shadow: none; }
+  #display { width: 100%; }
+  .scenes { display: grid; grid-template-columns: repeat(3, auto); }
+  button { min-height: 44px; }
+  input[type="range"] { height: 40px; }
+  #address { font-size: 16px; }  /* Safari zooms into fields with smaller letters. */
+}
+
+/* High contrast mode replaces the backgrounds. */
+@media (forced-colors: active) {
+  button { border: 1px solid ButtonBorder; }
+  .choices button[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  input[type="range"] { appearance: auto; -webkit-appearance: auto; }
+}

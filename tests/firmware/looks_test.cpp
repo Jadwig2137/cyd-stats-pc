@@ -97,10 +97,10 @@ static UiState live(Look look) {
   s.vramUsed = 6657199308ull; s.vramTotal = 12884901888ull;
   s.down = 4.2f * 1048576; s.up = 310 * 1024; s.read = 18 * 1048576; s.write = 2.4f * 1048576;
   s.weather = true; s.temperature = 21.4f; s.weatherCode = 2; s.weatherText = "Partly cloudy";
-  s.title = "Midnight City"; s.artist = "M83"; s.album = "Hurry Up, We're Dreaming"; s.source = "Spotify";
+  s.title = "Paper Lanterns"; s.artist = "The Example Band"; s.album = "By the River"; s.source = "Spotify";
   s.playing = true; s.position = 102; s.duration = 244;
   s.accent = rgb(0xFFC64F); s.cover = art; s.bars = true;
-  s.previousLine = "Waiting in the car"; s.currentLine = "Waiting for a ride in the dark"; s.nextLine = "The night city grows";
+  s.previousLine = "We let it glide"; s.currentLine = "One for the cat who is still on the wall"; s.nextLine = "Paper lanterns";
   for (int i = 0; i < 32; i++) s.spectrum[i] = (uint8_t)(60 + (i * 73) % 190);
   return s;
 }

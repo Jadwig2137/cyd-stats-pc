@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#1b1d21">
+  <meta name="description" content="A small display next to a PC. Click it like a touch screen.">
+  <title>CYD Stats: try the display</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="emulator.css">
+  <script type="module" src="emulator.js"></script>
+</head>
+<body>
+  <header>
+    <h1>CYD Stats</h1>
+    <a href="https://github.com/Jadwig2137/cyd-stats-pc">Source code on GitHub</a>
+    <p>A small display next to a PC. Click it like a touch screen.</p>
+  </header>
+
+  <!-- emulator.js shows this part. The numbers are those of Scene, Look and Slider in the C++ code. -->
+  <main id="app" hidden>
+    <div class="choices scenes" role="group" aria-label="Scene">
+      <button type="button" data-scene="0" aria-pressed="false">Desktop</button>
+      <button type="button" data-scene="1" aria-pressed="false">Gaming</button>
+      <button type="button" data-scene="2" aria-pressed="false">Music</button>
+      <button type="button" data-scene="3" aria-pressed="false">Music paused</button>
+      <button type="button" data-scene="4" aria-pressed="false">Agent needs you</button>
+      <button type="button" data-scene="5" aria-pressed="false">PC off</button>
+    </div>
+
+    <div class="stage">
+      <div class="housing"><canvas id="display" width="320" height="240" role="img" aria-label="The display"></canvas></div>
+      <p id="status" role="status"></p>
+    </div>
+
+    <div class="controls">
+      <div>
+        <h2 id="look-title">Look</h2>
+        <div class="choices" role="group" aria-labelledby="look-title">
+          <button type="button" data-look="0" aria-pressed="false">Big type</button>
+          <button type="button" data-look="1" aria-pressed="false">Gauges</button>
+          <button type="button" data-look="2" aria-pressed="false">Levels</button>
+        </div>
+      </div>
+
+      <fieldset id="sliders" aria-label="Readings">
+        <div class="slider">
+          <label for="cpu">CPU</label> <span class="value"></span>
+          <input type="range" id="cpu" min="0" max="100" data-slider="0" data-unit="%">
+        </div>
+        <div class="slider">
+          <label for="gpu">GPU</label> <span class="value"></span>
+          <input type="range" id="gpu" min="0" max="100" data-slider="1" data-unit="%">
+        </div>
+        <div class="slider">
+          <label for="temperature">GPU temperature</label> <span class="value"></span>
+          <input type="range" id="temperature" min="0" max="100" data-slider="2" data-unit="&nbsp;°C">
+        </div>
+      </fieldset>
+
+      <div>
+        <button type="button" id="copy">Copy link</button>
+        <span id="copied" class="unseen" role="status"></span>
+        <input type="text" id="address" aria-label="Link" readonly hidden>
+      </div>
+    </div>
+
+    <p class="note">Everything here is made up. Colours look a little different on the real display.</p>
+  </main>
+
+  <!-- Stays when emulator.js does not run. The style sheet waits a moment before it shows this. -->
+  <section id="fallback">
+    <p>The display could not start. Reload the page or try a newer browser.</p>
+    <img src="looks.png" width="2016" height="1536" loading="lazy" alt="The display in its three looks">
+  </section>
+
+  <footer><a href="licences.html">Licences</a></footer>
+</body>
+</html>

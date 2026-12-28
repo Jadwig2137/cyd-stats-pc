@@ -37,6 +37,45 @@ jobs:
             "./build/$name"
           done
 
+  emulator:
+    runs-on: ubuntu-latest
+    container: emscripten/emsdk:7.0.5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p build/site/licenses
+          em++ -std=c++17 -O2 -Wall -Werror -fno-exceptions -Isrc emulator/emulator.cpp -o build/site/display.mjs --no-entry \
+            -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web,node -sFILESYSTEM=0 -sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU8
+          cp emulator/index.html emulator/licences.html emulator/emulator.css emulator/emulator.js emulator/icon.svg docs/looks.png build/site/
+          cp assets/fonts/BarlowCondensed-OFL.txt assets/fonts/Rubik-OFL.txt assets/fonts/Archivo-OFL.txt build/site/licenses/
+          cp assets/fonts/OFL.txt build/site/licenses/RobotoCondensed-OFL.txt
+          cp "$EMSDK/upstream/emscripten/LICENSE" build/site/licenses/Emscripten-LICENSE.txt
+          cp "$EMSDK/upstream/emscripten/system/lib/libc/musl/COPYRIGHT" build/site/licenses/musl-COPYRIGHT.txt
+          for file in $(grep -o 'licenses/[^"]*' emulator/licences.html); do test -s "build/site/$file"; done
+          node emulator/check.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: emulator
+          path: build/site
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site
+
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [python, emulator]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
   firmware:
     runs-on: ubuntu-latest
     steps:

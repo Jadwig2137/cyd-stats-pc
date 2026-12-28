@@ -1,12 +1,12 @@
 # Roadmap from 5.2 to v6
 
-Written on 2026-12-28. 5.2 is built, the rest is not. The versions are planned first, and each one gets its own design and plan before any code.
+Written on 2026-12-28. 5.2, the web emulator and 5.3 are built, the rest is not. The versions are planned first, and each one gets its own design and plan before any code.
 
 | Version | Theme | State |
 | :--- | :--- | :--- |
 | 5.2 | Follow the music | Built and merged on 2026-12-28: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
-| Web emulator | The display in a browser, for friends and ideas | Idea accepted, comes after 5.2. It is not a firmware version. |
-| 5.3 | Japanese lyrics in the original script | Built on a branch on 2026-12-28, first short look on the board went well: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
+| Web emulator | The display in a browser, for friends and ideas | Built on 2026-12-28 and [online](https://jadwig2137.github.io/cyd-stats-pc/): [design](../specs/2026-12-28-web-emulator-design.md). It is not a firmware version. |
+| 5.3 | Japanese lyrics in the original script | Built as 5.3.0, merged and pushed to `main` on 2026-12-28, with some checks on the board open: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
 | 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
 | 5.5 | Smooth lyrics | Optional polish, to be decided after some days of use |
 | v6 | Plugins with touch and pictures | Outline only |
@@ -17,28 +17,27 @@ The display stands under the monitor. It is mostly watched, not touched.
 
 Finish the open 5.1.0 checks on the board in `docs/verification.md`: animations, touch, covers and 30 minutes of music.
 
-## Web emulator, after 5.2
+## Web emulator
 
-A public web page that shows the display to someone who has never seen a CYD. Friends can click through it and send ideas.
+A public web page at https://jadwig2137.github.io/cyd-stats-pc/ shows the display to someone who has never seen a CYD. Friends can click through it and send ideas.
 
 **What it does:**
 
 - The display, enlarged. A click works like a tap: tabs, lyrics, settings and the alert bar.
-- Ready-made scenes: normal desktop, gaming, music with lyrics, music paused, an agent needs you, PC turned off.
-- Next to it the three looks, and sliders for CPU, GPU and temperature.
-- **Copy link** saves what is on the screen, so a friend can send exactly that view.
-- All data is made up, also the song, the cover and the lyrics. Nothing comes from the PC, and nothing is collected from visitors.
+- Six scenes: desktop, gaming, music with lyrics, music paused, an agent needs you, PC off.
+- Next to it the three looks, and sliders for CPU, GPU and GPU temperature.
+- **Copy link** saves the current view, so a friend can send exactly that.
+- All data is made up, also the songs, the covers and the lyrics. Nothing comes from the PC, and the page collects nothing from visitors.
 
-**How:** the drawing, animation and touch code of the firmware is compiled to WebAssembly, so the page always matches the display. Rewriting the screens for the web would mean making every change twice, and a gallery of pictures cannot be clicked.
+**How:** everything that decides what the display shows moved from `main.ino` to `src/display.h`. The firmware and the page both use it, and the page is compiled to WebAssembly, so it matches the display. See [Board and web page](../../../DESIGN.md#board-and-web-page). The move got the version number 5.2.1, was not released on its own and is part of 5.3.0.
 
-- `src/looks.h`, `src/motion.h` and what they include already run on a PC in `tests/firmware/looks_test.cpp`.
-- Changing settings and collecting the screen state are in `main.ino`, tied to the board. They need to be separated first.
-- 5.2 keeps its rules in `src/music_follow.h` without Arduino, so the page can use them too.
-- GitHub Actions builds the page and GitHub Pages hosts it. Nothing has to be installed on the PC.
+**Hosting:** the repository is public since 2026-12-28, so GitHub Pages hosts the page. GitHub Actions builds it and publishes it from `main`.
 
-**Limit:** colours differ a little, because the panel shows medium tones brighter than a monitor.
+**Limits:** colours differ a little, because the panel shows medium tones brighter than a monitor. The pace of movements is an estimate of the board's.
 
-**Open:** whether the repository is public. A private one may need a paid plan for Pages, or another host.
+**Not in it:** data from a real PC, sound, the Wi-Fi view, plugins of the visitor's own and a feedback form.
+
+**Open:** the repository has no licence, so nobody may reuse the code. That is the user's choice.
 
 ## 5.3: Japanese lyrics
 
@@ -53,7 +52,7 @@ Lines appear in the original script, with small romaji under the current line.
 - The worst case is about 13 KB: the current and the next line on two rows each, plus a small previous and next line. That is half of a cover, which takes 25 KB.
 - Three made-up lines drawn at display size on the PC were easy to read at 28 px and 20 px. One row holds about 12 characters at 28 px and about 17 at 20 px.
 - Romaji is longer than the original. Under a line on two rows it did not fit on one row.
-- Not tested yet: real pictures on the board, and the time they take next to the spectrum over USB.
+- Real pictures on the board were not part of this test. They came later with 5.3.0: see [the verification snapshot](../../verification.md) for what was seen and what is still open.
 
 **Rules so far:**
 
