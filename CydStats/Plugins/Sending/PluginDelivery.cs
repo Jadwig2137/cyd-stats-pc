@@ -13,6 +13,8 @@ internal sealed class PluginDelivery(PluginFeed feed, Transport link, Func<long>
     long started, refresh, probe;
     byte[]? sent; // Null when the display may not have the message.
 
+    public bool Sending => pending != null;
+
     // Telemetry always goes first, so everything here waits for the display to accept it.
     public void Accepted(byte[] reply)
     {
@@ -51,7 +53,7 @@ internal sealed class PluginDelivery(PluginFeed feed, Transport link, Func<long>
     }
 
     // The time on the wire: a 16-byte header and 10 bits per byte, rounded up, with 2 ms to spare.
-    static int Room(int body) => Math.Min(Longest, (16 + body) * 10_000 / 921_600 + 3);
+    internal static int Room(int body) => Math.Min(Longest, (16 + body) * 10_000 / 921_600 + 3);
 
     void Next(int free)
     {

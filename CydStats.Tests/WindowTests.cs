@@ -46,6 +46,12 @@ public class WindowTests
                 Assert.All(fields.Values, f => Assert.NotEmpty(System.Windows.Automation.AutomationProperties.GetName(f)));
                 Assert.True(music.Lyrics && !music.Spectrum);
                 Assert.Equal(-250, music.LyricsOffsetMs);
+                Assert.Equal("both", music.JapaneseLyrics);
+                var script = (System.Windows.Controls.ComboBox)fields["music.japanese_lyrics"];
+                Assert.Equal(["Original with romaji", "Original only", "Romaji only"], script.Items.Cast<string>());
+                Assert.Equal("Original with romaji", script.SelectedItem);
+                script.SelectedItem = "Original only";
+                Assert.Equal("original", ((Settings)read.Invoke(window, [Array.Empty<string>()])!).Music.JapaneseLyrics);
                 // The picker saves the id, shows the name and keeps an output that is not connected.
                 Assert.Equal("", music.SpectrumDevice);
                 var picker = (System.Windows.Controls.ComboBox)fields["music.spectrum_device"];

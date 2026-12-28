@@ -244,14 +244,30 @@ public class TelemetryTests
         Assert.Equal("", (string?)media["lyrics"]![1]!["text"]);
     }
 
+    [Theory]
+    [InlineData("both", true, false)]
+    [InlineData("original", true, true)]
+    [InlineData("romaji", false, false)]
+    public void JapaneseLinesCarryAnIdForTheirPicture(string japanese, bool ids, bool hidden)
+    {
+        var media = Sent(Sender.Outgoing(Playing(), [new(1, "yoru", "夜"), new(2, "Hi")], 0, 10000, (all, _) => all, japanese)).AsObject();
+        var line = media["lyrics"]![0]!.AsObject();
+        Assert.Equal(ids ? ["t", "text", "id"] : ["t", "text"], line.Select(x => x.Key));
+        if (ids) Assert.Equal(new LyricLine(5, "", "夜").Id, (uint)line["id"]!);
+        Assert.Equal(["t", "text"], media["lyrics"]![1]!.AsObject().Select(x => x.Key));
+        Assert.Equal(hidden, media.ContainsKey("romaji"));
+        if (hidden) Assert.False((bool)media["romaji"]!);
+        Assert.DoesNotContain("夜", (string)line["text"]!);
+    }
+
     [Fact]
     public void LongestPacketStaysBelowTheFirmwareDocument()
     {
         // Every character is escaped as six bytes.
         var text = new string('ź', 180);
         var track = new Track(new Song(text, text, text, text, "playing", 604799.123456, 604800, new string('f', 20), 65535), MeasuredAt: 0);
-        var lines = Enumerable.Range(0, 9).Select(i => new LyricLine(604000.123 + i, new string('ź', 400))).ToArray();
-        var song = Sender.Outgoing(track, lines, 5000, 333, (all, _) => all);
+        var lines = Enumerable.Range(0, 9).Select(i => new LyricLine(604000.123 + i, new string('ź', 400), "夜" + i)).ToArray();
+        var song = Sender.Outgoing(track, lines, 5000, 333, (all, _) => all, "original");
         Assert.Equal(3, song.Lyrics!.Count);
         Assert.All(song.Lyrics, x => Assert.Equal(180, x.Text.Length));
         var weather = new JsonObject { ["temperature"] = -12.34, ["apparent_temperature"] = -12.34, ["wind_kmh"] = 123.45,

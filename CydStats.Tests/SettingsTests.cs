@@ -53,9 +53,10 @@ public class SettingsTests
         Assert.False(old.Music.Lyrics);
         Assert.True(old.Music.Spectrum);
         Assert.Equal(0, old.Music.LyricsOffsetMs);
+        Assert.Equal("both", old.Music.JapaneseLyrics);
 
         var file = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "example.json")))!.AsObject();
-        Assert.Equal(["lyrics", "spectrum", "spectrum_device", "lyrics_offset_ms", "cover_tone"], file["music"]!.AsObject().Select(x => x.Key));
+        Assert.Equal(["lyrics", "spectrum", "spectrum_device", "lyrics_offset_ms", "japanese_lyrics", "cover_tone"], file["music"]!.AsObject().Select(x => x.Key));
         file.Remove("music");
         var path = Path.GetTempFileName();
         try
@@ -67,6 +68,9 @@ public class SettingsTests
         }
         finally { File.Delete(path); }
 
+        foreach (var shown in new[] { "both", "original", "romaji" }) new Settings { Music = { JapaneseLyrics = shown } }.Validate();
+        foreach (var shown in new[] { "", "Both", null })
+            Assert.Throws<InvalidDataException>(() => new Settings { Music = { JapaneseLyrics = shown! } }.Validate());
         foreach (var offset in new[] { -5000, 5000 }) new Settings { Music = { LyricsOffsetMs = offset } }.Validate();
         foreach (var offset in new[] { -5001, 5001 })
             Assert.Throws<InvalidDataException>(() => new Settings { Music = { LyricsOffsetMs = offset } }.Validate());

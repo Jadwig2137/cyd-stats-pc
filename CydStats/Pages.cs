@@ -102,7 +102,9 @@ public partial class MainWindow
     }
     // The looks of the display keep the ids that the themes of older firmware had.
     static readonly Dictionary<string, string> looks = new() { ["cyberpunk"] = "Big type", ["dark_neon"] = "Gauges", ["monochrome"] = "Levels" };
-    static string LookId(string name) => looks.FirstOrDefault(x => x.Value == name).Key ?? name;
+    static readonly Dictionary<string, string> scripts = new() { ["both"] = "Original with romaji", ["original"] = "Original only", ["romaji"] = "Romaji only" };
+    static string Shown(string id) => looks.GetValueOrDefault(id) ?? scripts.GetValueOrDefault(id, id);
+    static string IdOf(string name) => looks.Concat(scripts).FirstOrDefault(x => x.Value == name).Key ?? name;
 
     IReadOnlyList<SoundOutput> outputs = [];
     // Lists what was found and keeps the selection, even when that output is unplugged.
@@ -124,7 +126,7 @@ public partial class MainWindow
     {
         PasswordBox p => p.Password,
         ComboBox { SelectedItem: SoundOutput output } => output.Id,
-        ComboBox c => c.IsEditable ? c.Text.Trim() : LookId(c.SelectedItem?.ToString() ?? ""),
+        ComboBox c => c.IsEditable ? c.Text.Trim() : IdOf(c.SelectedItem?.ToString() ?? ""),
         CheckBox b => b.IsChecked == true ? "true" : "false",
         TextBox t => t.Text.Trim(),
         _ => ""
@@ -142,7 +144,7 @@ public partial class MainWindow
                 case PasswordBox p: p.Password = value; break;
                 case ComboBox c when c.IsEditable: c.Text = value; break;
                 case ComboBox c when key == "music.spectrum_device": ShowOutputs(c, value); break;
-                case ComboBox c: c.SelectedItem = looks.GetValueOrDefault(value, value); break;
+                case ComboBox c: c.SelectedItem = Shown(value); break;
             }
         }
         if (prefix is "" or "display.") trendSeconds = settings.Display.TrendSeconds;
@@ -210,8 +212,10 @@ public partial class MainWindow
                 Label("Music", 16, bold:true),
                 Note("Synced lyrics sends the title, artist, album and duration of whatever Windows reports as playing, including browser videos, to lrclib.net. The spectrum works over USB only."),
                 FieldGrid(Field("music.lyrics","Synced lyrics"),Field("music.lyrics_offset_ms","Lyrics offset (±5000 ms, positive = later)"),
+                    Field("music.japanese_lyrics","Japanese lyrics",[..scripts.Values]),
                     Field("music.spectrum","Audio spectrum"),Field("music.spectrum_device","Spectrum sound"),
                     Field("music.cover_tone","Cover tone on the display",[..CoverArt.Tones.Keys])),
+                Note("Japanese lyrics in the original script need firmware 5.3. Older firmware shows romaji."),
                 Note("Spectrum sound is the output the spectrum listens to. If the bars stay empty, play some music, open the list and choose the output marked \"playing now\". Then save the settings."),
                 Note("Cover tone darkens the medium tones of album covers, which the display shows too bright. Needs firmware 5.1.")
             }}),

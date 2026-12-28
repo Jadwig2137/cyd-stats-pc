@@ -241,8 +241,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
     public Nudge PlayerChanged => media.Changed;
 
     // The song at the moment of sending. Null lines mean that lyrics are disabled.
+    // Japanese is one of the values of Music.JapaneseLyrics.
     public static Song Outgoing(Track track, IReadOnlyList<LyricLine>? lines, int offsetMs, long now,
-        Func<IReadOnlyList<LyricLine>, double, IReadOnlyList<LyricLine>>? window = null)
+        Func<IReadOnlyList<LyricLine>, double, IReadOnlyList<LyricLine>>? window = null, string japanese = "both")
     {
         var song = track.At(now);
         // In a browser only a track with lyrics counts as music.
@@ -262,12 +263,12 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     // The display drops a line that is not later than the one before it.
                     var t = Math.Round(line.T + offset, 2);
                     if (lyrics.Count > 0 && t <= lyrics[^1].T) t = Math.Round(lyrics[^1].T + 0.01, 2);
-                    lyrics.Add(new(t, text));
+                    lyrics.Add(new(t, text, japanese == "romaji" ? null : line.Original));
                 }
         }
         // Telemetry goes out even if the lyrics cannot be used.
         catch (Exception) { lyrics.Clear(); }
-        return song with { Lyrics = lyrics };
+        return song with { Lyrics = lyrics, Romaji = japanese == "original" ? false : null };
     }
 
     public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, int? commandPort)
@@ -397,6 +398,14 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             using var attached = Plugins?.Attach(
                 new SenderSources(() => measured, () => track, () => link.Features?.Limits), jump.Set);
             if (Plugins != null) plugins = new(Plugins.Feed, link, () => pacer.Now, log);
+            using var pictures = new PictureDelivery(link, () => pacer.Now, log);
+            // The connection carries one unanswered message at a time. Lyrics cannot wait, plugins can.
+            int Spare(int free)
+            {
+                if (pictures.Busy || pictures.Ready && plugins?.Sending != true) return pictures.Pump(free);
+                int wait = plugins?.Pump(free) ?? 1000;
+                return pictures.Waiting ? Math.Min(wait, 50) : wait;
+            }
             var sample = Sample.Empty;
             bool regular = true;
             string? cached = null, lastError = null, sensorError = null, confirmedCpuRoute = null, route = null;
@@ -421,11 +430,13 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                         // Opening the port may have taken seconds, in which the player may have paused.
                         Volatile.Write(ref shown, song = track);
                         return Payload(sample,
-                            Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64),
+                            Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64,
+                                japanese: settings.Music.JapaneseLyrics),
                             weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort);
                     }, ct);
                     latency = Environment.TickCount64 - start;
                     plugins?.Accepted(reply);
+                    pictures.Accepted(reply, lyrics?.For(song.Query));
                     // A restart hidden by the Wi-Fi fallback loses the cover too, so read the cache again.
                     if (route != link.Route) (cached, check) = (null, 0);
                     route = link.Route;
@@ -440,6 +451,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 {
                     error = ex.Message;
                     plugins?.Failed();
+                    pictures.Failed();
                     if (error != lastError) log("Device: " + error);
                     // The board may have restarted and lost its cover, so read its cache again.
                     (cached, check) = (null, 0);
@@ -472,7 +484,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 }
                 lastError = error;
                 update(new(sample, song, weather, link.Route, latency, error));
-                regular = await pacer.Next(SendLevels, ct, Jumped, plugins == null ? null : plugins.Pump);
+                regular = await pacer.Next(SendLevels, ct, Jumped, Spare);
             }
         }
         catch (Exception) when (ct.IsCancellationRequested) { }

@@ -183,13 +183,20 @@ public class SenderTests
         public string Port => "COM3";
         public readonly ConcurrentQueue<(Op Type, byte[] Data, long At, long Real)> Calls = [];
         public int Count(Op type) => Calls.Count(x => x.Type == type);
+        public string Answer = "";
+        public Task<byte[]> Begin(Op type, byte[] data)
+        {
+            Calls.Enqueue((type, data, clock(), Environment.TickCount64));
+            return Task.FromResult("{}"u8.ToArray());
+        }
         public (JsonNode Media, long At, long Real)[] Telemetry => [.. Calls.Where(x => x.Type == Op.Telemetry)
             .Select(x => (JsonNode.Parse(x.Data)!["media"]!, x.At, x.Real))];
         public byte[] Request(Op type, byte[] data, CancellationToken ct)
         {
             Calls.Enqueue((type, data, clock(), Environment.TickCount64));
             return type == Op.StatusRequest
-                ? System.Text.Encoding.UTF8.GetBytes($$"""{"device":"CYD","protocol":2,"capabilities":[{{capabilities}}]}""") : [];
+                ? System.Text.Encoding.UTF8.GetBytes($$"""{"device":"CYD","protocol":2,"capabilities":[{{capabilities}}]}""")
+                : type == Op.Telemetry ? System.Text.Encoding.UTF8.GetBytes(Answer) : [];
         }
         public void Post(Op type, byte[] data) => Calls.Enqueue((type, data, clock(), Environment.TickCount64));
         public void Dispose() { }
@@ -199,11 +206,11 @@ public class SenderTests
     // Seconds are simulated unless real is set, so a busy machine does not change the times.
     static async Task<(Board Board, int Levels, List<string> Log)> Run(string capabilities, Music music, string state = "playing",
         int packets = 3, Action<Sender>? started = null, bool real = false, Track? playing = null,
-        Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? find = null)
+        Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? find = null, string answer = "")
     {
         long now = 0;
         var settings = new Settings { Music = music, Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
-        var board = new Board(capabilities, real ? () => Environment.TickCount64 : () => now);
+        var board = new Board(capabilities, real ? () => Environment.TickCount64 : () => now) { Answer = answer };
         var log = new List<string>();
         int levels = 0;
         var track = playing ?? new Track(new Song("Title", "Artist", State: state, PositionS: 10, DurationS: 100),
@@ -268,6 +275,21 @@ public class SenderTests
             Assert.NotEmpty(shown);
             Assert.All(shown, c => Assert.InRange(c, ' ', 'ū')); // Long vowels keep their macron.
         }
+    }
+
+    [Fact]
+    public async Task OrderedPicturesGoOutBetweenTheSpectrumFrames()
+    {
+        var line = new LyricLine(1, "yoru", "夜の窓");
+        var (board, _, log) = await Run("\"audio_spectrum\"", new() { Lyrics = true }, packets: 12,
+            find: (_, _) => Task.FromResult<IReadOnlyList<LyricLine>>([line]), answer: "{\"ok\":true,\"lyric_pictures\":{\"set\":1,\"width\":296," +
+                $"\"size\":28,\"height\":52,\"small\":16,\"center\":false,\"need\":[[{line.Id},0],[{line.Id},1]]}}}}");
+        Assert.Equal([0, 1], board.Calls.Where(x => x.Type == Op.Lyric).Select(x => (int)x.Data[5]).Distinct());
+        // Telemetry keeps its second and the spectrum its pace.
+        var times = board.Telemetry.Select(x => x.At).ToArray();
+        Assert.All(times.Zip(times.Skip(1)), x => Assert.Equal(1000, x.Second - x.First));
+        Assert.InRange(board.Count(Op.Spectrum), 19 * (times.Length - 1), 20 * times.Length);
+        Assert.Empty(log);
     }
 
     [Fact]
