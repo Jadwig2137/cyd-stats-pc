@@ -138,31 +138,29 @@ class GaugesLook {
       c.text(22, 164, 276, kRubik15, kCream, s.usbText);
       return;
     }
-    const char *cpuName = s.cpuAlert ? "CPU high" : "CPU", *gpuName = s.gpuHot ? "GPU hot" : s.gpuAlert ? "GPU high" : "GPU";
-    const char *memoryName = s.memoryAlert ? "RAM high" : "RAM";
     if (s.layout == Layout::Media && !s.offline()) {
       track(c, s, 8, 172);
       progress(c, s, 126);
-      gauge(c, s, 44, 158, 20, cpuName, s.cpu, "", kMint, s.cpuAlert);
-      gauge(c, s, 121, 158, 20, gpuName, s.gpu, "", kApricot, s.gpuWarning());
+      gauge(c, s, 44, 158, 20, s.cpuName(), s.cpu, "", kMint, s.cpuAlert);
+      gauge(c, s, 121, 158, 20, s.gpuName(), s.gpu, "", kApricot, s.gpuFill());
       gauge(c, s, 198, 158, 20, "VRAM", s.vram(), "", kApricot, false);
-      gauge(c, s, 275, 158, 20, memoryName, s.memory, "", kMint, s.memoryAlert);
+      gauge(c, s, 275, 158, 20, s.memoryName(), s.memory, "", kMint, s.memoryFill());
       return;
     }
     head(c, s);
     if (s.layout == Layout::Performance && !s.offline()) {
-      gauge(c, s, 40, 78, 32, cpuName, s.cpu, celsius(s.cpuTemp), kMint, s.cpuAlert);
-      gauge(c, s, 120, 78, 32, gpuName, s.gpu, celsius(s.gpuTemp), kApricot, s.gpuWarning());
+      gauge(c, s, 40, 78, 32, s.cpuName(), s.cpu, celsius(s.cpuTemp), kMint, s.cpuAlert);
+      gauge(c, s, 120, 78, 32, s.gpuName(), s.gpu, celsius(s.gpuTemp), kApricot, s.gpuFill());
       gauge(c, s, 200, 78, 32, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), kApricot, false);
-      gauge(c, s, 280, 78, 32, memoryName, s.memory, memorySize(s.memoryUsed, s.memoryTotal), kMint, s.memoryAlert);
+      gauge(c, s, 280, 78, 32, s.memoryName(), s.memory, memorySize(s.memoryUsed, s.memoryTotal), kMint, s.memoryFill());
       rateCard(c, 8, "Network", Icon::Down, rate(s.down), Icon::Up, rate(s.up));
       rateCard(c, 163, "Disk read and write", Icon::Up, rate(s.read), Icon::Down, rate(s.write));
       return;
     }
-    gauge(c, s, 62, 84, 48, cpuName, s.cpu, celsius(s.cpuTemp), kMint, s.cpuAlert);
-    gauge(c, s, 178, 84, 48, gpuName, s.gpu, celsius(s.gpuTemp), kApricot, s.gpuWarning());
+    gauge(c, s, 62, 84, 48, s.cpuName(), s.cpu, celsius(s.cpuTemp), kMint, s.cpuAlert);
+    gauge(c, s, 178, 84, 48, s.gpuName(), s.gpu, celsius(s.gpuTemp), kApricot, s.gpuFill());
     gauge(c, s, 276, 50, 20, "VRAM", s.vram(), "", kApricot, false);
-    gauge(c, s, 276, 109, 20, memoryName, s.memory, "", kMint, s.memoryAlert);
+    gauge(c, s, 276, 109, 20, s.memoryName(), s.memory, "", kMint, s.memoryFill());
     if (s.offline()) {
       char text[80];
       snprintf(text, sizeof(text), "No data for %lu s", (unsigned long)s.offlineSeconds);

@@ -140,32 +140,31 @@ class BigTypeLook {
 
   static void home(Canvas &c, const UiState &s) {
     if (s.link == Link::Waiting) return waiting(c, s);
-    const char *gpuName = s.gpuHot ? "GPU hot" : s.gpuAlert ? "GPU high" : "GPU", *cpuName = s.cpuAlert ? "CPU high" : "CPU";
     char up[32], write[32];
     snprintf(up, sizeof(up), "up %s", (const char *)rate(s.up));
     snprintf(write, sizeof(write), "write %s", (const char *)rate(s.write));
     if (s.layout == Layout::Media && !s.offline()) {
       track(c, s, kCoverTop);
       c.rect(0, 145, 320, 1, kLine);
-      cell(c, s, 0, cpuName, percentText(s.cpu), celsius(s.cpuTemp), s.cpuAlert);
-      cell(c, s, 1, gpuName, percentText(s.gpu), celsius(s.gpuTemp), s.gpuWarning());
+      cell(c, s, 0, s.cpuName(), percentText(s.cpu), celsius(s.cpuTemp), s.cpuAlert);
+      cell(c, s, 1, s.gpuName(), percentText(s.gpu), celsius(s.gpuTemp), s.gpuFill());
       cell(c, s, 2, "VRAM", percentText(s.vram()), memoryPair(s.vramUsed, s.vramTotal));
-      cell(c, s, 3, s.memoryAlert ? "RAM high" : "RAM", percentText(s.memory), memoryPair(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+      cell(c, s, 3, s.memoryName(), percentText(s.memory), memoryPair(s.memoryUsed, s.memoryTotal), s.memoryFill());
       return;
     }
     if (s.layout == Layout::Performance && !s.offline()) {
-      quarter(c, s, 0, 31, cpuName, s.cpu, celsius(s.cpuTemp), s.cpuAlert);
-      quarter(c, s, 160, 31, gpuName, s.gpu, celsius(s.gpuTemp), s.gpuWarning());
+      quarter(c, s, 0, 31, s.cpuName(), s.cpu, celsius(s.cpuTemp), s.cpuAlert);
+      quarter(c, s, 160, 31, s.gpuName(), s.gpu, celsius(s.gpuTemp), s.gpuFill());
       quarter(c, s, 0, 88, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), false);
-      quarter(c, s, 160, 88, s.memoryAlert ? "RAM high" : "RAM", s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+      quarter(c, s, 160, 88, s.memoryName(), s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryFill());
       c.rect(0, 88, 320, 1, kLine);
       cell(c, s, 0, "Download", rate(s.down), "per second");
       cell(c, s, 1, "Upload", rate(s.up), "per second");
       cell(c, s, 2, "Disk read", rate(s.read), "per second");
       cell(c, s, 3, "Disk write", rate(s.write), "per second");
     } else {
-      half(c, s, 0, cpuName, s.cpu, s.cpuTemp, s.cpuAlert);
-      half(c, s, 160, gpuName, s.gpu, s.gpuTemp, s.gpuWarning());
+      half(c, s, 0, s.cpuName(), s.cpu, s.cpuTemp, s.cpuAlert);
+      half(c, s, 160, s.gpuName(), s.gpu, s.gpuTemp, s.gpuFill());
       if (s.offline()) {
         c.text(12, 154, 296, kBarlow17, kWhite, "Check CYD Stats and the USB or Wi-Fi link");
         char text[80];
@@ -173,13 +172,13 @@ class BigTypeLook {
         c.text(12, 178, 296, kBarlow16, kGrey, text);
       } else {
         cell(c, s, 0, "VRAM", percentText(s.vram()), memoryPair(s.vramUsed, s.vramTotal));
-        cell(c, s, 1, s.memoryAlert ? "RAM high" : "RAM", percentText(s.memory), memoryPair(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+        cell(c, s, 1, s.memoryName(), percentText(s.memory), memoryPair(s.memoryUsed, s.memoryTotal), s.memoryFill());
         cell(c, s, 2, "Net", rate(s.down), up);
         cell(c, s, 3, "Disk", rate(s.read), write);
       }
     }
     strip(c, s);
-    if (!s.cpuAlert && !s.gpuWarning()) c.rect(160, 31, 1, 114, kLine);
+    if (!s.cpuAlert && !s.gpuFill()) c.rect(160, 31, 1, 114, kLine);
     c.rect(0, 145, 320, 1, kLine);
   }
 

@@ -294,6 +294,16 @@ static void slidersHold() {
   page.e.setSlider(Slider::Temperature, 80);
   page.run(1100);
   CHECK(page.ui().gpuAlert && page.ui().gpuHot && page.d().stats.gpu == 91 && page.d().stats.gpuTemp == 80);
+  CHECK(!page.ui().gpuCritical && !page.ui().blinkDark);
+  page.e.setSlider(Slider::Temperature, 90);
+  page.run(1100);
+  bool red = false, dark = false;
+  for (int step = 0; step < 50; step++) {
+    page.run(20);
+    CHECK(page.ui().gpuCritical);
+    (page.ui().blinkDark ? dark : red) = true;
+  }
+  CHECK(red && dark);
   page.e.setSlider(Slider::Cpu, 900);
   CHECK(page.e.slider(Slider::Cpu) == 100);
   page.e.setSlider(Slider::Cpu, -5);

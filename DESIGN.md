@@ -12,8 +12,8 @@ The display has three looks. They show the same pages, data and settings, and di
 
 ## Rules for all looks
 
-- **Nothing blinks, and pages change at once.** Things move inside a page, never the page itself. See [Movement](#movement).
-- **A warning is never colour alone.** The label changes too: `CPU high`, `GPU high`, `GPU hot`, `RAM high`.
+- **Only a critical reading blinks, and pages change at once.** Its tile on Home switches between red and normal twice a second, and its label stays. With **Reduced motion** it stays red. Everything else moves inside a page, never the page itself. See [Movement](#movement).
+- **A warning is never colour alone.** The label changes too: `CPU high`, `GPU high`, `GPU hot`, `RAM high`, and for a critical reading `GPU hot!` and `RAM full`.
 - **Old data looks old.** Without a connection the readings on Home turn grey and a red message says how old they are. Media and Plugins show `Offline`.
 - **Unknown is `--`**, never zero.
 - **Text is cut with `...`**, never squeezed or run into its neighbour. A track title and the current lyric line may use two lines and a smaller size first.
@@ -114,13 +114,14 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 | Alert | The banner slides in and out | 0.26 s |
 | Playback button | It lights up and fades | 0.35 s |
 | Spectrum | Bars rise quickly and fall more slowly | always |
+| Critical GPU temperature or RAM on Home | The tile is red for 0.25 s and normal for 0.25 s, without a transition | always |
 | Music stage | The bars grow or shrink and the lyric lines fade. To or from the large cover, the title and cover also come in as for a new track. | 0.4 s, with the large cover up to 0.5 s |
 
 Every movement starts fast and slows down. A page never slides, because sending the whole screen takes about 31 ms on this panel and the movement would stutter.
 
 `src/motion.h` adds temporary offsets to `UiState` after `updateUi()` has collected it. All offsets are zero at rest, so a finished movement leaves exactly the picture that a screen without movement shows. Positions depend on the time and not on the number of frames. Frames are at least 33 ms apart and leave a third of the time to the rest of the program.
 
-**Animations** off stops all of this. **Reduced motion** also hides the spectrum.
+**Animations** off stops all of this except the blinking, which is a warning. **Reduced motion** also stops the blinking and hides the spectrum.
 
 ## Drawing without flicker
 

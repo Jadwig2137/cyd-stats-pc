@@ -10,6 +10,7 @@
 #include <string>
 
 #include "alert_banner.h"
+#include "critical_level.h"
 #include "looks.h"
 #include "lyric_pictures.h"
 #include "lyrics_window.h"
@@ -191,6 +192,8 @@ class Display {
       const StageView view = currentStage();
       if (view.stage != ui.stage || view.dots != ui.dots) scheduler.request();
     }
+    // Only Home shows the blinking of a critical reading.
+    if (currentPage == 0 && !ui.lockClock && blinkDarkNow() != ui.blinkDark) scheduler.request();
     // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
     const uint32_t pace = inMotion ? std::max((uint32_t)Motion::kFrameMs, scheduler.lastRenderMs * 3 / 2) : 80;
     if (!backlightOff && (inMotion || scheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); board.painted(); }
@@ -297,6 +300,9 @@ class Display {
   }
 
  private:
+  // Half a blink. Not faster: three flashes a second are the limit for photosensitive epilepsy.
+  static constexpr uint32_t kBlinkMs = 250;
+
   enum LyricsState : uint8_t { LYRICS_OFF, LYRICS_NONE, LYRICS_READY };
 
   uint32_t millis() const { return board.millis(); }
@@ -364,6 +370,10 @@ class Display {
   bool gpuLoadAlertActive() { return !isnan(stats.gpu) && stats.gpu >= config.gpuAlert; }
   bool gpuTempAlertActive() { return !isnan(stats.gpuTemp) && stats.gpuTemp >= config.gpuTempAlert; }
   bool memAlertActive() { return !isnan(stats.memoryPct) && stats.memoryPct >= config.memoryAlert; }
+  // Red first, then the normal tile. Both critical readings share one rhythm.
+  bool blinkDarkNow() {
+    return (gpuHeat.on() || memoryFull.on()) && !config.reducedMotion && (millis() - criticalSince) / kBlinkMs % 2;
+  }
 
   float liveMediaPosition() {
     // Freeze playback extrapolation at the stale boundary and cap at track duration.
@@ -455,6 +465,11 @@ class Display {
     ui.down = stats.networkRx; ui.up = stats.networkTx; ui.read = stats.diskRead; ui.write = stats.diskWrite;
     ui.cpuAlert = isLive && cpuAlertActive(); ui.gpuAlert = isLive && gpuLoadAlertActive();
     ui.gpuHot = isLive && gpuTempAlertActive(); ui.memoryAlert = isLive && memAlertActive();
+    const bool wasCritical = gpuHeat.on() || memoryFull.on();
+    ui.gpuCritical = gpuHeat.update(isLive ? stats.gpuTemp : NAN, config.gpuTempAlert);
+    ui.memoryCritical = memoryFull.update(isLive ? stats.memoryPct : NAN, config.memoryAlert);
+    if (!wasCritical && (ui.gpuCritical || ui.memoryCritical)) criticalSince = millis();
+    ui.blinkDark = blinkDarkNow();
 
     ui.weather = weather.available; ui.day = weather.isDay; ui.fahrenheit = weather.units == "fahrenheit";
     ui.temperature = weather.temperature; ui.weatherCode = weather.weatherCode; ui.weatherText = weather.description.c_str();
@@ -592,6 +607,8 @@ class Display {
   Canvas canvas;
   TilePainter painter;
   Motion motion;
+  CriticalLevel gpuHeat{10, 3, 1000}, memoryFull{5, 2, 98};
+  uint32_t criticalSince = 0;  // When the first of them began.
   bool inMotion = false;  // Something above the spectrum has not reached its place yet.
   int8_t shownLyric = -1;
 };

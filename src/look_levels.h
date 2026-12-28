@@ -103,10 +103,10 @@ class LevelsLook {
 
   static void columns(Canvas &c, const UiState &s, int top, int bottom) {
     if (!c.touches(top, bottom - top)) return;
-    column(c, s, 0, top, bottom, s.cpuAlert ? "CPU high" : "CPU", s.cpu, celsius(s.cpuTemp), s.cpuAlert);
-    column(c, s, 1, top, bottom, s.gpuHot ? "GPU hot" : s.gpuAlert ? "GPU high" : "GPU", s.gpu, celsius(s.gpuTemp), s.gpuWarning());
+    column(c, s, 0, top, bottom, s.cpuName(), s.cpu, celsius(s.cpuTemp), s.cpuAlert);
+    column(c, s, 1, top, bottom, s.gpuName(), s.gpu, celsius(s.gpuTemp), s.gpuFill());
     column(c, s, 2, top, bottom, "VRAM", s.vram(), memorySize(s.vramUsed, s.vramTotal), false);
-    column(c, s, 3, top, bottom, s.memoryAlert ? "RAM high" : "RAM", s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryAlert);
+    column(c, s, 3, top, bottom, s.memoryName(), s.memory, memorySize(s.memoryUsed, s.memoryTotal), s.memoryFill());
   }
 
   static void home(Canvas &c, const UiState &s) {

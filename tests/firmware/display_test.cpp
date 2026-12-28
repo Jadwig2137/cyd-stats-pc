@@ -225,7 +225,7 @@ static void waitingLiveOffline() {
   r.run(3000);
   CHECK(r.board.paints() > paints && r.d.ui.position == stopped && r.d.ui.offlineSeconds >= 7);
 
-  {  // The alerts stay on without blinking and end with the live data.
+  {  // The alert flags stay on, also while the tile blinks, and end with the live data.
     Rig hot;
     hot.packet.stats.cpu = hot.packet.stats.gpu = hot.packet.stats.gpuTemp = hot.packet.stats.memoryPct = 95;
     hot.packet.stats.cpuTemp = 61;
@@ -1729,9 +1729,109 @@ static void overflow() {
   tapNearOverflow();
 }
 
+// Only a critical GPU temperature or memory use blinks, and only on Home.
+static void criticalBlinks() {
+  const auto criticalRig = [](Rig &r, float gpuTemp, float memory) {
+    r.packet.stats.gpuTemp = gpuTemp;
+    r.packet.stats.memoryPct = memory;
+    r.run(1500);
+  };
+  // Runs for 5 s and checks the times at which the tile changes.
+  const auto blinksEvenly = [](Rig &r) {
+    std::vector<uint32_t> changes;
+    bool dark = r.d.ui.blinkDark;
+    for (int i = 0; i < 1000; i++) {
+      r.pass();
+      CHECK(r.d.ui.gpuHot == r.d.ui.gpuCritical && r.d.ui.memoryAlert == r.d.ui.memoryCritical);
+      if (r.d.ui.blinkDark != dark) changes.push_back(r.board.now);
+      dark = r.d.ui.blinkDark;
+      CHECK(r.d.ui.gpuFill() == (r.d.ui.gpuCritical && !dark) && r.d.ui.memoryFill() == (r.d.ui.memoryCritical && !dark));
+    }
+    CHECK(changes.size() >= 19 && changes.size() <= 21);
+    for (size_t i = 1; i < changes.size(); i++) CHECK(changes[i] - changes[i - 1] >= 170 && changes[i] - changes[i - 1] <= 330);
+  };
+
+  {  // The first level stays red.
+    Rig r;
+    criticalRig(r, 84, 58);
+    for (int i = 0; i < 600; i++) {
+      r.pass();
+      CHECK(r.d.ui.gpuHot && !r.d.ui.gpuCritical && !r.d.ui.blinkDark && r.d.ui.gpuFill());
+    }
+    CHECK(!strcmp(r.d.ui.gpuName(), "GPU hot"));
+  }
+  {  // The second level blinks although no number changes, and starts with red.
+    Rig r;
+    r.run(1500);
+    r.packet.stats.gpuTemp = 90;
+    while (!r.d.ui.gpuCritical) r.pass();
+    CHECK(!r.d.ui.blinkDark && r.d.ui.gpuFill());
+    r.run(1500);
+    blinksEvenly(r);
+    CHECK(r.d.ui.gpuCritical && !r.d.ui.memoryCritical && !strcmp(r.d.ui.gpuName(), "GPU hot!"));
+    r.silentFor(5100);
+    CHECK(!r.d.ui.gpuCritical && !r.d.ui.blinkDark && !r.d.ui.gpuFill());
+  }
+  {
+    Rig r;
+    criticalRig(r, 60, 96);
+    blinksEvenly(r);
+    CHECK(r.d.ui.memoryCritical && !r.d.ui.gpuCritical && !r.d.ui.gpuFill() && !strcmp(r.d.ui.memoryName(), "RAM full"));
+  }
+  {  // The second one joins the rhythm of the first.
+    Rig r;
+    criticalRig(r, 90, 58);
+    r.packet.stats.memoryPct = 96;
+    r.run(1500);
+    blinksEvenly(r);
+    CHECK(r.d.ui.gpuCritical && r.d.ui.memoryCritical);
+  }
+  {  // Full load is normal in a game.
+    Rig r;
+    r.packet.stats.cpu = r.packet.stats.gpu = 100;
+    r.run(1500);
+    for (int i = 0; i < 600; i++) {
+      r.pass();
+      CHECK(!r.d.ui.gpuCritical && !r.d.ui.memoryCritical && !r.d.ui.blinkDark && r.d.ui.gpuFill());
+    }
+    CHECK(!strcmp(r.d.ui.cpuName(), "CPU high") && !strcmp(r.d.ui.gpuName(), "GPU high"));
+  }
+  {
+    Rig r;
+    r.d.config.reducedMotion = true;
+    criticalRig(r, 90, 58);
+    for (int i = 0; i < 600; i++) {
+      r.pass();
+      CHECK(r.d.ui.gpuCritical && !r.d.ui.blinkDark && r.d.ui.gpuFill());
+    }
+    CHECK(!strcmp(r.d.ui.gpuName(), "GPU hot!"));
+  }
+  {  // A warning is not decoration.
+    Rig r;
+    r.d.config.animations = false;
+    criticalRig(r, 90, 58);
+    blinksEvenly(r);
+  }
+  {  // Other pages are not painted more often.
+    int paints[2];
+    for (int hot = 0; hot < 2; hot++) {
+      Rig r;
+      criticalRig(r, hot ? 90 : 50, 58);
+      r.d.openPage(2);
+      r.run(1500);
+      const int before = r.board.paints();
+      r.run(5000);
+      paints[hot] = r.board.paints() - before;
+      CHECK(r.d.ui.screen == Screen::Media && r.d.ui.gpuCritical == (hot == 1));
+    }
+    CHECK(paints[0] == paints[1]);
+  }
+}
+
 int main() {
   firstPictureBeforeLight();
   waitingLiveOffline();
+  criticalBlinks();
   darkAndWake();
   tabsInEveryLook();
   everySettingRow();

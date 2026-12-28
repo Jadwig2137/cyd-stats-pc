@@ -45,6 +45,8 @@ struct UiState {
   uint64_t memoryUsed = 0, memoryTotal = 0, vramUsed = 0, vramTotal = 0;
   float down = NAN, up = NAN, read = NAN, write = NAN;
   bool cpuAlert = false, gpuAlert = false, gpuHot = false, memoryAlert = false;
+  bool gpuCritical = false, memoryCritical = false;  // Far above the limit: the red tile blinks.
+  bool blinkDark = false;                            // It is in the half of the blink without red.
 
   bool weather = false, day = true, fahrenheit = false;
   float temperature = NAN;
@@ -90,6 +92,12 @@ struct UiState {
   bool offline() const { return link == Link::Offline; }
   float vram() const { return vramTotal ? (float)((double)vramUsed * 100 / (double)vramTotal) + vramLag : NAN; }
   bool gpuWarning() const { return gpuAlert || gpuHot; }
+  // Whether the tile is red right now. The names below do not blink.
+  bool gpuFill() const { return gpuWarning() && !(gpuCritical && blinkDark); }
+  bool memoryFill() const { return memoryAlert && !(memoryCritical && blinkDark); }
+  const char *cpuName() const { return cpuAlert ? "CPU high" : "CPU"; }
+  const char *gpuName() const { return gpuCritical ? "GPU hot!" : gpuHot ? "GPU hot" : gpuAlert ? "GPU high" : "GPU"; }
+  const char *memoryName() const { return memoryCritical ? "RAM full" : memoryAlert ? "RAM high" : "RAM"; }
   const char *linkText() const { return link == Link::Waiting ? "Waiting" : link == Link::Offline ? "Offline" : usb ? "USB" : "Wi-Fi"; }
   // The small line above a track title.
   const char *mediaNote() const { return link != Link::Live ? linkText() : source[0] ? source : playing ? "Playing" : paused ? "Paused" : ""; }

@@ -106,7 +106,7 @@ Settings are split into three tabs so every option fits on the screen:
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB`, IP and Wi-Fi signal, or `Reconnecting`), firmware version, and free memory with the OTA state (`OTA on`, or `OTA off` in `usb_only` mode or when no telemetry token is configured)
 
-**Animations** covers all movement, such as gliding numbers, sliding tabs and rising lyric lines. **Reduced motion** turns it off too and also hides the spectrum, including the large one of the music stage.
+**Animations** covers all movement, such as gliding numbers, sliding tabs and rising lyric lines. **Reduced motion** turns it off too and also hides the spectrum, including the large one of the music stage. On Home, a GPU temperature or RAM use far above its limit blinks red. This is a warning, so only **Reduced motion** stops it, and the tile stays red.
 
 On-device changes persist across restarts. Choose **Display → Sync from CYD** in the Windows app to copy them to the PC.
 

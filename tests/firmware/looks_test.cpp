@@ -187,6 +187,13 @@ static void clockOf(UiState &s, const char *clock = "14:32", int second = 40, co
   strcpy(s.date, date);
 }
 
+static void criticalOf(UiState &s, Layout layout, bool dark) {
+  s.layout = layout;
+  s.gpuTemp = 88; s.gpuHot = s.gpuCritical = true;
+  s.memory = 97; s.memoryAlert = s.memoryCritical = true;
+  s.blinkDark = dark;
+}
+
 struct Shot { const char *name; std::function<void(UiState &)> change; };
 static const std::vector<Shot> shots = {
   {"home", [](UiState &) {}},
@@ -195,6 +202,12 @@ static const std::vector<Shot> shots = {
   {"home_media", [](UiState &s) { s.layout = Layout::Media; }},
   {"home_performance_banner", [](UiState &s) { s.layout = Layout::Performance; s.banner = &finished; }},
   {"home_media_banner", [](UiState &s) { s.layout = Layout::Media; s.memoryAlert = true; s.banner = &needsYou; }},
+  {"home_critical", [](UiState &s) { criticalOf(s, Layout::Balanced, false); }},
+  {"home_critical_dark", [](UiState &s) { criticalOf(s, Layout::Balanced, true); }},
+  {"home_critical_performance", [](UiState &s) { criticalOf(s, Layout::Performance, false); }},
+  {"home_critical_performance_dark", [](UiState &s) { criticalOf(s, Layout::Performance, true); }},
+  {"home_critical_media", [](UiState &s) { criticalOf(s, Layout::Media, false); }},
+  {"home_critical_media_dark", [](UiState &s) { criticalOf(s, Layout::Media, true); }},
   {"home_waiting", [](UiState &s) { UiState empty; empty.look = s.look; strcpy(empty.wifiText, s.wifiText); strcpy(empty.usbText, s.usbText); s = empty; }},
   {"home_offline", [](UiState &s) { s.link = Link::Offline; s.offlineSeconds = 34; }},
   {"home_unknown", [](UiState &s) { s.cpuTemp = s.gpu = s.gpuTemp = s.down = s.up = s.read = s.write = NAN; s.vramTotal = 0; s.weather = false; s.title = ""; s.cpu = 100; s.memory = 0; s.usb = false; }},
@@ -780,6 +793,32 @@ static void checkText() {
   CHECK(Canvas::textWidth(kRubik15, "\xC5") > 0);  // A cut character must not read past the end.
 }
 
+// A critical tile blinks, its label does not.
+static void checkBlink() {
+  for (Look look : looks) for (Layout layout : {Layout::Balanced, Layout::Performance, Layout::Media}) {
+    UiState lit = live(look), dark = live(look);
+    criticalOf(lit, layout, false);
+    criticalOf(dark, layout, true);
+    CHECK(whole(dark) != whole(lit));
+    for (bool gpu : {true, false}) {  // Each of the two alone.
+      UiState oneLit = lit, oneDark = dark;
+      for (UiState *s : {&oneLit, &oneDark}) {
+        if (gpu) s->memoryAlert = s->memoryCritical = false;
+        else s->gpuHot = s->gpuCritical = false;
+      }
+      CHECK(whole(oneDark) != whole(oneLit));
+      UiState calm = oneDark;
+      calm.gpuHot = calm.gpuCritical = calm.memoryAlert = calm.memoryCritical = false;
+      CHECK(whole(oneDark) != whole(calm));  // The label still warns.
+    }
+  }
+  // The narrowest places for these labels.
+  for (const char *text : {"GPU hot!", "RAM full"}) {
+    CHECK(Canvas::textWidth(kArchivo13, text) <= 59);
+    CHECK(Canvas::textWidth(kBarlow13, text) <= 68 && Canvas::textWidth(kBarlow17, text) <= 70);
+  }
+}
+
 int main(int count, char **arguments) {
   prepare();
   checkText();
@@ -798,6 +837,7 @@ int main(int count, char **arguments) {
   checkMotion();
   checkGlide();
   checkTouch();
+  checkBlink();
   for (int look = 0; count > 1 && look < 3; look++) {
     for (const Shot &shot : shots) {
       UiState s = live(looks[look]);
