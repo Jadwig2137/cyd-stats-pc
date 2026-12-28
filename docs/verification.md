@@ -44,7 +44,7 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 - [ ] Both scripts are readable in Gauges and Levels too.
 - [ ] A Japanese song with quick lines: every line is in Japanese script when it starts, and nothing flickers between the scripts.
 - [ ] A seek, a track change and a change of the look during a Japanese song. The pictures are back within about a second.
-- [ ] The same song over Wi-Fi.
+- [x] A Japanese song over Wi-Fi, in Big type. See the board test of the combined version below.
 - [ ] The three choices of **Japanese lyrics**.
 - [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music.
 - [ ] 5.3.0 app with 5.2.0 firmware, and 5.2.0 app with 5.3.0 firmware.
@@ -53,13 +53,23 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 
 5.2.1 moved everything that decides what the display shows from `main.ino` to `src/display.h`. It was never on a board by itself; 5.3.0 contains it. All results above are from before that. Verified on Windows afterwards:
 
-- An independent review of the merge found nothing lost, and one serious mistake in 5.3: over Wi-Fi every picture would have held up the display for up to 5 s. The web server of the board waits for full blocks when it receives raw bytes, which its source confirms. Pictures now go as Base64 text over Wi-Fi, the way without that wait. **Not yet seen on a board.** The same change removes a way to crash the board with a malformed upload to this route.
+- An independent review of the merge found nothing lost, and one serious mistake in 5.3: over Wi-Fi every picture would have held up the display for up to 5 s. The web server of the board waits for full blocks when it receives raw bytes, which its source confirms. Pictures now go as Base64 text over Wi-Fi, the way without that wait. The same change removes a way to crash the board with a malformed upload to this route.
 - Also from the review: a picture refused because of a transfer error is now sent up to three times.
 - Full C# suite: **834 passed**. Two plugin tests with time limits failed while the firmware tests were compiling at the same time, and passed with nothing else running. In an earlier run `SendsOnePictureAtATimeInTheOrderOfTheDisplay` failed for Wi-Fi. The test gave a reply from another thread only 5 ms. A slower reply caused the same failure every time, and the test now waits for the reply itself.
 - Firmware host tests: **13 of 13 passed**. `display` now also checks the order of the pictures, a repaint after each one, the live position, a change of the look and hidden romaji. Eight mistakes put into `src/display.h` on purpose were all found. `display` and `lyric_pictures` also pass with memory checks.
 - Python tests: **93 of 97 passed**, among them the 40 firmware source tests. The other four need the same missing packages as before.
 - All 102 screens of 5.2.0 are the same, and the whole path without a board gives a complete result again.
 - Firmware build without device settings: **SUCCESS**. RAM: 103,412 bytes (31.6%). Application flash: 1,536,129 bytes (78.1%). `firmware.bin`: 1,542,704 bytes; SHA-256 `30BE51E0E7C9950AA50DB04C330EA8D426C4A70244006A39AF63C71C4584935D`.
+
+**On the board** (2026-12-28): app and firmware were built from `242ea5e` and flashed over USB. The display settings were still there afterwards. The user switched the app to **Wi-Fi**, played a Japanese song with **Reduced motion** off, and wrote that it still works great. `/status` was read five times between 17:25:46 and 17:26:20, in Big type. The first three answers named USB and the last two Wi-Fi, and the app log shows Wi-Fi from 17:24:45 to at least 17:25:10:
+
+- `max_loop_gap_ms`: 792 since the start, 754 before the music. A picture sent the old way would have stopped the loop for 1 to 5 s.
+- `min_free_heap`: 105,224 bytes. The first 5.3.0 had 112,612 over USB. Messages over Wi-Fi need more memory for a moment.
+- Average frame 21 ms, longest 48 ms. Spectrum frames up to 12 ms, from the time over USB.
+- No CRC errors and no rejected frames.
+
+- [x] A Japanese song over Wi-Fi does not freeze the display.
+- [x] The display settings are kept when the firmware is replaced.
 
 **PENDING** on the board, with **Reduced motion** off. The first items cover what 5.2.1 moved:
 
@@ -68,7 +78,7 @@ Second look on the same day, same build, with **Reduced motion** off. The user p
 - [ ] An alert banner appears, and a tap hides it.
 - [ ] Without the app: offline after 5 s and dark after 30 s. A tap wakes the display, and it is live again when the app starts.
 - [ ] Scheduled sleep.
-- [ ] The open items of 5.3.0 above. Over Wi-Fi above all: the display must not freeze while pictures arrive.
+- [ ] The open items of 5.3.0 above.
 
 The unfinished checks from 5.2.0 and earlier below are still pending too.
 
