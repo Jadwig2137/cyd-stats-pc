@@ -187,11 +187,15 @@ public partial class MainWindow
         } });
         Page("\uE7F4","Display","Read the screen settings or apply your changes.",new StackPanel { Children = {
             Buttons(ActionButton("Apply to CYD",Apply,true),ActionButton("Sync from CYD",Sync),ActionButton("Load profile",ImportProfile),ActionButton("Export profile",ExportProfile)),
-            Group("Appearance",Field("display.theme","Look",[..looks.Values]),
-                Field("display.layout","Layout","balanced","performance","media"),
-                Field("display.brightness_mode","Brightness","auto","manual"),Field("display.manual_brightness","Manual level (20–100%)"),
-                Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion"),
-                Field("display.follow_music","Follow music")),
+            PanelFor(new StackPanel { Children = {
+                Label("Appearance", 16, bold:true),
+                FieldGrid(Field("display.theme","Look",[..looks.Values]),
+                    Field("display.layout","Layout","balanced","performance","media"),
+                    Field("display.brightness_mode","Brightness","auto","manual"),Field("display.manual_brightness","Manual level (20–100%)"),
+                    Field("display.animations","Animations"),Field("display.reduced_motion","Reduced motion"),
+                    Field("display.follow_music","Follow music"),Field("time.while_locked","Clock while locked")),
+                Note("Clock while locked takes effect after Save settings, without Apply to CYD. Needs firmware 5.4.")
+            }}),
             Group("Alert thresholds",Field("display.alert_thresholds.cpu_percent","CPU (%)"),
                 Field("display.alert_thresholds.gpu_percent","GPU (%)"),Field("display.alert_thresholds.memory_percent","Memory (%)"),
                 Field("display.alert_thresholds.gpu_temperature_c","GPU temperature (°C)")),

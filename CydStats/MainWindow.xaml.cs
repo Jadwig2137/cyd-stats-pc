@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     readonly CpuSource temperatures;
     readonly PluginService plugins;
     readonly ProgramSource programs = new();
+    readonly SessionLock? session;
     readonly string settingsFile;
     bool busy, closed, quitting, settingsNotBackedUp;
     readonly CancellationTokenSource lifetime = new();
@@ -37,6 +38,7 @@ public partial class MainWindow : Window
             Fill(saved);
             return;
         }
+        session = new SessionLock(log: Log);
         using var run = Registry.CurrentUser.OpenSubKey(StartupKey);
         startup.IsChecked = run?.GetValue(StartupName) != null;
         minimize.IsChecked = !File.Exists(preference);
@@ -115,7 +117,7 @@ public partial class MainWindow : Window
         var service = runningSender = new Sender(saved.Copy(), live => Dispatcher.InvokeAsync(() =>
         {
             if (owner == active && !owner.IsCancellationRequested) UpdateLive(live);
-        }), Log, () => temperatures.Temperature) { Plugins = plugins };
+        }), Log, () => temperatures.Temperature) { Plugins = plugins, Session = session };
         Toggle.Content = "Stop sender";
         Connection.Text = "Connecting";
         Log("Sender started.");
@@ -366,6 +368,7 @@ public partial class MainWindow : Window
         lifetime.Cancel();
         if (busy) return;
         await Stop();
+        session?.Dispose();
         // Lets a change in progress finish, but a stuck script must not hold up closing. The helper ends with the app.
         var ending = Task.WhenAll(plugins.DisposeAsync().AsTask(), agents?.DisposeAsync().AsTask() ?? Task.CompletedTask);
         programs.Dispose();

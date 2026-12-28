@@ -238,6 +238,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
 
     // Belongs to the app and outlives the sender. Without it the display gets no plugin messages.
     public PluginService? Plugins { get; init; }
+    // Belongs to the app too. Without it the PC counts as unlocked.
+    public SessionLock? Session { get; init; }
     public Nudge PlayerChanged => media.Changed;
 
     // The song at the moment of sending. Null lines mean that lyrics are disabled.
@@ -271,7 +273,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         return song with { Lyrics = lyrics, Romaji = japanese == "original" ? false : null };
     }
 
-    public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, int? commandPort)
+    public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, int? commandPort, bool locked = false)
     {
         // With no explicit host the firmware uses the request's source IP.
         var data = new
@@ -279,7 +281,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
             version = 2, sent_at = DateTime.UtcNow, uptime_ms = Environment.TickCount64,
             sender = new { hostname = Environment.MachineName, uptime_s = uptime,
                 media_command_port = commandPort, media_command_path = "/media/command" },
-            sample.System, sample.Gpu, media, weather
+            sample.System, sample.Gpu, media, weather, locked
         };
         return Wire.Encode(data);
     }
@@ -342,6 +344,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         var jobs = new List<Task>();
         var lyrics = settings.Music.Lyrics ? new LyricsFeed(FindLyrics ?? new LyricsClient(lyricsHttp).Find, log) : null;
         var levels = Levels;
+        var jump = new Nudge();
+        if (Session != null) Session.Changed += jump.Set;
         try
         {
             if (settings.Connection.Mode != "usb_only" && settings.Security.MediaControlToken.Length > 0)
@@ -350,8 +354,9 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 catch (Exception ex) { log("Wi-Fi media controls unavailable: " + ex.Message); }
             }
             Track shown = track; // In the last packet.
-            var jump = new Nudge();
-            bool Jumped() => track.Jumped(Volatile.Read(ref shown), Environment.TickCount64);
+            bool shownLocked = false; // In the last packet too.
+            bool Locked() => settings.Time.WhileLocked && Session?.Locked == true;
+            bool Jumped() => track.Jumped(Volatile.Read(ref shown), Environment.TickCount64) || Locked() != Volatile.Read(ref shownLocked);
             jobs.Add(Refresh("Media", async t =>
             {
                 track = await (Player ?? media.Now)(t);
@@ -416,10 +421,13 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                 await Requests.Process(link, ct);
                 var localCpu = cpuTemperature();
                 if (localCpu == null) confirmedCpuRoute = null;
+                if (regular) Session?.Refresh();
                 // CPU and network load are averages since the previous poll, which need the whole second.
                 if (regular) measured = sample = Hardware.PollSafely(() => hw.Poll(readings.WithCpu(localCpu)), ref sensorError, log);
                 var song = track;
-                Volatile.Write(ref shown, song); // Also when sending fails, so that it is not repeated as urgent.
+                // Also when sending fails, so that it is not repeated as urgent.
+                Volatile.Write(ref shown, song);
+                Volatile.Write(ref shownLocked, Locked());
                 string? error = null;
                 long start = Environment.TickCount64;
                 long latency = 0;
@@ -429,10 +437,12 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     {
                         // Opening the port may have taken seconds, in which the player may have paused.
                         Volatile.Write(ref shown, song = track);
+                        bool locked = Locked();
+                        Volatile.Write(ref shownLocked, locked);
                         return Payload(sample,
                             Outgoing(song, lyrics?.For(song.Query), settings.Music.LyricsOffsetMs, Environment.TickCount64,
                                 japanese: settings.Music.JapaneseLyrics),
-                            weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort);
+                            weather, clock.Elapsed.TotalSeconds, remote == null ? null : endpoint.CommandPort, locked);
                     }, ct);
                     latency = Environment.TickCount64 - start;
                     plugins?.Accepted(reply);
@@ -491,6 +501,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         finally
         {
             Requests.Stop();
+            if (Session != null) Session.Changed -= jump.Set;
             lifetime.Cancel();
             if (remote != null) await remote.DisposeAsync();
             try { await Task.WhenAll(jobs); }

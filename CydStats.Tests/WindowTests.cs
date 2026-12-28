@@ -52,6 +52,13 @@ public class WindowTests
                 Assert.Equal("Original with romaji", script.SelectedItem);
                 script.SelectedItem = "Original only";
                 Assert.Equal("original", ((Settings)read.Invoke(window, [Array.Empty<string>()])!).Music.JapaneseLyrics);
+                var clock = (System.Windows.Controls.CheckBox)fields["time.while_locked"];
+                Assert.Equal("Clock while locked", System.Windows.Automation.AutomationProperties.GetName(clock));
+                Assert.True(clock.IsChecked);
+                clock.IsChecked = false;
+                typeof(MainWindow).GetMethod("Fill", flags)!.Invoke(window, [new Settings(), "display."]); // Sync from CYD.
+                Assert.False(((Settings)read.Invoke(window, [Array.Empty<string>()])!).Time.WhileLocked);
+                Assert.True(((Settings)read.Invoke(window, [new[] { "display" }])!).Time.WhileLocked); // Apply to CYD.
                 // The picker saves the id, shows the name and keeps an output that is not connected.
                 Assert.Equal("", music.SpectrumDevice);
                 var picker = (System.Windows.Controls.ComboBox)fields["music.spectrum_device"];
