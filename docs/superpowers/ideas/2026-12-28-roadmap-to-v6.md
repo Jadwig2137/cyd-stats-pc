@@ -6,7 +6,7 @@ Written on 2026-12-28. 5.2 is built, the rest is not. The versions are planned f
 | :--- | :--- | :--- |
 | 5.2 | Follow the music | Built and merged on 2026-12-28: [v5.2 design](../specs/2026-12-27-v5.2-follow-music-design.md) |
 | Web emulator | The display in a browser, for friends and ideas | Idea accepted, comes after 5.2. It is not a firmware version. |
-| 5.3 | Japanese lyrics in the original script | Built on a branch on 2026-12-28, not checked on the board: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
+| 5.3 | Japanese lyrics in the original script | Built on a branch on 2026-12-28, first short look on the board went well: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
 | 5.4 | Clock while the PC is locked | Idea accepted, behaviour decided |
 | 5.5 | Smooth lyrics | Idea from the user, no design yet |
 | v6 | Plugins with touch and pictures | Outline only |

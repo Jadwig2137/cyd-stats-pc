@@ -2,7 +2,7 @@
 
 ## 5.3.0 (2026-12-28)
 
-Verified on Windows, on a branch. The app was not published and the board was not flashed:
+Verified on Windows, on a branch, before the board was flashed:
 
 - Full C# suite: **832 passed**, run in three groups at the same time. In an earlier run next to the host tests, `AStuckCaptureIsNotReplacedBeforeItEnds` failed once. It depends on timing, its code is the same as in 5.2.0, and it passed in four runs after that.
 - Firmware host tests: **12 of 12 passed**. The new one is `lyric_pictures`.
@@ -14,15 +14,24 @@ Verified on Windows, on a branch. The app was not published and the board was no
   - Application flash: 1,531,793 / 1,966,080 bytes (77.9%), 4,076 more than 5.2.0.
   - `firmware.bin`: 1,538,368 bytes; SHA-256 `DE5F1F8E003E32A9043D7A373D6E62526F55A7EB78430E8F4C19D00FCFE4B3E0`.
 
-**PENDING** on a real board. None of these has a result yet:
+**On the board** (2026-12-28): app and firmware 5.3.0 were built from `4993786`, and the firmware was flashed over USB. The user was asked to look at the text size, flicker, jumps in the song, the other looks, and the spectrum and touch, and answered "All good" about a minute after the app had started. `/status` was read right after that:
 
-- [ ] Both scripts are readable from the usual place, in each look. Most of all the 15 and 16 px lines above and below.
+- Firmware 5.3.0 over USB, Big type, no rejected frames and no CRC errors.
+- 114,740 bytes of heap at the lowest. 5.2.0 had 146,944 bytes free after connecting; 17,064 of the difference are the places for the pictures.
+- 16 ms for an average frame, 46 ms for the longest, 785 ms for the longest gap in the loop. 5.1.0 had 21 ms and 796 ms.
+- **Reduced motion** was on. It hides the spectrum and stops all movement, so this test says nothing about either: not one spectrum frame had been drawn. The app sends pictures between the frames, and that has not been seen on the board.
+
+- [x] Japanese lyrics in the look in use, Big type: the user is happy with them.
+
+**PENDING**: not shown by this short test.
+
+- [ ] With **Reduced motion** off: spectrum, touch and the movement of the lines while pictures arrive, over USB.
+- [ ] Both scripts are readable in Gauges and Levels too.
 - [ ] A Japanese song with quick lines: every line is in Japanese script when it starts, and nothing flickers between the scripts.
 - [ ] A seek, a track change and a change of the look during a Japanese song. The pictures are back within about a second.
-- [ ] Spectrum and touch while lines change, over USB.
 - [ ] The same song over Wi-Fi.
 - [ ] The three choices of **Japanese lyrics**.
-- [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music. 5.2.0 had 146,944 bytes free after connecting.
+- [ ] `min_free_heap`, `max_loop_gap_ms`, `last_spectrum_render_ms` and `serial_crc_errors` before and after 30 minutes of music.
 - [ ] 5.3.0 app with 5.2.0 firmware, and 5.2.0 app with 5.3.0 firmware.
 
 The unfinished checks from 5.2.0 and earlier below are still pending too.
