@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 #include <memory>
@@ -140,9 +141,10 @@ class Emulator : public Board {
 
   // Board
   uint32_t millis() override { return now_; }
-  bool localTime(int &hour, int &minute) override {
-    hour = minuteOfDay() / 60;
-    minute = minuteOfDay() % 60;
+  bool localTime(LocalTime &out) override {
+    const time_t moment = kFirstDay + kClockStart * 60 + sceneMs() / 1000;
+    const tm &parts = *gmtime(&moment);
+    out = {parts.tm_hour, parts.tm_min, parts.tm_sec, parts.tm_wday, parts.tm_mday, parts.tm_mon + 1};
     return true;
   }
   void startPixels() override {}
@@ -183,6 +185,7 @@ class Emulator : public Board {
   static const uint32_t kSceneStartMs = 60000;  // The scene's time 0 on the clock of the board.
   static const uint32_t kOffAgeMs = 20000;      // How old the last data is when Off starts.
   static const uint32_t kLeadMs = 12000;        // Longer than the display searches for lyrics.
+  static const time_t kFirstDay = 1798416000;   // Every scene starts on Monday, 28 December 2026.
   static const int kLastSecond = 3600;
   static const int kSliders = 3;
   static constexpr const char *kPages[] = {"home", "plugins", "media", "settings"};

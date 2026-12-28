@@ -9,6 +9,7 @@ class GaugesLook {
 
   static void draw(Canvas &c, const UiState &s) {
     c.rect(0, 0, 320, 240, kGround);
+    if (s.lockClock) return lockClock(c, s);
     if (s.screen == Screen::Home) home(c, s);
     else if (s.screen == Screen::Plugins) plugins(c, s);
     else if (s.screen == Screen::Media) s.lyricsView ? lyrics(c, s) : media(c, s);
@@ -43,6 +44,28 @@ class GaugesLook {
     c.icon(alertIcon(alert.level), 14, y + 7, 20, kGround);
     c.text(42, alert.detail[0] ? y + 3 : y + 10, 264, kRubik15, kGround, alert.title);
     if (alert.detail[0]) c.text(42, y + 19, 264, kRubik13, kGround, alert.detail);
+  }
+
+  // Covers the whole screen while the PC is locked. The ring fills up within a minute.
+  static void lockClock(Canvas &c, const UiState &s) {
+    const int cy = s.banner ? 100 : 120, radius = s.banner ? 96 : 112;
+    c.arc(160, cy, radius, 9, 270, 360, kTrack);
+    c.arc(160, cy, radius, 9, 270, 6 * s.second, kMint);
+    if (s.weather) {
+      const Text degrees = weatherTemperature(s, true);
+      const int width = Canvas::textWidth(kRubik17, degrees), x = 160 - (width + 26) / 2;
+      c.icon(weatherIcon(s), x, cy - 66, 20, kApricot);
+      c.text(x + 26, cy - 65, width, kRubik17, kCream, degrees);
+    }
+    const Text hour = hourText(s), minute = minuteText(s);
+    const int baseline = cy + 20, gap = 14, width = Canvas::textWidth(kRubik58, hour);
+    const int x = (320 - 2 * width - gap) / 2, y = baseline - kRubik58.baseline;
+    c.text(x, y, width, kRubik58, kCream, hour);
+    c.text(x + width + gap, y, width, kRubik58, kCream, minute);
+    for (int above : {31, 11}) c.roundRect(157, baseline - above, 6, 6, 3, kCream);
+    c.text(80, cy + 34, 160, kRubik17, kCream, s.weekday, Align::Center);
+    c.text(90, cy + 56, 140, kRubik15, kMuted, s.date, Align::Center);
+    if (s.banner) banner(c, *s.banner, 203);
   }
 
   static void head(Canvas &c, const UiState &s) {

@@ -169,6 +169,26 @@ int main() {
     d.at(6999, false);
     CHECK(d.page == 0);
   }
+  {
+    // Music counts as playing until it has been off for 10 s, whatever the page and the setting.
+    Display d;
+    d.enabled = false;
+    CHECK(!d.follow.on());
+    d.at(0, false);
+    CHECK(!d.follow.on());
+    d.at(1000, true);
+    CHECK(d.follow.on());
+    d.at(2000, false);
+    d.at(11999, false);
+    CHECK(d.follow.on());
+    d.at(12000, false);
+    CHECK(!d.follow.on());
+    d.at(13000, true);
+    d.at(14000, false);
+    d.at(15000, true);
+    d.at(24500, false);
+    CHECK(d.follow.on());
+  }
   puts("music_follow_test: OK");
   return 0;
 }

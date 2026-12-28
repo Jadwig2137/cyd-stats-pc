@@ -122,7 +122,7 @@ const char *configuredDefaultTransportMode() { return CYD_DEFAULT_TRANSPORT_MODE
 // What the display needs from the hardware.
 struct CydBoard : Board {
   uint32_t millis() override { return ::millis(); }
-  bool localTime(int &hour, int &minute) override;
+  bool localTime(LocalTime &out) override;
   void startPixels() override;
   void pixels(int x, int y, int width, int height, const uint16_t *rows) override;
   void endPixels() override;
@@ -139,9 +139,12 @@ Display display(board, configuredStaleAfterMs());
 // The length makes this safe for a String that ran out of memory and has no buffer.
 std::string plainText(const String &value) { return std::string(value.c_str(), value.length()); }
 
-bool CydBoard::localTime(int &hour, int &minute) {
+bool CydBoard::localTime(LocalTime &out) {
   struct tm info;
-  if (timeSynced && getLocalTime(&info)) { hour = info.tm_hour; minute = info.tm_min; return true; }
+  if (timeSynced && getLocalTime(&info)) {
+    out = {info.tm_hour, info.tm_min, info.tm_sec, info.tm_wday, info.tm_mday, info.tm_mon + 1};
+    return true;
+  }
   return false;
 }
 
@@ -343,6 +346,7 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   if (!validTelemetry(doc)) return false;
   JsonObject system = doc["system"], gpu = doc["gpu"], incomingMedia = doc["media"];
   Packet packet; packet.overUsb = fromUsb; packet.sender = plainText(senderLabel);
+  packet.locked = doc["locked"] | false;  // Absent from apps before 5.4.
   Telemetry &stats = packet.stats; Media &media = packet.media; Weather &weather = packet.weather;
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);

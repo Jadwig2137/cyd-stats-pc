@@ -48,6 +48,9 @@ class MusicFollow {
     if (gap_) tapped_ = true;
   }
 
+  // Music counts as playing, also in a gap that is still short.
+  bool on() const { return on_; }
+
  private:
   static constexpr int kHome = 0;
   static constexpr int kMedia = 2;
