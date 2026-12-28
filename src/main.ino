@@ -12,18 +12,9 @@
 #include <WiFi.h>
 #include <time.h>
 
-#include "looks.h"
-#include "motion.h"
-#include "tile_painter.h"
-#include "render_scheduler.h"
+#include "display.h"
 #include "touch_gate.h"
-#include "alert_banner.h"
-#include "lyrics_window.h"
-#include "playback_clock.h"
-#include "plugin_page.h"
 #include "plugin_http.h"
-#include "spectrum_bars.h"
-#include "music_follow.h"
 
 #if __has_include("config.local.h")
 #include "config.local.h"
@@ -75,12 +66,9 @@ static const int TOUCH_CLK_PIN = 25, TOUCH_MOSI_PIN = 32, TOUCH_CS_PIN = 33;
 static const int TOUCH_IRQ_PIN = 36, TOUCH_MISO_PIN = 39;
 static const char *DEVICE_MODEL = "CYD-2432S028";
 static const char *DEVICE_HOSTNAME = "cyd-pc-stats";
-static const char *FIRMWARE_VERSION = "5.2.0";
 static const int PROTOCOL_VERSION = 2;
-static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const size_t MAX_JPEG_BYTES = 24 * 1024;
 static const size_t COVER_BYTES = UiState::kCoverSize * UiState::kCoverSize * sizeof(uint16_t);  // Finished RGB565 pixels.
-static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
 static const uint32_t SERIAL_BAUD = 921600;
 static const uint32_t SERIAL_MAX_PAYLOAD = 32 * 1024;
 static const uint8_t SERIAL_MAGIC[4] = {'C', 'Y', 'D', '2'};
@@ -93,7 +81,7 @@ IRsend irsend(27);
 Preferences preferences;
 bool serverStarted = false;
 bool handlersRegistered = false;
-bool serialAuthenticated = false, mediaOverUsb = false;
+bool serialAuthenticated = false;
 String transportMode = "wifi_only";
 
 struct SerialReceiver {
@@ -107,64 +95,7 @@ struct SerialReceiver {
   uint8_t *payload = nullptr;
 } serialReceiver;
 
-struct DisplayConfig {
-  Look look = Look::BigType;
-  Layout layout = Layout::Balanced;
-  bool animations = true;
-  bool reducedMotion = false;
-  bool autoBrightness = true;
-  uint8_t manualBrightness = 70;
-  bool sleepEnabled = false;
-  String sleepStart = "23:00", sleepEnd = "07:00";
-  int cpuAlert = 90, gpuAlert = 90, gpuTempAlert = 75, memoryAlert = 90;
-  uint16_t trendSeconds = 300;
-  bool followMusic = true;
-} displayConfig;
-
-struct Telemetry {
-  float cpu = NAN, cpuTemp = NAN, memoryPct = NAN;
-  float gpu = NAN, gpuTemp = NAN, gpuFan = NAN, gpuPower = NAN;
-  float networkRx = NAN, networkTx = NAN, diskRead = NAN, diskWrite = NAN;
-  uint64_t memoryUsed = 0, memoryTotal = 0, gpuMemoryUsed = 0, gpuMemoryTotal = 0;
-  uint32_t uptime = 0;
-} stats;
-
-struct Media {
-  String title, artist, album, source, state, artworkId;
-  bool playing = false, follows = false;  // follows: this source counts as music.
-  float duration = NAN;
-  uint16_t accent = 0;  // RGB565 taken from the cover, 0 = none.
-  unsigned long receivedAt = 0;
-} media;
-PlaybackClock playback;
-
-enum LyricsState : uint8_t { LYRICS_OFF, LYRICS_NONE, LYRICS_READY };
-LyricsState lyricsState = LYRICS_OFF;
-unsigned long trackChangedAt = 0;
-LyricsWindow lyrics;
-bool lyricsView = false;          // Chosen by touch and kept on the device only.
-SpectrumBars spectrum;
-MusicFollow musicFollow;
-// music_follow.h numbers the pages like Screen.
-static_assert((int)Screen::Home == 0, "music_follow.h expects Home to be page 0");
-static_assert((int)Screen::Media == 2, "music_follow.h expects Media to be page 2");
-static_assert((int)Screen::Settings == 3, "music_follow.h expects Settings to be page 3");
-
-PluginPageState plugins;
-bool pluginSessionValid = false, pluginTelemetryOverUsb = false;
-AlertBanner alertBanner;
-
-struct Weather {
-  float temperature = NAN, apparentTemperature = NAN, windKmh = NAN;
-  String description, units, location;
-  int weatherCode = -1;
-  bool available = false, isDay = true;
-} weather;
-
-uint16_t *cover = nullptr;  // The decoded cover, UiState::kCoverSize squared.
-bool coverReady = false;
 size_t artworkLength = 0;
-String cachedArtworkId;
 uint8_t *incomingArtworkData = nullptr;
 size_t incomingArtworkLength = 0;
 bool incomingArtworkError = false;
@@ -173,24 +104,12 @@ uint16_t lastJpegWidth = 0, lastJpegHeight = 0, lastJpegBlocks = 0;
 String mediaCommandHost, mediaCommandPath = "/media/command";
 uint16_t mediaCommandPort = 8765;
 
-unsigned long lastStatMillis = 0;
-unsigned long lastTick = 0, lastDisplayUpdate = 0, lastBrightnessUpdate = 0;
-unsigned long lastTimeSyncCheck = 0, lastTouchMillis = 0;
+unsigned long lastBrightnessUpdate = 0;
+unsigned long lastTimeSyncCheck = 0;
 TouchGate touchGate;
-unsigned long lastSpectrumStep = 0, lastSpectrumFade = 0;
-bool timeSynced = false, backlightOff = false;
+bool timeSynced = false;
 bool otaInProgress = false;
-String lastSender = "-";
-uint8_t currentPage = 0, settingsSection = 0;
 int currentBrightness = 255, lastLdrRaw = 0, lastTargetBrightness = 255;
-RenderScheduler renderScheduler;
-Canvas canvas;
-TilePainter painter;
-UiState ui;               // What the panel shows. Its texts are valid only while painting.
-Motion motion;
-bool inMotion = false;    // Something above the spectrum has not reached its place yet.
-uint32_t coverVersion = 0;
-int8_t shownLyric = -1;
 uint32_t serialRejectedFrames = 0, serialCrcErrors = 0;
 
 int configuredProtocolVersion() { return telemetryProtocolVersion > 0 ? telemetryProtocolVersion : PROTOCOL_VERSION; }
@@ -199,97 +118,73 @@ const char *configuredTelemetryToken() { return telemetryToken ? telemetryToken 
 const char *configuredMediaControlToken() { return mediaControlToken ? mediaControlToken : ""; }
 const char *configuredDefaultTransportMode() { return CYD_DEFAULT_TRANSPORT_MODE; }
 
-String clockText() {
-  struct tm info; int hour, minute;
-  if (timeSynced && getLocalTime(&info)) { hour = info.tm_hour; minute = info.tm_min; }
-  else { uint32_t now = millis() / 1000; hour = (now / 3600) % 24; minute = (now / 60) % 60; }
-  return (hour < 10 ? "0" : "") + String(hour) + ":" + (minute < 10 ? "0" : "") + String(minute);
-}
+// What the display needs from the hardware.
+struct CydBoard : Board {
+  uint32_t millis() override { return ::millis(); }
+  bool localTime(int &hour, int &minute) override;
+  void startPixels() override;
+  void pixels(int x, int y, int width, int height, const uint16_t *rows) override;
+  void endPixels() override;
+  void light(bool on) override;
+  void brightnessChanged() override;
+  void saveConfig(const DisplayConfig &config) override;
+  void saveLyricsView(bool enabled) override;
+  void mediaCommand(const char *action) override;
+  void texts(BoardTexts &out) override;
+  void painted() override;
+} board;
+Display display(board, configuredStaleAfterMs());
 
-bool stale() { return lastStatMillis == 0 || millis() - lastStatMillis > configuredStaleAfterMs(); }
+// The length makes this safe for a String that ran out of memory and has no buffer.
+std::string plainText(const String &value) { return std::string(value.c_str(), value.length()); }
 
-void invalidatePluginSession() {
-  if (!pluginSessionValid) return;
-  pluginSessionValid = false;
-  plugins.markStale();
-  renderScheduler.request();
-}
-
-bool receivePlugin(const char *body, size_t length, bool matchingSender) {
-  const bool matchingSession = pluginSessionValid && !stale() && matchingSender;
-  if (!plugins.receive(body, length, matchingSession)) return false;
-  renderScheduler.request();
-  return true;
-}
-
-bool autoBacklightExpired() {
-  return bothOlderThan(millis(), lastStatMillis, lastTouchMillis, AUTO_BACKLIGHT_OFF_AFTER_MS);
-}
-
-int minutesFromText(const String &value) {
-  if (value.length() != 5 || value[2] != ':') return -1;
-  int hour = value.substring(0, 2).toInt(), minute = value.substring(3).toInt();
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return -1;
-  return hour * 60 + minute;
-}
-
-bool scheduledSleepActive() {
-  if (!displayConfig.sleepEnabled || !timeSynced) return false;
-  struct tm info; if (!getLocalTime(&info)) return false;
-  int now = info.tm_hour * 60 + info.tm_min, start = minutesFromText(displayConfig.sleepStart), end = minutesFromText(displayConfig.sleepEnd);
-  if (start < 0 || end < 0 || start == end) return false;
-  return start < end ? now >= start && now < end : now >= start || now < end;
-}
-
-// Every sleep and wake decision goes through here, so an urgent alert counts in all of them.
-bool sleepDue() {
-  return scheduledSleepActive() && !alertBanner.wakes(plugins.snapshot().alert, pluginSessionValid && !stale());
+bool CydBoard::localTime(int &hour, int &minute) {
+  struct tm info;
+  if (timeSynced && getLocalTime(&info)) { hour = info.tm_hour; minute = info.tm_min; return true; }
+  return false;
 }
 
 void writeBacklightPWM(int value) { ledcWrite(TFT_BRIGHT_CHANNEL, constrain(value, 0, 255)); }
 void updateBacklight(bool force = false) {
-  if (backlightOff) return;
+  if (display.backlightOff) return;
   unsigned long now = millis(); if (!force && now - lastBrightnessUpdate < 500) return;
   lastBrightnessUpdate = now;
-  if (displayConfig.autoBrightness) {
+  if (display.config.autoBrightness) {
     lastLdrRaw = analogRead(LDR_PIN);
     lastTargetBrightness = constrain(map(lastLdrRaw, LDR_RAW_BRIGHT, LDR_RAW_DARK, 255, MINBRIGHT), MINBRIGHT, 255);
   } else {
-    lastTargetBrightness = constrain((int)round(displayConfig.manualBrightness * 255.0f / 100.0f), MINBRIGHT, 255);
+    lastTargetBrightness = constrain((int)round(display.config.manualBrightness * 255.0f / 100.0f), MINBRIGHT, 255);
   }
   currentBrightness = lastTargetBrightness; writeBacklightPWM(currentBrightness);
 }
-void paintScreen(int top = 0);
-// The picture is finished before the light comes on.
-void setBacklight(bool on) {
-  if (on) paintScreen();
-  backlightOff = !on;
+void CydBoard::light(bool on) {
   if (on) updateBacklight(true); else writeBacklightPWM(0);
 }
+void CydBoard::brightnessChanged() { updateBacklight(true); }
 void setupBacklight() {
   pinMode(LDR_PIN, INPUT); analogReadResolution(12);
   ledcSetup(TFT_BRIGHT_CHANNEL, TFT_BRIGHT_FREQ, TFT_BRIGHT_Bits);
-  ledcAttachPin(TFT_BL, TFT_BRIGHT_CHANNEL); setBacklight(true);
+  ledcAttachPin(TFT_BL, TFT_BRIGHT_CHANNEL);
 }
 
 void loadDisplayConfig() {
   preferences.begin("cyd-display", true);
-  displayConfig.look = (Look)min((int)preferences.getUChar("theme", 0), 2);
-  displayConfig.layout = (Layout)min((int)preferences.getUChar("layout", 0), 2);
-  displayConfig.animations = preferences.getBool("animations", true);
-  displayConfig.reducedMotion = preferences.getBool("reduced", false);
-  displayConfig.autoBrightness = preferences.getBool("autoBright", true);
-  displayConfig.manualBrightness = constrain((int)preferences.getUChar("manualBright", 70), 20, 100);
-  displayConfig.sleepEnabled = preferences.getBool("sleep", false);
-  displayConfig.sleepStart = preferences.getString("sleepStart", "23:00");
-  displayConfig.sleepEnd = preferences.getString("sleepEnd", "07:00");
-  displayConfig.cpuAlert = preferences.getInt("cpuAlert", 90);
-  displayConfig.gpuAlert = preferences.getInt("gpuAlert", 90);
-  displayConfig.gpuTempAlert = preferences.getInt("tempAlert", 75);
-  displayConfig.memoryAlert = preferences.getInt("memAlert", 90);
-  displayConfig.trendSeconds = preferences.getUShort("trend", 300);
-  displayConfig.followMusic = preferences.getBool("follow", true);
-  lyricsView = preferences.getBool("lyricsView", false);
+  display.config.look = (Look)min((int)preferences.getUChar("theme", 0), 2);
+  display.config.layout = (Layout)min((int)preferences.getUChar("layout", 0), 2);
+  display.config.animations = preferences.getBool("animations", true);
+  display.config.reducedMotion = preferences.getBool("reduced", false);
+  display.config.autoBrightness = preferences.getBool("autoBright", true);
+  display.config.manualBrightness = constrain((int)preferences.getUChar("manualBright", 70), 20, 100);
+  display.config.sleepEnabled = preferences.getBool("sleep", false);
+  display.config.sleepStart = plainText(preferences.getString("sleepStart", "23:00"));
+  display.config.sleepEnd = plainText(preferences.getString("sleepEnd", "07:00"));
+  display.config.cpuAlert = preferences.getInt("cpuAlert", 90);
+  display.config.gpuAlert = preferences.getInt("gpuAlert", 90);
+  display.config.gpuTempAlert = preferences.getInt("tempAlert", 75);
+  display.config.memoryAlert = preferences.getInt("memAlert", 90);
+  display.config.trendSeconds = preferences.getUShort("trend", 300);
+  display.config.followMusic = preferences.getBool("follow", true);
+  display.lyricsView = preferences.getBool("lyricsView", false);
   preferences.end();
   preferences.begin("cyd-link", true);
   transportMode = preferences.getString("mode", configuredDefaultTransportMode());
@@ -301,32 +196,27 @@ void saveTransportMode() {
   preferences.begin("cyd-link", false); preferences.putString("mode", transportMode); preferences.end();
 }
 
-void saveDisplayConfig() {
+void CydBoard::saveConfig(const DisplayConfig &config) {
   preferences.begin("cyd-display", false);
-  preferences.putUChar("theme", (uint8_t)displayConfig.look); preferences.putUChar("layout", (uint8_t)displayConfig.layout);
-  preferences.putBool("animations", displayConfig.animations); preferences.putBool("reduced", displayConfig.reducedMotion);
-  preferences.putBool("autoBright", displayConfig.autoBrightness); preferences.putUChar("manualBright", displayConfig.manualBrightness); preferences.putBool("sleep", displayConfig.sleepEnabled);
-  preferences.putString("sleepStart", displayConfig.sleepStart); preferences.putString("sleepEnd", displayConfig.sleepEnd);
-  preferences.putInt("cpuAlert", displayConfig.cpuAlert); preferences.putInt("gpuAlert", displayConfig.gpuAlert);
-  preferences.putInt("tempAlert", displayConfig.gpuTempAlert); preferences.putInt("memAlert", displayConfig.memoryAlert);
-  preferences.putUShort("trend", displayConfig.trendSeconds); preferences.putBool("follow", displayConfig.followMusic); preferences.end();
+  preferences.putUChar("theme", (uint8_t)config.look); preferences.putUChar("layout", (uint8_t)config.layout);
+  preferences.putBool("animations", config.animations); preferences.putBool("reduced", config.reducedMotion);
+  preferences.putBool("autoBright", config.autoBrightness); preferences.putUChar("manualBright", config.manualBrightness); preferences.putBool("sleep", config.sleepEnabled);
+  preferences.putString("sleepStart", config.sleepStart.c_str()); preferences.putString("sleepEnd", config.sleepEnd.c_str());
+  preferences.putInt("cpuAlert", config.cpuAlert); preferences.putInt("gpuAlert", config.gpuAlert);
+  preferences.putInt("tempAlert", config.gpuTempAlert); preferences.putInt("memAlert", config.memoryAlert);
+  preferences.putUShort("trend", config.trendSeconds); preferences.putBool("follow", config.followMusic); preferences.end();
 }
 
-void setLyricsView(bool enabled) {
-  if (lyricsView == enabled) return;
-  lyricsView = enabled;
-  preferences.begin("cyd-display", false); preferences.putBool("lyricsView", lyricsView); preferences.end();
+void CydBoard::saveLyricsView(bool enabled) {
+  preferences.begin("cyd-display", false); preferences.putBool("lyricsView", enabled); preferences.end();
 }
-
-bool pageHasBanner() { return currentPage != 1; }
-bool lyricsViewActive() { return currentPage == 2 && lyricsView; }
 
 bool jpgOutput(int16_t x, int16_t y, uint16_t width, uint16_t height, uint16_t *bitmap) {
   const int size = UiState::kCoverSize;
   for (int j = 0; j < height; j++) {
     for (int i = 0; i < width; i++) {
       int px = x + i, py = y + j;
-      if (px >= 0 && px < size && py >= 0 && py < size) cover[py * size + px] = bitmap[j * width + i];
+      if (px >= 0 && px < size && py >= 0 && py < size) display.cover[py * size + px] = bitmap[j * width + i];
     }
   }
   lastJpegBlocks++; return true;
@@ -340,167 +230,43 @@ bool validArtwork(const uint8_t *data, size_t length) {
 // Keeps finished pixels as they are and decodes a JPEG once, on arrival. The JPEG itself is not kept.
 void saveArtwork(const uint8_t *data, size_t length, const String &id) {
   const int size = UiState::kCoverSize;
-  cachedArtworkId = id; artworkLength = length; coverReady = false; lastJpegBlocks = 0;
-  if (!cover) return;
+  const std::string name = plainText(id);
+  artworkLength = length; lastJpegBlocks = 0;
+  if (!display.cover) { display.coverArrived(name, false); return; }
   if (length == COVER_BYTES) {
-    memcpy(cover, data, length);
+    memcpy(display.cover, data, length);
     lastJpegResult = JDR_OK; lastJpegWidth = lastJpegHeight = size;
-    coverReady = true; coverVersion++;
-    renderScheduler.request();
+    display.coverArrived(name, true);
     return;
   }
   lastJpegResult = TJpgDec.getJpgSize(&lastJpegWidth, &lastJpegHeight, data, length);
   if (lastJpegResult == JDR_OK) {
     uint8_t scale = 1;
     while (scale < 8 && max(lastJpegWidth, lastJpegHeight) / scale > size) scale *= 2;
-    memset(cover, 0, size * size * sizeof(uint16_t));
+    memset(display.cover, 0, size * size * sizeof(uint16_t));
     TJpgDec.setJpgScale(scale);
     lastJpegResult = TJpgDec.drawJpg((size - lastJpegWidth / scale) / 2, (size - lastJpegHeight / scale) / 2, data, length);
   }
-  coverReady = lastJpegResult == JDR_OK && lastJpegBlocks > 0; coverVersion++;
-  renderScheduler.request();
-}
-
-bool artworkReady() { return coverReady && media.artworkId.length() && media.artworkId == cachedArtworkId; }
-
-bool cpuAlertActive() { return !isnan(stats.cpu) && stats.cpu >= displayConfig.cpuAlert; }
-bool gpuLoadAlertActive() { return !isnan(stats.gpu) && stats.gpu >= displayConfig.gpuAlert; }
-bool gpuTempAlertActive() { return !isnan(stats.gpuTemp) && stats.gpuTemp >= displayConfig.gpuTempAlert; }
-bool memAlertActive() { return !isnan(stats.memoryPct) && stats.memoryPct >= displayConfig.memoryAlert; }
-
-float liveMediaPosition() {
-  // Freeze playback extrapolation at the stale boundary and cap at track duration.
-  float livePosition = playback.position(!stale() ? (millis() - media.receivedAt) : configuredStaleAfterMs());
-  if (!isnan(livePosition) && !isnan(media.duration) && media.duration > 0) livePosition = min(livePosition, media.duration);
-  return livePosition;
-}
-
-const char *pluginEmptyMessage(PluginView view) {
-  switch (view) {
-    case PluginView::Waiting: return "Waiting for the PC";
-    case PluginView::NeedsApp: return "Use the latest Windows app";
-    case PluginView::Offline: return "Offline";
-    default: return "No plugins installed";
-  }
-}
-
-// Takes the place of the current line while there are no lyrics.
-const char *lyricsMessage() {
-  if (lastStatMillis == 0) return "Waiting for the PC";
-  if (lyricsState == LYRICS_OFF) return "Enable lyrics in Sources";
-  // The app also sends an empty list while it is still searching.
-  return millis() - trackChangedAt < LYRICS_SEARCH_MS ? "" : "No synced lyrics";
-}
-
-// What the track and its position call for right now.
-StageView currentStage() {
-  const StageInput input = {media.title.length() > 0, lyricsState != LYRICS_OFF, lyricsState == LYRICS_READY,
-                            millis() - trackChangedAt < LYRICS_SEARCH_MS};
-  return musicStage(input, lyrics.breakAt(liveMediaPosition()));
+  display.coverArrived(name, lastJpegResult == JDR_OK && lastJpegBlocks > 0);
 }
 
 const char *themeApiName(Look look) { return look == Look::Gauges ? "dark_neon" : look == Look::Levels ? "monochrome" : "cyberpunk"; }
 const char *layoutApiName(Layout layout) { return layout == Layout::Performance ? "performance" : layout == Layout::Media ? "media" : "balanced"; }
 
-void addSetting(const char *label, const String &value, SettingKind kind = SettingKind::Choice, bool on = false) {
-  Setting &row = ui.settings[ui.settingCount++];
-  row.label = label; row.kind = kind; row.on = on;
-  strlcpy(row.value, value.c_str(), sizeof(row.value));
-}
-void addToggle(const char *label, bool on) { addSetting(label, on ? "On" : "Off", SettingKind::Toggle, on); }
-
-// The rows match changeSetting().
-void fillSettings() {
-  if (settingsSection == 0) {
-    addSetting("Look", displayConfig.look == Look::Gauges ? "Gauges" : displayConfig.look == Look::Levels ? "Levels" : "Big type");
-    addSetting("Home layout", displayConfig.layout == Layout::Performance ? "Performance" : displayConfig.layout == Layout::Media ? "Media" : "Balanced");
-    addToggle("Animations", displayConfig.animations);
-    addToggle("Reduced motion", displayConfig.reducedMotion);
-    addSetting("Brightness", displayConfig.autoBrightness ? String("Auto") : String(displayConfig.manualBrightness) + "%");
-    addToggle("Follow music", displayConfig.followMusic);
-  } else if (settingsSection == 1) {
-    addSetting("CPU alert", String(displayConfig.cpuAlert) + "%");
-    addSetting("GPU alert", String(displayConfig.gpuAlert) + "%");
-    addSetting("GPU temperature", String(displayConfig.gpuTempAlert) + " \xC2\xB0" "C");
-    addSetting("RAM alert", String(displayConfig.memoryAlert) + "%");
-    addSetting("Defaults", "Reset");
-  } else {
-    if (displayConfig.sleepEnabled && !timeSynced) addSetting("Scheduled sleep", "Waiting for time");
-    else addToggle("Scheduled sleep", displayConfig.sleepEnabled);
-    addSetting("Sleep start", displayConfig.sleepStart);
-    addSetting("Sleep end", displayConfig.sleepEnd);
-    addSetting("Connection", mediaOverUsb ? String("USB") : WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() + ", " + String(WiFi.RSSI()) + " dBm" : String("Reconnecting"), SettingKind::Info);
-    addSetting("Firmware", FIRMWARE_VERSION, SettingKind::Info);
-    addSetting("Free memory", String(ESP.getFreeHeap() / 1024) + (transportMode == "usb_only" || !strlen(configuredTelemetryToken()) ? " KB, OTA off" : " KB, OTA on"), SettingKind::Info);
-  }
+void CydBoard::texts(BoardTexts &out) {
+  strlcpy(out.wifi, (transportMode == "usb_only" ? String("Wi-Fi: off") : WiFi.status() == WL_CONNECTED ? "Wi-Fi: " + WiFi.localIP().toString() : String("Wi-Fi: connecting")).c_str(), sizeof(out.wifi));
+  strlcpy(out.usb, serialAuthenticated ? "USB: connected" : "USB: waiting", sizeof(out.usb));
+  if (display.currentPage != 3 || display.settingsSection != 2) return;  // Only the device settings show the rest.
+  strlcpy(out.connection, (display.mediaOverUsb ? String("USB") : WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() + ", " + String(WiFi.RSSI()) + " dBm" : String("Reconnecting")).c_str(), sizeof(out.connection));
+  strlcpy(out.memory, (String(ESP.getFreeHeap() / 1024) + (transportMode == "usb_only" || !strlen(configuredTelemetryToken()) ? " KB, OTA off" : " KB, OTA on")).c_str(), sizeof(out.memory));
 }
 
-// Collects everything the screen shows. The looks read nothing else.
-void updateUi() {
-  ui = UiState();
-  const bool isStale = stale(), isLive = !isStale;
-  ui.look = displayConfig.look; ui.layout = displayConfig.layout; ui.screen = (Screen)currentPage;
-  ui.link = lastStatMillis == 0 ? Link::Waiting : isStale ? Link::Offline : Link::Live;
-  ui.usb = mediaOverUsb; ui.offlineSeconds = (millis() - lastStatMillis) / 1000;
-  strlcpy(ui.clock, clockText().c_str(), sizeof(ui.clock));
-  strlcpy(ui.wifiText, (transportMode == "usb_only" ? String("Wi-Fi: off") : WiFi.status() == WL_CONNECTED ? "Wi-Fi: " + WiFi.localIP().toString() : String("Wi-Fi: connecting")).c_str(), sizeof(ui.wifiText));
-  strlcpy(ui.usbText, serialAuthenticated ? "USB: connected" : "USB: waiting", sizeof(ui.usbText));
-  strlcpy(ui.sender, lastSender.c_str(), sizeof(ui.sender));
-
-  ui.cpu = stats.cpu; ui.cpuTemp = stats.cpuTemp; ui.gpu = stats.gpu; ui.gpuTemp = stats.gpuTemp; ui.memory = stats.memoryPct;
-  ui.memoryUsed = stats.memoryUsed; ui.memoryTotal = stats.memoryTotal; ui.vramUsed = stats.gpuMemoryUsed; ui.vramTotal = stats.gpuMemoryTotal;
-  ui.down = stats.networkRx; ui.up = stats.networkTx; ui.read = stats.diskRead; ui.write = stats.diskWrite;
-  ui.cpuAlert = isLive && cpuAlertActive(); ui.gpuAlert = isLive && gpuLoadAlertActive();
-  ui.gpuHot = isLive && gpuTempAlertActive(); ui.memoryAlert = isLive && memAlertActive();
-
-  ui.weather = weather.available; ui.day = weather.isDay; ui.fahrenheit = weather.units == "fahrenheit";
-  ui.temperature = weather.temperature; ui.weatherCode = weather.weatherCode; ui.weatherText = weather.description.c_str();
-
-  ui.title = media.title.c_str(); ui.artist = media.artist.c_str(); ui.album = media.album.c_str(); ui.source = media.source.c_str();
-  ui.playing = media.playing; ui.paused = media.state == "paused";
-  ui.position = liveMediaPosition(); ui.duration = media.duration; ui.accent = media.accent;
-  ui.cover = artworkReady() ? cover : nullptr; ui.coverVersion = coverVersion;
-
-  ui.lyricsView = lyricsView; ui.lyricsMessage = lyricsState != LYRICS_READY;
-  const LyricsSelection lines = lyrics.select(ui.position);
-  ui.previousLine = lyrics.text(lines.previous); ui.nextLine = lyrics.text(lines.next);
-  ui.currentLine = ui.lyricsMessage ? lyricsMessage() : lyrics.text(lines.current);
-  if (isLive && !displayConfig.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
-  ui.bars = mediaOverUsb && !displayConfig.reducedMotion;
-  if (lyricsViewActive()) {
-    const StageView view = currentStage();
-    ui.stage = view.stage; ui.dots = view.dots;
-  }
-
-  const PluginSnapshot &snapshot = plugins.snapshot();
-  ui.page = snapshot.page.present ? &snapshot.page : nullptr;
-  ui.pluginMessage = pluginEmptyMessage(plugins.view());
-  ui.banner = alertBanner.draw(snapshot.alert, pageHasBanner()) ? &snapshot.alert : nullptr;
-
-  ui.section = settingsSection;
-  if (currentPage == 3) fillSettings();
-  motion.apply(ui, millis(), displayConfig.animations && !displayConfig.reducedMotion);
+void CydBoard::startPixels() { tft.startWrite(); }
+void CydBoard::pixels(int x, int y, int width, int height, const uint16_t *rows) {
+  tft.setAddrWindow(x, y, width, height);
+  for (int row = 0; row < height; row++) tft.pushPixels(rows + row * Canvas::kWidth, width);
 }
-
-// Draws the screen in memory and sends the tiles that changed. The rows above top stay as they are.
-void paintScreen(int top) {
-  uint32_t startedAt = millis();
-  const Stage before = ui.stage;
-  updateUi();
-  if (ui.stage != before) top = 0;  // The bottom rows alone cannot show a new stage.
-  tft.startWrite();
-  uint32_t sent = painter.paint(canvas, [](Canvas &c) { drawScreen(c, ui); },
-    [](int x, int y, int width, int height, const uint16_t *pixels) {
-      tft.setAddrWindow(x, y, width, height);
-      for (int row = 0; row < height; row++) tft.pushPixels(pixels + row * Canvas::kWidth, width);
-    }, top);
-  tft.endWrite();
-  // A partial paint leaves the lyric lines above as they were, and their movement unfinished.
-  if (top) { inMotion |= motion.moving(); renderScheduler.recordSpectrum(millis() - startedAt); return; }
-  inMotion = motion.moving();
-  shownLyric = lyrics.select(ui.position).current;
-  renderScheduler.record(millis() - startedAt, sent == Canvas::kWidth * Canvas::kHeight);
-}
+void CydBoard::endPixels() { tft.endWrite(); }
 
 uint16_t readTouch(uint8_t command) {
   touchSPI.beginTransaction(SPISettings(2500000, MSBFIRST, SPI_MODE0));
@@ -519,87 +285,12 @@ uint16_t readFilteredTouch(uint8_t command) {
   return b;
 }
 
-void requestMediaControl(const char *action);
-void redrawNow() {
-  renderScheduler.take();
-  lastDisplayUpdate = millis(); paintScreen();
-}
-void setPage(uint8_t page) {
-  if (page == currentPage) return;
-  currentPage = page; redrawNow();
-}
-// In the dark the page changes without painting, and the light stays off.
-void openPage(uint8_t page) {
-  if (backlightOff) currentPage = page;
-  else setPage(page);
-}
-// Asked after each packet, before it can wake the light, and on every loop pass.
-void followMusic() {
-  if (otaInProgress) return;  // Packets still arrive over USB during an update.
-  const int page = musicFollow.update(millis(), !stale(), media.playing && media.follows, currentPage, displayConfig.followMusic);
-  if (page != MusicFollow::kStay) openPage(page);
-}
-
-int nextPercentThreshold(int value) { value += 5; return value > 100 ? 50 : value; }
-String addMinutes(String value, int increment) {
-  int minutes = minutesFromText(value); if (minutes < 0) minutes = 0;
-  minutes = (minutes + increment + 1440) % 1440;
-  int hour = minutes / 60, minute = minutes % 60;
-  return (hour < 10 ? "0" : "") + String(hour) + ":" + (minute < 10 ? "0" : "") + String(minute);
-}
-
-bool changeSetting(uint8_t row) {
-  if (settingsSection == 0) {
-    if (row == 0) displayConfig.look = (Look)(((int)displayConfig.look + 1) % 3);
-    else if (row == 1) displayConfig.layout = (Layout)(((int)displayConfig.layout + 1) % 3);
-    else if (row == 2) displayConfig.animations = !displayConfig.animations;
-    else if (row == 3) displayConfig.reducedMotion = !displayConfig.reducedMotion;
-    else if (row == 4) {
-      if (displayConfig.autoBrightness) { displayConfig.autoBrightness = false; displayConfig.manualBrightness = 20; }
-      else if (displayConfig.manualBrightness < 40) displayConfig.manualBrightness = 40;
-      else if (displayConfig.manualBrightness < 60) displayConfig.manualBrightness = 60;
-      else if (displayConfig.manualBrightness < 80) displayConfig.manualBrightness = 80;
-      else if (displayConfig.manualBrightness < 100) displayConfig.manualBrightness = 100;
-      else displayConfig.autoBrightness = true;
-      updateBacklight(true);
-    }
-    else displayConfig.followMusic = !displayConfig.followMusic;
-  } else if (settingsSection == 1) {
-    if (row == 0) displayConfig.cpuAlert = nextPercentThreshold(displayConfig.cpuAlert);
-    else if (row == 1) displayConfig.gpuAlert = nextPercentThreshold(displayConfig.gpuAlert);
-    else if (row == 2) { displayConfig.gpuTempAlert += 5; if (displayConfig.gpuTempAlert > 100) displayConfig.gpuTempAlert = 50; }
-    else if (row == 3) displayConfig.memoryAlert = nextPercentThreshold(displayConfig.memoryAlert);
-    else { displayConfig.cpuAlert = 90; displayConfig.gpuAlert = 90; displayConfig.gpuTempAlert = 75; displayConfig.memoryAlert = 90; }
-  } else {
-    if (row == 0) displayConfig.sleepEnabled = !displayConfig.sleepEnabled;
-    else if (row == 1) displayConfig.sleepStart = addMinutes(displayConfig.sleepStart, 30);
-    else if (row == 2) displayConfig.sleepEnd = addMinutes(displayConfig.sleepEnd, 30);
-    else return false;
-  }
-  return true;
-}
-
 void checkTouch() {
   if (!touchGate.ready(digitalRead(TOUCH_IRQ_PIN) == LOW, millis())) return;
   uint16_t rawX = readFilteredTouch(0xD0), rawY = readFilteredTouch(0x90); if (rawX < 250 || rawX > 3900 || rawY < 250 || rawY > 3900) return;
-  touchGate.accept(); lastTouchMillis = millis();
-  if (backlightOff) {
-    if (!sleepDue()) setBacklight(true);
-    return;
-  }
+  touchGate.accept();
   int x = constrain(map(rawY, 300, 3800, 0, 319), 0, 319), y = constrain(map(rawX, 300, 3800, 0, 239), 0, 239);
-  const TouchAction action = touchAction(ui, x, y);  // Judged by what the user sees.
-  switch (action.kind) {
-    case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;
-    case TouchKind::Banner: alertBanner.tap(); redrawNow(); break;
-    case TouchKind::Previous: motion.press(0, millis()); redrawNow(); requestMediaControl("previous"); break;
-    case TouchKind::PlayPause: motion.press(1, millis()); redrawNow(); requestMediaControl("play_pause"); break;
-    case TouchKind::Next: motion.press(2, millis()); redrawNow(); requestMediaControl("next"); break;
-    case TouchKind::Lyrics: setLyricsView(!lyricsView); redrawNow(); break;
-    case TouchKind::Section: settingsSection = action.index; redrawNow(); break;
-    case TouchKind::Setting: if (changeSetting(action.index)) { saveDisplayConfig(); redrawNow(); } break;
-    case TouchKind::None: break;
-  }
+  display.touch(x, y);
 }
 
 bool constantTimeEquals(const String &actual, const char *expected) {
@@ -641,31 +332,17 @@ bool validTelemetry(JsonDocument &doc) {
 }
 
 // Lines that cannot be used are skipped; they never reject the packet.
-void applyLyrics(JsonVariantConst incoming) {
-  const LyricsState before = lyricsState;
-  lyrics.clear();
-  if (!incoming.is<JsonArrayConst>()) { lyricsState = LYRICS_OFF; return; }
+void addLyrics(JsonVariantConst incoming, LyricsWindow &lyrics) {
   for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
     if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>());
   }
-  lyricsState = lyrics.count() ? LYRICS_READY : LYRICS_NONE;
-  // A restarted app searches again for the same track.
-  if (lyricsState == LYRICS_NONE && before != LYRICS_NONE) trackChangedAt = millis();
 }
 
 bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) {
   if (!validTelemetry(doc)) return false;
   JsonObject system = doc["system"], gpu = doc["gpu"], incomingMedia = doc["media"];
-  String nextTitle = incomingMedia["title"] | "", nextArtist = incomingMedia["artist"] | "", nextAlbum = incomingMedia["album"] | "";
-  String nextSource = incomingMedia["source"] | "", nextState = incomingMedia["state"] | "none", nextArtworkId = incomingMedia["artwork_id"] | "";
-  bool trackChanged = media.title != nextTitle || media.artist != nextArtist;
-  if (trackChanged) trackChangedAt = millis();
-  bool wasStale = stale();
-  if (!pluginSessionValid || wasStale || pluginTelemetryOverUsb != fromUsb || (!fromUsb && lastSender != senderLabel)) {
-    plugins.startSession();
-    pluginSessionValid = true;
-    pluginTelemetryOverUsb = fromUsb;
-  }
+  Packet packet; packet.overUsb = fromUsb; packet.sender = plainText(senderLabel);
+  Telemetry &stats = packet.stats; Media &media = packet.media; Weather &weather = packet.weather;
   stats.cpu = jsonFloat(system["cpu_percent"]); stats.cpuTemp = jsonFloat(system["cpu_temperature_c"]); stats.memoryPct = jsonFloat(system["memory_percent"]);
   stats.memoryUsed = jsonUInt(system["memory_used_bytes"]); stats.memoryTotal = jsonUInt(system["memory_total_bytes"]);
   stats.networkRx = jsonFloat(system["network_rx_bytes_per_sec"]); stats.networkTx = jsonFloat(system["network_tx_bytes_per_sec"]);
@@ -673,20 +350,17 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   stats.uptime = doc["uptime_ms"].isNull() ? 0 : doc["uptime_ms"].as<uint64_t>() / 1000;
   stats.gpu = jsonFloat(gpu["utilization_percent"]); stats.gpuTemp = jsonFloat(gpu["temperature_c"]); stats.gpuFan = jsonFloat(gpu["fan_percent"]); stats.gpuPower = jsonFloat(gpu["power_watts"]);
   stats.gpuMemoryUsed = jsonUInt(gpu["memory_used_bytes"]); stats.gpuMemoryTotal = jsonUInt(gpu["memory_total_bytes"]);
-  media.title = nextTitle; media.artist = nextArtist; media.album = nextAlbum; media.source = nextSource;
-  media.state = nextState; media.playing = media.state == "playing"; media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = nextArtworkId; media.receivedAt = millis();
-  playback.receive(jsonFloat(incomingMedia["position_s"]), media.playing, trackChanged || wasStale, media.receivedAt);
+  media.title = incomingMedia["title"] | ""; media.artist = incomingMedia["artist"] | ""; media.album = incomingMedia["album"] | ""; media.source = incomingMedia["source"] | "";
+  media.state = incomingMedia["state"] | "none"; media.duration = jsonFloat(incomingMedia["duration_s"]); media.artworkId = incomingMedia["artwork_id"] | "";
+  packet.position = jsonFloat(incomingMedia["position_s"]);
   media.accent = incomingMedia["accent"] | (uint16_t)0;
   media.follows = incomingMedia["follow"] | false;
-  applyLyrics(incomingMedia["lyrics"]);
-  JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command"; mediaOverUsb = fromUsb;
+  JsonObject sender = doc["sender"].as<JsonObject>(); mediaCommandHost = sender["media_command_host"] | senderLabel; mediaCommandPort = constrain(sender["media_command_port"] | 8765, 1, 65535); mediaCommandPath = sender["media_command_path"] | "/media/command";
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
-  lastStatMillis = millis(); lastSender = senderLabel;
-  followMusic();
-  renderScheduler.request();
-  if (backlightOff && !sleepDue()) setBacklight(true);
+  JsonVariantConst incomingLyrics = incomingMedia["lyrics"];
+  display.receive(packet, incomingLyrics.is<JsonArrayConst>(), [&](LyricsWindow &lyrics) { addLyrics(incomingLyrics, lyrics); });
   return true;
 }
 
@@ -695,12 +369,12 @@ void handleTelemetry() {
   DynamicJsonDocument doc(12288); DeserializationError error = deserializeJson(doc, server.arg("plain"));
   if (error || !applyTelemetry(doc, server.client().remoteIP().toString(), false)) { server.send(400, "application/json", "{\"error\":\"invalid telemetry schema\"}"); return; }
   server.send(200, "application/json", String("{\"status\":\"ok\",\"protocol\":") + configuredProtocolVersion() +
-              (plugins.syncNeeded() ? ",\"plugin_sync\":true}" : "}"));
+              (display.plugins.syncNeeded() ? ",\"plugin_sync\":true}" : "}"));
 }
 
 void handlePlugin() {
   int status = pluginHttpStatus(server, hasBearerToken(configuredTelemetryToken()), [](const char *body, size_t length) {
-    return receivePlugin(body, length, !pluginTelemetryOverUsb && server.client().remoteIP().toString() == lastSender);
+    return display.receivePlugin(body, length, !display.pluginTelemetryOverUsb && server.client().remoteIP().toString() == display.lastSender.c_str());
   });
   if (status == 200) server.send(200, "application/json", "{\"status\":\"ok\",\"protocol\":2}");
   else if (status == 401) server.send(401, "application/json", "{\"error\":\"unauthorized\"}");
@@ -713,35 +387,27 @@ bool parseTheme(String value, Look &result) { if (value == "cyberpunk") result =
 bool parseLayout(String value, Layout &result) { if (value == "balanced") result = Layout::Balanced; else if (value == "performance") result = Layout::Performance; else if (value == "media") result = Layout::Media; else return false; return true; }
 bool applyDisplayConfig(JsonDocument &doc) {
   if (doc["version"].as<int>() != configuredProtocolVersion()) return false;
-  Look newLook; Layout newLayout; if (!parseTheme(doc["theme"] | "", newLook) || !parseLayout(doc["layout"] | "", newLayout)) return false;
+  DisplayConfig next = display.config; if (!parseTheme(doc["theme"] | "", next.look) || !parseLayout(doc["layout"] | "", next.layout)) return false;
   JsonObject alerts = doc["alert_thresholds"].as<JsonObject>(); JsonObject sleep = doc["sleep"].as<JsonObject>(); String brightness = doc["brightness_mode"] | "auto";
-  int cpuAlert = alerts["cpu_percent"] | 90, gpuAlert = alerts["gpu_percent"] | 90, tempAlert = alerts["gpu_temperature_c"] | 75, memoryAlert = alerts["memory_percent"] | 90;
-  String sleepStart = sleep["start"] | "23:00", sleepEnd = sleep["end"] | "07:00";
-  bool animations = doc["animations"] | true, reducedMotion = doc["reduced_motion"] | false, sleepEnabled = sleep["enabled"] | false;
-  bool followMusic = doc["follow_music"] | displayConfig.followMusic;  // Absent from 5.1 apps.
-  uint8_t manualBrightness = displayConfig.manualBrightness;
+  next.cpuAlert = alerts["cpu_percent"] | 90; next.gpuAlert = alerts["gpu_percent"] | 90; next.gpuTempAlert = alerts["gpu_temperature_c"] | 75; next.memoryAlert = alerts["memory_percent"] | 90;
+  next.sleepStart = sleep["start"] | "23:00"; next.sleepEnd = sleep["end"] | "07:00";
+  next.animations = doc["animations"] | true; next.reducedMotion = doc["reduced_motion"] | false; next.sleepEnabled = sleep["enabled"] | false;
+  next.followMusic = doc["follow_music"] | next.followMusic;  // Absent from 5.1 apps.
+  next.autoBrightness = brightness == "auto";
   if (!doc["manual_brightness"].isNull()) {
     if (!doc["manual_brightness"].is<int>()) return false;
     int mb = doc["manual_brightness"].as<int>();
     if (mb < 20 || mb > 100) return false;
-    manualBrightness = (uint8_t)mb;
+    next.manualBrightness = (uint8_t)mb;
   }
-  uint16_t trendSeconds = displayConfig.trendSeconds;
   if (!doc["trend_seconds"].isNull()) {
     if (!doc["trend_seconds"].is<int>()) return false;
     int ts = doc["trend_seconds"].as<int>();
     if (ts != 60 && ts != 300) return false;
-    trendSeconds = (uint16_t)ts;
+    next.trendSeconds = (uint16_t)ts;
   }
-  if (cpuAlert < 1 || cpuAlert > 100 || gpuAlert < 1 || gpuAlert > 100 || tempAlert < 1 || tempAlert > 120 || memoryAlert < 1 || memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(sleepStart) < 0 || minutesFromText(sleepEnd) < 0) return false;
-  bool changed = displayConfig.look != newLook || displayConfig.layout != newLayout || displayConfig.animations != animations || displayConfig.reducedMotion != reducedMotion || displayConfig.autoBrightness != (brightness == "auto") ||
-      displayConfig.manualBrightness != manualBrightness || displayConfig.followMusic != followMusic ||
-      displayConfig.cpuAlert != cpuAlert || displayConfig.gpuAlert != gpuAlert || displayConfig.gpuTempAlert != tempAlert || displayConfig.memoryAlert != memoryAlert || displayConfig.sleepEnabled != sleepEnabled || displayConfig.sleepStart != sleepStart || displayConfig.sleepEnd != sleepEnd;
-  displayConfig.look = newLook; displayConfig.layout = newLayout; displayConfig.animations = animations; displayConfig.reducedMotion = reducedMotion; displayConfig.autoBrightness = brightness == "auto";
-  displayConfig.manualBrightness = manualBrightness; displayConfig.trendSeconds = trendSeconds; displayConfig.followMusic = followMusic;
-  displayConfig.cpuAlert = cpuAlert; displayConfig.gpuAlert = gpuAlert; displayConfig.gpuTempAlert = tempAlert; displayConfig.memoryAlert = memoryAlert; displayConfig.sleepEnabled = sleepEnabled; displayConfig.sleepStart = sleepStart; displayConfig.sleepEnd = sleepEnd;
-  if (changed) updateBacklight(true);
-  saveDisplayConfig(); if (changed) renderScheduler.request(); return true;
+  if (next.cpuAlert < 1 || next.cpuAlert > 100 || next.gpuAlert < 1 || next.gpuAlert > 100 || next.gpuTempAlert < 1 || next.gpuTempAlert > 120 || next.memoryAlert < 1 || next.memoryAlert > 100 || (brightness != "auto" && brightness != "manual") || minutesFromText(next.sleepStart) < 0 || minutesFromText(next.sleepEnd) < 0) return false;
+  display.configure(next); return true;
 }
 
 void handleDisplayConfig() {
@@ -811,33 +477,34 @@ void sendSerialAck(uint16_t sequence) { sendSerialText(SERIAL_ACK, sequence, "{\
 void sendSerialNack(uint16_t sequence, const char *message) { serialRejectedFrames++; sendSerialText(SERIAL_NACK, sequence, String(message)); }
 
 void populateStatus(JsonDocument &doc) {
-  doc["device"] = "CYD"; doc["model"] = DEVICE_MODEL; doc["protocol"] = configuredProtocolVersion(); doc["firmware"] = FIRMWARE_VERSION; doc["stale"] = stale();
-  doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : ""; doc["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; doc["wifi_enabled"] = transportMode != "usb_only"; doc["transport_mode"] = transportMode; doc["active_transport"] = mediaOverUsb ? "usb" : "wifi";
-  doc["free_heap"] = ESP.getFreeHeap(); doc["brightness"] = currentBrightness; doc["ldr_raw"] = lastLdrRaw; doc["cached_artwork_id"] = cachedArtworkId; doc["artwork_bytes"] = artworkLength; doc["jpeg_result"] = lastJpegResult; doc["jpeg_width"] = lastJpegWidth; doc["jpeg_height"] = lastJpegHeight; doc["jpeg_blocks"] = lastJpegBlocks;
+  doc["device"] = "CYD"; doc["model"] = DEVICE_MODEL; doc["protocol"] = configuredProtocolVersion(); doc["firmware"] = FIRMWARE_VERSION; doc["stale"] = display.stale();
+  doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : ""; doc["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0; doc["wifi_enabled"] = transportMode != "usb_only"; doc["transport_mode"] = transportMode; doc["active_transport"] = display.mediaOverUsb ? "usb" : "wifi";
+  doc["free_heap"] = ESP.getFreeHeap(); doc["brightness"] = currentBrightness; doc["ldr_raw"] = lastLdrRaw; doc["cached_artwork_id"] = display.coverId; doc["artwork_bytes"] = artworkLength; doc["jpeg_result"] = lastJpegResult; doc["jpeg_width"] = lastJpegWidth; doc["jpeg_height"] = lastJpegHeight; doc["jpeg_blocks"] = lastJpegBlocks;
   JsonObject performance = doc.createNestedObject("performance");
-  performance["full_redraws"] = renderScheduler.fullRedraws; performance["partial_redraws"] = renderScheduler.partialRedraws;
-  performance["last_render_ms"] = renderScheduler.lastRenderMs; performance["average_render_ms"] = renderScheduler.averageRenderMs(); performance["max_render_ms"] = renderScheduler.maxRenderMs;
-  performance["last_spectrum_render_ms"] = renderScheduler.lastSpectrumRenderMs; performance["max_spectrum_render_ms"] = renderScheduler.maxSpectrumRenderMs;
-  performance["max_loop_gap_ms"] = renderScheduler.maxLoopGapMs; performance["min_free_heap"] = renderScheduler.minFreeHeap;
+  performance["full_redraws"] = display.scheduler.fullRedraws; performance["partial_redraws"] = display.scheduler.partialRedraws;
+  performance["last_render_ms"] = display.scheduler.lastRenderMs; performance["average_render_ms"] = display.scheduler.averageRenderMs(); performance["max_render_ms"] = display.scheduler.maxRenderMs;
+  performance["last_spectrum_render_ms"] = display.scheduler.lastSpectrumRenderMs; performance["max_spectrum_render_ms"] = display.scheduler.maxSpectrumRenderMs;
+  performance["max_loop_gap_ms"] = display.scheduler.maxLoopGapMs; performance["min_free_heap"] = display.scheduler.minFreeHeap;
   performance["serial_rejected_frames"] = serialRejectedFrames; performance["serial_crc_errors"] = serialCrcErrors;
+  const DisplayConfig &config = display.config;  // The next name hides the global one.
   JsonObject display = doc.createNestedObject("display");
-  display["theme"] = themeApiName(displayConfig.look);
-  display["layout"] = layoutApiName(displayConfig.layout);
-  display["animations"] = displayConfig.animations;
-  display["reduced_motion"] = displayConfig.reducedMotion;
-  display["brightness_mode"] = displayConfig.autoBrightness ? "auto" : "manual";
-  display["manual_brightness"] = displayConfig.manualBrightness;
-  display["trend_seconds"] = displayConfig.trendSeconds;
-  display["follow_music"] = displayConfig.followMusic;
+  display["theme"] = themeApiName(config.look);
+  display["layout"] = layoutApiName(config.layout);
+  display["animations"] = config.animations;
+  display["reduced_motion"] = config.reducedMotion;
+  display["brightness_mode"] = config.autoBrightness ? "auto" : "manual";
+  display["manual_brightness"] = config.manualBrightness;
+  display["trend_seconds"] = config.trendSeconds;
+  display["follow_music"] = config.followMusic;
   JsonObject alerts = display.createNestedObject("alert_thresholds");
-  alerts["cpu_percent"] = displayConfig.cpuAlert;
-  alerts["gpu_percent"] = displayConfig.gpuAlert;
-  alerts["gpu_temperature_c"] = displayConfig.gpuTempAlert;
-  alerts["memory_percent"] = displayConfig.memoryAlert;
+  alerts["cpu_percent"] = config.cpuAlert;
+  alerts["gpu_percent"] = config.gpuAlert;
+  alerts["gpu_temperature_c"] = config.gpuTempAlert;
+  alerts["memory_percent"] = config.memoryAlert;
   JsonObject sleep = display.createNestedObject("sleep");
-  sleep["enabled"] = displayConfig.sleepEnabled;
-  sleep["start"] = displayConfig.sleepStart;
-  sleep["end"] = displayConfig.sleepEnd;
+  sleep["enabled"] = config.sleepEnabled;
+  sleep["start"] = config.sleepStart;
+  sleep["end"] = config.sleepEnd;
   JsonArray capabilities = doc.createNestedArray("capabilities"); capabilities.add("display_config"); capabilities.add("media_artwork"); capabilities.add("animations"); capabilities.add("serial_transport"); capabilities.add("transport_mode");
   capabilities.add("media_lyrics"); capabilities.add("media_accent"); capabilities.add("audio_spectrum"); capabilities.add("cover_rgb565");
   capabilities.add("plugin_pages");
@@ -845,17 +512,17 @@ void populateStatus(JsonDocument &doc) {
 
 bool setTransportMode(const String &mode, bool persist) {
   if (mode != "wifi_only" && mode != "usb_only" && mode != "usb_preferred") return false;
-  if ((mode == "wifi_only" && pluginTelemetryOverUsb) || (mode == "usb_only" && !pluginTelemetryOverUsb)) invalidatePluginSession();
+  if ((mode == "wifi_only" && display.pluginTelemetryOverUsb) || (mode == "usb_only" && !display.pluginTelemetryOverUsb)) display.invalidatePluginSession();
   transportMode = mode; if (persist) saveTransportMode();
   if (mode == "usb_only") {
     if (serverStarted) { server.stop(); ArduinoOTA.end(); serverStarted = false; }
     WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
-    mediaOverUsb = true;
+    display.mediaOverUsb = true;
   } else {
-    if (mode == "wifi_only") mediaOverUsb = false;
+    if (mode == "wifi_only") display.mediaOverUsb = false;
     WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); if (strlen(ssid) && WiFi.status() != WL_CONNECTED) WiFi.begin(ssid, password);
   }
-  renderScheduler.request(); return true;
+  display.scheduler.request(); return true;
 }
 
 void resetSerialReceiver() {
@@ -865,7 +532,7 @@ void resetSerialReceiver() {
 
 void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_t length) {
   if (type == SERIAL_SPECTRUM) {
-    if (serialAuthenticated && length == SpectrumBars::kBars) spectrum.receive(payload, millis());
+    if (serialAuthenticated && length == SpectrumBars::kBars) display.receiveSpectrum(payload);
     return;
   }
   if (type == SERIAL_HELLO) {
@@ -875,7 +542,7 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
     serialAuthenticated = expectedToken && strlen(expectedToken) && constantTimeEquals(token, expectedToken);
     if (!serialAuthenticated) sendSerialNack(sequence, "unauthorized");
     else {
-      if (pluginTelemetryOverUsb) invalidatePluginSession();
+      if (display.pluginTelemetryOverUsb) display.invalidatePluginSession();
       sendSerialAck(sequence);
     }
     return;
@@ -887,12 +554,12 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
   if (type == SERIAL_TELEMETRY) {
     DynamicJsonDocument doc(12288);
     if (deserializeJson(doc, payload, length) || !applyTelemetry(doc, "USB", true)) sendSerialNack(sequence, "invalid telemetry");
-    else if (plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true,\"plugin_sync\":true}");
+    else if (display.plugins.syncNeeded()) sendSerialText(SERIAL_ACK, sequence, "{\"ok\":true,\"plugin_sync\":true}");
     else sendSerialAck(sequence);
     return;
   }
   if (type == SERIAL_PLUGIN) {
-    if (receivePlugin((const char *)payload, length, pluginTelemetryOverUsb)) sendSerialAck(sequence);
+    if (display.receivePlugin((const char *)payload, length, display.pluginTelemetryOverUsb)) sendSerialAck(sequence);
     else sendSerialNack(sequence, "invalid plugin");
     return;
   }
@@ -919,7 +586,7 @@ void processSerialFrame(uint8_t type, uint16_t sequence, uint8_t *payload, size_
     }
     tzset();
     timeval current = {epoch, 0}; settimeofday(&current, nullptr); timeSynced = true;
-    renderScheduler.request();
+    display.scheduler.request();
     sendSerialAck(sequence); return;
   }
   if (type == SERIAL_SET_MODE) {
@@ -972,9 +639,11 @@ void handleSerial() {
   }
 }
 
+void CydBoard::painted() { handleSerial(); }
+
 void requestMediaControl(const char *action) {
   String command = String(action) == "play_pause" ? "play-pause" : String(action); if (command != "previous" && command != "play-pause" && command != "next") return;
-  if (mediaOverUsb && serialAuthenticated) { sendSerialText(SERIAL_MEDIA_COMMAND, 0, command); return; }
+  if (display.mediaOverUsb && serialAuthenticated) { sendSerialText(SERIAL_MEDIA_COMMAND, 0, command); return; }
   if (WiFi.status() != WL_CONNECTED || !mediaCommandHost.length() || !strlen(configuredMediaControlToken())) return;
   if (mediaCommandHost == WiFi.localIP().toString() || mediaCommandHost == "127.0.0.1" || mediaCommandHost == "localhost") return;
   HTTPClient http; String url = "http://" + mediaCommandHost + ":" + mediaCommandPort + mediaCommandPath;
@@ -982,6 +651,7 @@ void requestMediaControl(const char *action) {
   if (!http.begin(url)) return;
   http.addHeader("Authorization", String("Bearer ") + configuredMediaControlToken()); http.addHeader("Content-Type", "application/json"); http.POST(String("{\"command\":\"") + command + "\"}"); http.end();
 }
+void CydBoard::mediaCommand(const char *action) { requestMediaControl(action); }
 void handleMediaControl() { if (!hasBearerToken(configuredMediaControlToken())) { server.send(401, "application/json", "{\"error\":\"unauthorized\"}"); return; } String action = server.arg("action"); if (action != "previous" && action != "play_pause" && action != "next") { server.send(400, "application/json", "{\"error\":\"unknown action\"}"); return; } requestMediaControl(action.c_str()); server.send(202, "application/json", "{\"status\":\"requested\"}"); }
 void handleStatus() {
   DynamicJsonDocument doc(3072); populateStatus(doc);
@@ -1048,11 +718,11 @@ void setupOTA() {
              (unsigned long)esp_random(), (unsigned long)esp_random());
     ArduinoOTA.setPassword(lockedSecret);
   }
-  ArduinoOTA.onStart([]() { otaInProgress = true; });
-  ArduinoOTA.onEnd([]() { otaInProgress = false; });
-  ArduinoOTA.onError([](ota_error_t) { otaInProgress = false; });
-  ElegantOTA.onStart([]() { otaInProgress = true; });
-  ElegantOTA.onEnd([](bool) { otaInProgress = false; });
+  ArduinoOTA.onStart([]() { otaInProgress = display.updating = true; });
+  ArduinoOTA.onEnd([]() { otaInProgress = display.updating = false; });
+  ArduinoOTA.onError([](ota_error_t) { otaInProgress = display.updating = false; });
+  ElegantOTA.onStart([]() { otaInProgress = display.updating = true; });
+  ElegantOTA.onEnd([](bool) { otaInProgress = display.updating = false; });
 }
 void setupServer() {
   if (serverStarted) return;
@@ -1078,36 +748,23 @@ void reconnectWiFi() {
 
 void setup() {
   Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64); Serial.begin(SERIAL_BAUD); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); tft.setSwapBytes(true);
-  cover = (uint16_t *)malloc(COVER_BYTES); TJpgDec.setCallback(jpgOutput);
+  display.cover = (uint16_t *)malloc(COVER_BYTES); TJpgDec.setCallback(jpgOutput);
   pinMode(TOUCH_CS_PIN, OUTPUT); digitalWrite(TOUCH_CS_PIN, HIGH); pinMode(TOUCH_IRQ_PIN, INPUT);
   touchSPI.begin(TOUCH_CLK_PIN, TOUCH_MISO_PIN, TOUCH_MOSI_PIN, TOUCH_CS_PIN); irsend.begin(); setupWiFi();
   setupBacklight();
+  display.begin();
 }
 
 void loop() {
-  unsigned long now = millis(); renderScheduler.observeLoop(now, ESP.getFreeHeap());
+  unsigned long now = millis(); display.scheduler.observeLoop(now, ESP.getFreeHeap());
   handleSerial();
   reconnectWiFi();
   if (WiFi.status() == WL_CONNECTED && !serverStarted) { setupServer(); syncNTPTime(); }
   if (serverStarted) { server.handleClient(); ArduinoOTA.handle(); ElegantOTA.loop(); handleSerial(); }
-  if (stale()) invalidatePluginSession();
+  display.expire();
   if (otaInProgress) return;
-  followMusic();
+  display.followMusic();
   checkTouch(); updateBacklight(); now = millis();
   if (!timeSynced && WiFi.status() == WL_CONNECTED && now - lastTimeSyncCheck > 5000) { lastTimeSyncCheck = now; struct tm info; if (getLocalTime(&info, 20)) timeSynced = true; }
-  bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
-  // The clock, the track position, the age of old data and the Wi-Fi state all change by the second.
-  if (now - lastTick >= 1000) { lastTick = now; renderScheduler.request(); }
-  if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) renderScheduler.request();
-  // A break ends shortly before its line, so no new line announces that.
-  if (lyricsViewActive() && currentStage().stage != ui.stage) renderScheduler.request();
-  // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
-  const uint32_t pace = inMotion ? max((uint32_t)Motion::kFrameMs, renderScheduler.lastRenderMs * 3 / 2) : 80;
-  if (!backlightOff && (inMotion || renderScheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); handleSerial(); }
-  if (millis() - lastSpectrumFade >= 50) { lastSpectrumFade = millis(); spectrum.fade(lastSpectrumFade); }
-  // The spectrum repaints only the bottom of the screen, unless the lines above it are moving too.
-  const uint32_t spectrumPace = max((uint32_t)Motion::kFrameMs, renderScheduler.lastSpectrumRenderMs * 3 / 2);
-  if (lyricsViewActive() && !backlightOff && !inMotion && !displayConfig.reducedMotion && millis() - lastSpectrumStep >= spectrumPace && ui.bars) {
-    lastSpectrumStep = millis(); paintScreen(spectrumTop(ui)); handleSerial();
-  }
+  display.step();
 }

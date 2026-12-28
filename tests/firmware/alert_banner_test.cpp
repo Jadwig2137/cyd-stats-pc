@@ -25,7 +25,7 @@ static std::string body(int slot, const std::string &alertId, const char *level,
          (wake ? "true" : "false") + "}}";
 }
 
-// The display as main.ino drives it: snapshots in, paints and taps out.
+// The display as display.h drives it: snapshots in, paints and taps out.
 struct Screen {
   PluginPageState plugins;
   AlertBanner banner;

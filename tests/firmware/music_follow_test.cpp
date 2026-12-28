@@ -13,7 +13,7 @@
     } \
   } while (0)
 
-// Feeds the rules the way main.ino will: it opens the page they ask for.
+// Feeds the rules the way display.h does: it opens the page they ask for.
 struct Display {
   MusicFollow follow;
   uint8_t page = 0;

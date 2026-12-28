@@ -24,7 +24,7 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.2.0";
+static const char *const FIRMWARE_VERSION = "5.2.1";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
 
@@ -90,8 +90,8 @@ class Board {
   virtual void saveConfig(const DisplayConfig &config) = 0;
   virtual void saveLyricsView(bool enabled) = 0;
   virtual void mediaCommand(const char *action) = 0;  // "previous", "play_pause" or "next"
-  virtual void texts(BoardTexts &out) = 0;
-  virtual void painted() = 0;                         // After each paint in step(). The board reads USB here.
+  virtual void texts(BoardTexts &out) = 0;            // Runs on every paint. out arrives zeroed.
+  virtual void painted() = 0;                         // After each repaint in step(), but not after the one that wakes the light. The board reads USB here.
 };
 
 inline int minutesFromText(const std::string &value) {

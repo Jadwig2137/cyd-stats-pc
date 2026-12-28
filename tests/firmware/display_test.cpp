@@ -33,6 +33,7 @@ struct FakeBoard : Board {
   std::vector<uint32_t> paintedAt;
   int firstRow = 240;    // The highest row that got pixels.
   uint32_t paintMs = 0;  // How long sending a picture takes.
+  uint32_t textsMs = 0;  // How long collecting its texts takes.
 
   uint32_t millis() override { return now; }
   bool localTime(int &h, int &m) override {
@@ -67,6 +68,7 @@ struct FakeBoard : Board {
     strcpy(out.usb, "USB: connected");
     strcpy(out.connection, "192.168.1.20, -58 dBm");
     strcpy(out.memory, "214 KB, OTA off");
+    now += textsMs;
   }
   void painted() override { polls++; }
   int paints() const { return (int)paintedAt.size(); }
@@ -217,6 +219,44 @@ static void waitingLiveOffline() {
   const int paints = r.board.paints();
   r.run(3000);
   CHECK(r.board.paints() > paints && r.d.ui.position == stopped && r.d.ui.offlineSeconds >= 7);
+
+  {  // The alerts stay on without blinking and end with the live data.
+    Rig hot;
+    hot.packet.stats.cpu = hot.packet.stats.gpu = hot.packet.stats.gpuTemp = hot.packet.stats.memoryPct = 95;
+    hot.packet.stats.cpuTemp = 61;
+    hot.run(1500);
+    for (int i = 0; i < 600; i++) {
+      hot.pass();
+      CHECK(hot.d.ui.cpuAlert && hot.d.ui.gpuAlert && hot.d.ui.gpuHot && hot.d.ui.memoryAlert);
+    }
+    hot.silentFor(5100);
+    CHECK(!hot.d.ui.cpuAlert && !hot.d.ui.gpuAlert && !hot.d.ui.gpuHot && !hot.d.ui.memoryAlert);
+    CHECK(hot.d.ui.cpu == 95 && hot.d.ui.cpuTemp == 61 && hot.d.ui.gpu == 95 && hot.d.ui.memory == 95);
+  }
+
+  // The position right after a second packet. from: its position, passed: the time since the first one at 100 s.
+  const auto positionAfter = [](const char *title, const char *artist, float from, uint32_t passed) {
+    Rig song;
+    song.playMusic("First Song");
+    song.packet.position = 100;
+    song.connected = false;
+    song.send();
+    song.silentFor(passed);
+    song.packet.media.title = title;
+    song.packet.media.artist = artist;
+    song.packet.position = from;
+    song.send();
+    song.run(100);
+    return song.d.ui.position;
+  };
+  const auto near = [](float position, float expected) { return position >= expected && position < expected + 0.15f; };
+  // A late packet of the same song does not move the position back,
+  CHECK(near(positionAfter("First Song", "The Examples", 100.5f, 900), 100.9f));
+  // but another song and the first packet after a silence count at once.
+  CHECK(near(positionAfter("Second Song", "The Examples", 100.5f, 900), 100.5f));
+  CHECK(near(positionAfter("First Song", "Another Band", 100.5f, 900), 100.5f));
+  CHECK(near(positionAfter("Second Song", "The Examples", 2, 900), 2));
+  CHECK(near(positionAfter("First Song", "The Examples", 104.8f, 5200), 104.8f));
 }
 
 static void darkAndWake(uint32_t start = 1000) {
@@ -262,6 +302,21 @@ static void tabsInEveryLook() {
     r.tapTab(0);  // Already there.
     CHECK(r.d.currentPage == 0 && r.touchPaints == 0);
   }
+  // The repaint of a tap answers a waiting request and starts the pause before the next one.
+  Rig r;
+  r.d.config.animations = false;
+  r.connected = false;
+  r.send();
+  r.run(300);
+  r.d.scheduler.request();
+  r.tapTab(1);
+  CHECK(r.touchPaints == 1 && !r.d.scheduler.hasPending());
+  const int paints = r.board.paints();
+  r.d.scheduler.request();
+  r.run(70);
+  CHECK(r.board.paints() == paints);
+  r.run(20);
+  CHECK(r.board.paints() == paints + 1);
 }
 
 struct Row {
@@ -435,6 +490,23 @@ static void followsMusic(uint32_t start = 1000) {
     until(r, paused, 11000);
     CHECK(r.d.currentPage == 2);
   }
+  {  // Only a tab is a choice of page.
+    Rig r(start);
+    playing(r);
+    const uint32_t paused = pause(r);
+    until(r, paused, 3000);
+    r.tap(160, 175);
+    CHECK(r.board.command == "play_pause");
+    until(r, paused, 10100);
+    CHECK(r.d.currentPage == 0);
+  }
+  {  // Old data says nothing about the music.
+    Rig r(start);
+    playing(r);
+    pause(r);
+    r.silentFor(12000);
+    CHECK(r.d.currentPage == 2);
+  }
   {
     Rig r(start);
     r.d.config.followMusic = false;
@@ -467,6 +539,17 @@ static void followsInTheDark() {
   CHECK(r.d.currentPage == 2 && r.dark() && r.board.log == before);
   r.setClock(7, 0);
   CHECK(!r.dark() && r.d.ui.screen == Screen::Media);
+
+  // A packet that lights the screen shows the right page at once.
+  Rig woken;
+  woken.connected = false;
+  woken.send();
+  woken.silentFor(30100);
+  CHECK(woken.dark() && woken.d.currentPage == 0);
+  const std::string dark = woken.board.log;
+  woken.playMusic();
+  woken.send();
+  CHECK(woken.board.log == dark + "p+" && woken.d.ui.screen == Screen::Media);
 }
 
 static void scheduledSleep() {
@@ -512,6 +595,20 @@ static void scheduledSleep() {
   CHECK(!r.dark() && r.d.ui.banner);
   r.tap(200, 222);
   CHECK(r.dark() && r.d.currentPage == 0);
+
+  // A tap and a packet ask for the alert too, not only the next pass.
+  CHECK(r.plugin(alertBody(4, "needs_you", true)) && r.dark());
+  r.d.touch(200, 222);
+  CHECK(!r.dark() && r.d.ui.banner);
+  r.tap(200, 222);
+  CHECK(r.dark());
+  CHECK(r.plugin(alertBody(5, "needs_you", true)) && r.dark());
+  r.send();
+  CHECK(!r.dark() && r.d.ui.banner);
+  r.silentFor(4900);
+  CHECK(!r.dark());
+  r.silentFor(5100);  // An old alert keeps nobody awake.
+  CHECK(r.dark());
 }
 
 static void alertHides() {
@@ -710,6 +807,9 @@ static void searchThenCover() {
   r.packet.media.title = "Second Song";
   r.send();
   searches();
+  r.packet.media.artist = "Another Band";
+  r.send();
+  searches();
   r.lines = {{0, "One"}};
   r.send();
   r.run(200);
@@ -793,6 +893,61 @@ static void spectrumPace() {
     playSound(r, 800);
     CHECK(r.board.paints() == before);
   }
+
+  {  // Levels without readings from the PC are not shown.
+    Rig r;
+    openSpectrum(r);
+    const auto loudest = [&] { return *std::max_element(r.d.ui.spectrum, r.d.ui.spectrum + SpectrumBars::kBars); };
+    playSound(r, 500);
+    CHECK(loudest() > 0);
+    playSound(r, 8000);
+    CHECK(r.d.stale() && loudest() == 0);
+  }
+
+  // A movement repaints quickly until it is over. Without animations or with reduced motion there is none.
+  for (int mode = 0; mode < 3; mode++) {
+    Rig r;
+    r.d.config.animations = mode != 1;
+    r.d.config.reducedMotion = mode == 2;
+    r.connected = false;
+    r.send();
+    r.run(1500);
+    r.board.paintedAt.clear();
+    r.tapTab(1);
+    CHECK(r.touchPaints == 1 && (r.d.ui.screenLag != 0) == (mode == 0));
+    r.run(200);
+    CHECK(mode ? r.board.paints() <= 2 : r.board.paints() >= 5);  // One may be the repaint of the second.
+    for (int i = 1; i < r.board.paints(); i++) CHECK(r.board.paintedAt[i] - r.board.paintedAt[i - 1] >= 33);
+    r.run(1000);
+    r.board.paintedAt.clear();
+    r.run(500);
+    CHECK(r.board.paints() <= 1 && r.d.ui.screenLag == 0);
+  }
+
+  // A new line that a step of the spectrum shows first still gets its own repaint, and at once if it moves.
+  // late: the line changes only after the step has looked for a new one.
+  for (bool animations : {true, false}) for (bool late : {false, true}) {
+    Rig r;
+    r.d.config.animations = animations;
+    openSpectrum(r);
+    r.lines = {{0, "One"}, {11.35f, "Two"}};
+    r.send();
+    const uint32_t start = r.board.now;
+    while (r.board.now - start < 1310) playSound(r, 5);
+    r.d.scheduler.request();
+    uint32_t passes = r.d.scheduler.renderPasses;
+    while (r.d.scheduler.renderPasses == passes) playSound(r, 5);
+    const uint32_t repainted = r.board.now;
+    passes = r.d.scheduler.renderPasses;
+    r.board.textsMs = late ? 40 : 0;
+    while (strcmp(r.d.ui.currentLine, "Two")) playSound(r, 5);
+    r.board.textsMs = 0;
+    CHECK(r.d.scheduler.renderPasses == passes);
+    const uint32_t shown = r.board.now;
+    while (r.d.scheduler.renderPasses == passes && r.board.now - repainted < 500) playSound(r, 5);
+    CHECK(r.board.now - shown <= 10 || (!animations && r.board.now - repainted <= 85));
+    CHECK(r.board.panel == whole(r.d.ui));
+  }
 }
 
 static void stageChangeRepaintsAll() {
@@ -816,6 +971,20 @@ static void stageChangeRepaintsAll() {
   CHECK(r.board.firstRow < spectrumTop(r.d.ui));
   CHECK(r.d.scheduler.renderPasses == passes + 2);
   CHECK(r.board.panel == whole(r.d.ui));
+
+  // Only the lyrics view has stages.
+  Rig other;
+  other.playMusic();
+  other.lines = {{0, ""}, {60, "First"}};
+  openLyrics(other);
+  other.run(200);
+  CHECK(other.d.ui.stage == Stage::Break && other.d.ui.dots > 0);
+  other.tapTrack();
+  CHECK(!other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == 0);
+  other.tapTrack();
+  CHECK(other.d.ui.stage == Stage::Break);
+  other.tapTab(0);
+  CHECK(other.d.lyricsView && other.d.ui.stage == Stage::None && other.d.ui.dots == 0);
 }
 
 static void usbIsReadAfterPaint() {
