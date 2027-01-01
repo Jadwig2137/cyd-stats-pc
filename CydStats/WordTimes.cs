@@ -15,8 +15,8 @@ public static class WordTimes
     // A real file goes five deep. The parser slows down with the square of the depth.
     const int MaxDepth = 8;
 
-    record Word(string Text, long? Start);
-    record Sung(string? Text, long? Start, long? End, IReadOnlyList<Word> Words);
+    internal record Word(string Text, long? Start);
+    internal record Sung(string? Text, long? Start, long? End, IReadOnlyList<Word> Words);
     record Parsed(IReadOnlyList<Sung>? Lines);
     // The same file is read for its lines and again to see whether it has words.
     static readonly ConditionalWeakTable<string, Parsed> parsed = [];
@@ -24,9 +24,11 @@ public static class WordTimes
     public static bool HasWords(string? lyricsfile) => Read(lyricsfile)?.Any(x => x.Words.Count > 0) == true;
 
     // Adds word times and unmarked breaks. show turns raw text into display text, as for the lines themselves.
-    public static IReadOnlyList<LyricLine> Add(IReadOnlyList<LyricLine> lines, string? lyricsfile, Func<string, string> show)
+    public static IReadOnlyList<LyricLine> Add(IReadOnlyList<LyricLine> lines, string? lyricsfile, Func<string, string> show) =>
+        Add(lines, Read(lyricsfile), show);
+
+    internal static IReadOnlyList<LyricLine> Add(IReadOnlyList<LyricLine> lines, IReadOnlyList<Sung>? file, Func<string, string> show)
     {
-        var file = Read(lyricsfile);
         // Without words, the end of a line is just the start of the next one.
         if (file == null || !file.Any(x => x.Words.Count > 0)) return lines;
         var result = new List<LyricLine>();

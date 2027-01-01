@@ -40,12 +40,34 @@ public static class Lrc
     public static IReadOnlyList<LyricLine> Parse(string? text, string? lyricsfile)
     {
         if (string.IsNullOrWhiteSpace(text) || Encoding.UTF8.GetByteCount(text) > MaxBytes) return [];
-        var found = new List<(long Ms, string Text, string? Original)>();
         long offset = 0;
-        int letters = 0, lost = 0, rows = 0, unreadable = 0;
         var source = text.Split('\n', '\r');
+        foreach (var row in source)
+            if (Offset.Match(row) is { Success: true } tag) offset = long.Parse(tag.Groups[1].Value, CultureInfo.InvariantCulture);
+        // Read one by one, so nothing past the last line kept is looked at.
+        var stamped = source.Select(row => (Row: row, Stamps: Stamps.Match(row))).Where(x => x.Stamps.Success)
+            .Select(x => new Row(x.Stamps.Groups[1].Captures.Select(stamp => Milliseconds(stamp.Value)), x.Row[x.Stamps.Length..]));
+        // The Lyricsfile has the times without the LRC offset, so with one the two cannot be compared safely.
+        return Build([.. stamped], offset, (lines, show) => offset == 0 ? WordTimes.Add(lines, lyricsfile, show) : lines);
+    }
+
+    // The same steps for lines that come already read, as from Cider, so their text cannot pose as stamps or tags.
+    internal static IReadOnlyList<LyricLine> Parse(IReadOnlyList<WordTimes.Sung> sung)
+    {
+        if (sung.Sum(x => (long)Encoding.UTF8.GetByteCount(x.Text ?? "")) > MaxBytes) return [];
+        return Build([.. sung.Select(x => new Row([x.Start ?? 0], x.Text ?? ""))], 0, (lines, show) => WordTimes.Add(lines, sung, show));
+    }
+
+    // One text with the times at which it is sung, in milliseconds.
+    record Row(IEnumerable<long> At, string Text);
+
+    static IReadOnlyList<LyricLine> Build(IReadOnlyList<Row> source, long offset,
+        Func<IReadOnlyList<LyricLine>, Func<string, string>, IReadOnlyList<LyricLine>> addWords)
+    {
+        var found = new List<(long Ms, string Text, string? Original)>();
+        int letters = 0, lost = 0, rows = 0, unreadable = 0;
         // Without any kana the song is not Japanese, and Japanese readings of its characters would be wrong.
-        bool japanese = source.Any(row => Kana.IsMatch(row) && Stamps.IsMatch(row));
+        bool japanese = source.Any(row => Kana.IsMatch(row.Text));
         string Show(string words) => Media.Text(japanese ? words : Han.Replace(words, "\uFFFD"));
         string Prepare(string row)
         {
@@ -58,9 +80,8 @@ public static class Lrc
         }
         foreach (var row in source)
         {
-            if (Offset.Match(row) is { Success: true } tag) offset = long.Parse(tag.Groups[1].Value, CultureInfo.InvariantCulture);
-            if (found.Count == MaxLines || Stamps.Match(row) is not { Success: true } stamps) continue;
-            var words = Prepare(row[stamps.Length..]);
+            if (found.Count == MaxLines) break;
+            var words = Prepare(row.Text);
             var shown = Show(words);
             // Only letters are compared, so punctuation and genuine question marks do not count as lost.
             var spelled = Regex.Replace(words, @"\P{L}+", " ");
@@ -70,7 +91,7 @@ public static class Lrc
             if (shown.Length > 0) rows++;
             if (missing * 2 > all) unreadable++;
             var original = japanese && shown.Length > 0 && (Kana.IsMatch(words) || Han.IsMatch(words)) ? words.Trim() : null;
-            foreach (Capture stamp in stamps.Groups[1].Captures.Take(MaxLines - found.Count)) found.Add((Milliseconds(stamp.Value), shown, original));
+            foreach (var ms in row.At.Take(MaxLines - found.Count)) found.Add((ms, shown, original));
         }
         // Lines count too, because a syllable of some scripts is one letter and a few English lines would outweigh them.
         if (lost * 2 > letters || unreadable * 2 > rows || found.All(l => l.Text.Length == 0)) return [];
@@ -86,8 +107,7 @@ public static class Lrc
             }
             if (line.Length > 0 || lines.Count == 0 || lines[^1].Text.Length > 0) lines.Add(new(t, line, original));
         }
-        // The Lyricsfile has the times without the LRC offset, so with one the two cannot be compared safely.
-        return offset == 0 ? WordTimes.Add(lines, lyricsfile, x => Show(Prepare(x))) : lines;
+        return addWords(lines, x => Show(Prepare(x)));
     }
 
     static long Milliseconds(string stamp)
@@ -252,7 +272,7 @@ public sealed class LyricsClient(HttpClient http, Func<long>? clock = null, Lyri
         catch (Exception) { return first with { Final = false }; }
     }
 
-    static bool Japanese(IReadOnlyList<LyricLine> lines) => lines.Any(x => x.Original != null);
+    internal static bool Japanese(IReadOnlyList<LyricLine> lines) => lines.Any(x => x.Original != null);
 
     // Null when the reply has nothing that the display can show.
     static Answer? Read(Reply reply) =>
@@ -312,10 +332,15 @@ public sealed class LyricsClient(HttpClient http, Func<long>? clock = null, Lyri
             .MinBy(x => Difference(track, x));
         if (entry == null) return null;
         if (await Fetch(entry.Id!.Value, ct, true) is not { } answer || Japanese(answer.Lines)) return null;
-        // At least three quarters of the lines, and word times for a quarter of those.
+        return AsComplete(answer.Lines, first) ? answer : null;
+    }
+
+    // At least three quarters of the lines of the first answer, and word times for a quarter of the own ones.
+    internal static bool AsComplete(IReadOnlyList<LyricLine> timed, IReadOnlyList<LyricLine> first)
+    {
         static int Sung(IReadOnlyList<LyricLine> lines) => lines.Count(x => x.Text.Length > 0);
-        int sung = Sung(answer.Lines);
-        return sung * 4 >= Sung(first) * 3 && answer.Lines.Count(x => x.Words != null) * 4 >= sung ? answer : null;
+        int sung = Sung(timed);
+        return sung * 4 >= Sung(first) * 3 && timed.Count(x => x.Words != null) * 4 >= sung;
     }
 
     static string Url(TrackQuery track, bool album)

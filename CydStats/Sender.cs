@@ -354,6 +354,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         var ct = lifetime.Token;
         using var http = new HttpClient();
         using var lyricsHttp = new HttpClient(LyricsClient.Handler());
+        using var playerHttp = new HttpClient(CiderLyrics.Handler());
         using var hw = new Hardware();
         void Command(string name) => _ = Execute(name);
         using var link = Connect?.Invoke(Command) ?? new Transport(settings, Command);
@@ -362,7 +363,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         var jobs = new List<Task>();
         if (!settings.Music.Lyrics) LyricsStore?.Clear();
         var lyrics = settings.Music.Lyrics
-            ? new LyricsFeed(FindLyrics ?? new LyricsClient(lyricsHttp, store: LyricsStore).Find, log) : null;
+            ? new LyricsFeed(FindLyrics ?? new LyricsSources(new LyricsClient(lyricsHttp, store: LyricsStore).Find,
+                new CiderLyrics(playerHttp).Find).Find, log) : null;
         var levels = Levels;
         // Old lyrics leave the disk even if no new song comes along.
         if (lyrics != null && LyricsStore is { } kept)
