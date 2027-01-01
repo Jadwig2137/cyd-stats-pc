@@ -201,9 +201,9 @@ class Display {
     LocalTime time;
     const bool clock = clockDue() && board.localTime(time);
     if (clock != ui.lockClock || (clock && time.second != ui.second)) scheduler.request();
-    if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) scheduler.request();
-    // A word starts between two lines.
-    if (lyricsViewActive() && sungAt(liveMediaPosition()) != ui.sung) scheduler.request();
+    // The next line, or a word that starts between two lines.
+    const bool newWords = lyricsViewActive() &&
+                          (lyrics.select(liveMediaPosition()).current != shownLyric || sungAt(liveMediaPosition()) != ui.sung);
     // A break ends shortly before its line, so no new line announces that. Neither does one announce a dot.
     if (lyricsViewActive()) {
       const StageView view = currentStage();
@@ -212,13 +212,20 @@ class Display {
     // Only Home shows the blinking of a critical reading.
     if (currentPage == 0 && !ui.lockClock && blinkDarkNow() != ui.blinkDark) scheduler.request();
     // While something moves, frames follow each other quickly but leave a third of the time to the rest of the loop.
-    const uint32_t pace = inMotion ? std::max((uint32_t)Motion::kFrameMs, scheduler.lastRenderMs * 3 / 2) : 80;
-    if (!backlightOff && (inMotion || scheduler.hasPending()) && now - lastDisplayUpdate >= pace) { redrawNow(); board.painted(); }
+    // Lines that move take almost all of it, because they are large and do so for less than half a second.
+    const uint32_t rest = motion.moving() && motion.onlyLines() ? 5 : scheduler.lastRenderMs / 2;
+    const uint32_t pace = inMotion ? std::max((uint32_t)Motion::kFrameMs, scheduler.lastRenderMs + rest) : 80;
+    if (!backlightOff && (inMotion || newWords || scheduler.hasPending()) && now - lastDisplayUpdate >= pace) {
+      // Moving lines and words need smooth frames, so the rest of the screen waits for a request.
+      if (scheduler.hasPending() || !lyricsViewActive() || !motion.onlyLines()) redrawNow();
+      else paintScreen(Part::Lyrics);
+      board.painted();
+    }
     if (millis() - lastSpectrumFade >= 50) { lastSpectrumFade = millis(); spectrum.fade(lastSpectrumFade); }
     // The spectrum repaints only the bottom of the screen, unless the lines above it are moving too.
     const uint32_t spectrumPace = std::max((uint32_t)Motion::kFrameMs, scheduler.lastSpectrumRenderMs * 3 / 2);
     if (lyricsViewActive() && !backlightOff && !inMotion && !config.reducedMotion && millis() - lastSpectrumStep >= spectrumPace && ui.bars) {
-      lastSpectrumStep = millis(); paintScreen(spectrumTop(ui)); board.painted();
+      lastSpectrumStep = millis(); paintScreen(Part::Spectrum); board.painted();
     }
   }
 
@@ -572,8 +579,11 @@ class Display {
     motion.apply(ui, millis(), config.animations && !config.reducedMotion && !ui.lockClock);
   }
 
-  // Draws the screen in memory and sends the tiles that changed. The rows above top stay as they are.
-  void paintScreen(int top = 0) {
+  // The rows that a paint covers. The other rows stay as they are.
+  enum class Part : uint8_t { Whole, Lyrics, Spectrum };
+
+  // Draws the screen in memory and sends the tiles that changed.
+  void paintScreen(Part part = Part::Whole) {
     uint32_t startedAt = millis();
     const Stage before = ui.stage;
     const int8_t dotsBefore = ui.dots;
@@ -581,15 +591,18 @@ class Display {
     const float partBefore = ui.wordPart;
     const bool clockBefore = ui.lockClock;
     updateUi();
-    // The bottom rows alone cannot show a new stage, dot or word, nor a clock that comes or goes.
-    if (ui.stage != before || ui.dots != dotsBefore || ui.sung != sungBefore || ui.wordPart != partBefore ||
-        ui.lockClock != clockBefore) top = 0;
+    // A part cannot show a new stage or dot, a clock that comes or goes, or anything that moves elsewhere.
+    if (ui.stage != before || ui.dots != dotsBefore || ui.lockClock != clockBefore || !motion.onlyLines()) part = Part::Whole;
+    // The bottom rows alone cannot show words and lines.
+    else if (part == Part::Spectrum && (ui.sung != sungBefore || ui.wordPart != partBefore || motion.moving())) part = Part::Lyrics;
+    const int top = part == Part::Whole ? 0 : part == Part::Lyrics ? kLyricsTop : spectrumTop(ui);
+    const int bottom = part == Part::Whole ? Canvas::kHeight : spectrumBottom(ui);
     board.startPixels();
     uint32_t sent = painter.paint(canvas, [this](Canvas &c) { drawScreen(c, ui); },
-      [this](int x, int y, int width, int height, const uint16_t *pixels) { board.pixels(x, y, width, height, pixels); }, top);
+      [this](int x, int y, int width, int height, const uint16_t *pixels) { board.pixels(x, y, width, height, pixels); }, top, bottom);
     board.endPixels();
-    // A partial paint leaves the lyric lines above as they were, and their movement unfinished.
-    if (top) { inMotion |= motion.moving(); scheduler.recordSpectrum(millis() - startedAt); return; }
+    if (part == Part::Spectrum) { scheduler.recordSpectrum(millis() - startedAt); return; }
+    if (part == Part::Lyrics) lastDisplayUpdate = startedAt;  // Also when a step of the spectrum became this.
     inMotion = motion.moving() || wordFlows();
     shownLyric = lyrics.select(ui.position).current;
     scheduler.record(millis() - startedAt, sent == Canvas::kWidth * Canvas::kHeight);

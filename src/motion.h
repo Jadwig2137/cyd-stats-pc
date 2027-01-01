@@ -15,7 +15,7 @@ class Motion {
     if (!enabled) return;
     const uint32_t passed = started_ ? now - now_ : 0;
     now_ = now;
-    moving_ = false;
+    moving_ = others_ = false;
     readings(s);
     selection(s);
     fills(s);
@@ -32,11 +32,13 @@ class Motion {
 
   // False once the last applied state was at rest.
   bool moving() const { return moving_; }
+  // Nothing but the lyric lines moves, if anything does.
+  bool onlyLines() const { return !others_; }
 
   void press(uint8_t button, uint32_t now) {
     button_ = button;
     pressed_.start(now);
-    moving_ = true;
+    moving_ = others_ = true;
   }
 
  private:
@@ -57,6 +59,7 @@ class Motion {
       return 0;
     }
     moving_ = true;
+    if (&fade != &glide_ && &fade != &line_) others_ = true;
     const float rest = 1 - (float)age / length;
     return rest * rest * rest;
   }
@@ -77,7 +80,7 @@ class Motion {
       glide.from = shown;
       glide.to = target;
       glide.fade.start(now_);
-      moving_ = true;
+      moving_ = others_ = true;
     }
     return shown;
   }
@@ -238,6 +241,6 @@ class Motion {
   uint8_t button_ = 0;
   Screen bannerScreen_ = Screen::Home;
   Stage stage_ = Stage::None, fromStage_ = Stage::None;
-  bool started_ = false, moving_ = false, mediaSeen_ = false, coverSeen_ = false, lyricsSeen_ = false, bannerSeen_ = false, message_ = false;
+  bool started_ = false, moving_ = false, others_ = false, mediaSeen_ = false, coverSeen_ = false, lyricsSeen_ = false, bannerSeen_ = false, message_ = false;
   PluginAlert alert_{};
 };

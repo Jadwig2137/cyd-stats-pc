@@ -381,7 +381,7 @@ class Canvas {
       const uint8_t *bits = picture.bits;
       const int stride = (picture.width + 3) / 4;
       // Four shades as levels 0..15, like the pixels of a glyph.
-      sample([bits, stride](int i, int j) { return (bits[j * stride + i / 4] >> (6 - 2 * (i & 3)) & 3) * 5; },
+      sample([bits, stride](int i, int j) { return (bits[j * stride + (i >> 2)] >> (6 - 2 * (i & 3)) & 3) * 5; },
              picture.width, picture.height, part.x, part.y, part, part.weight, y, left, right, from, to);
       return;
     }
@@ -393,13 +393,13 @@ class Canvas {
       const Glyph &shape = glyph(font, code);
       int32_t at = part.x + pen * part.sx;
       if (part.mate) {
-        at += (int32_t)((int64_t)(matePen * part.mateSx - pen * part.sx) * part.toMate / 256);
+        at += (matePen * part.mateSx - pen * part.sx) * part.toMate / 256;
         matePen += glyph(*part.mate, code).advance;
       }
       if (shape.width && weight > 0) {
         const uint8_t *bits = font.bits + shape.offset;
         const int stride = (shape.width + 1) / 2;
-        sample([bits, stride](int i, int j) { return i & 1 ? bits[j * stride + i / 2] & 15 : bits[j * stride + i / 2] >> 4; },
+        sample([bits, stride](int i, int j) { return bits[j * stride + (i >> 1)] >> (i & 1 ? 0 : 4) & 15; },
                shape.width, shape.height, at + shape.left * part.sx, part.y - shape.top * part.sy, part, weight,
                y, left, right, from, to);
       }
@@ -428,16 +428,23 @@ class Canvas {
     const int j = v >> 8, fv = v & 255;
     const bool upper = j >= 0, lower = j + 1 < height;
     const int32_t step = 65536 / part.sx;
+    // A source column mixed between the two rows, times 256.
+    const auto mixed = [&](int i) {
+      return i < 0 || i >= width ? 0 : (upper ? level(i, j) * (256 - fv) : 0) + (lower ? level(i, j + 1) * fv : 0);
+    };
+    // Level 15 at full weight becomes 32 * 256. The product stays below 2^30.
+    const int32_t scale = (weight * 8739 + 255) >> 8;
+    int held = -1000;  // a and b are the columns held and held + 1. Neighbouring pixels share them.
+    int a = 0, b = 0;
     for (int32_t u = (((x * 256 + 128 - gx) * step) >> 8) - 128; x < last; x++, u += step) {
-      if (u <= -256 || u >= width * 256) continue;
-      const int i = u >> 8, fu = u & 255;
-      int a = 0, b = 0;  // The two columns, mixed between the rows, times 256.
-      if (i >= 0) a = (upper ? level(i, j) * (256 - fv) : 0) + (lower ? level(i, j + 1) * fv : 0);
-      if (fu && i + 1 < width) b = (upper ? level(i + 1, j) * (256 - fv) : 0) + (lower ? level(i + 1, j + 1) * fv : 0);
-      const int32_t value = a * (256 - fu) + b * fu;  // 0..15 * 65536.
-      // Level 15 at full weight is 32 * 256.
-      if (!value) continue;
-      const int32_t sum = cover_[x] + value * weight / 30720;
+      const int i = u >> 8;
+      if (i != held) {
+        a = i == held + 1 ? b : mixed(i);
+        b = mixed(i + 1);
+        held = i;
+      }
+      if (!(a | b)) continue;
+      const int32_t sum = cover_[x] + (((a * 256 + (b - a) * (u & 255)) >> 4) * scale >> 16);
       cover_[x] = (uint16_t)(sum < 32 * 256 ? sum : 32 * 256);
     }
   }

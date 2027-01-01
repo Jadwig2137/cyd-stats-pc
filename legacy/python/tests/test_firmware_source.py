@@ -90,7 +90,7 @@ class FirmwareSourceTests(unittest.TestCase):
             self.assertNotIn(call, self.source)
         self.assertEqual(self.source.count("tft.pushPixels("), 1)
         self.assertIn("tft.pushPixels(", self.function("void CydBoard::pixels(int x, int y, int width, int height, const uint16_t *rows)"))
-        paint = self.method("void paintScreen(int top = 0)")
+        paint = self.method("void paintScreen(Part part = Part::Whole)")
         self.assertIn("updateUi();", paint)
         self.assertIn("painter.paint(canvas,", paint)
         # The first picture is ready before the backlight comes on.

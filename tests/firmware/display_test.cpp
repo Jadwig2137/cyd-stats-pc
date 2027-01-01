@@ -983,7 +983,7 @@ static void spectrumPace() {
     CHECK(r.board.paints() <= 1 && r.d.ui.screenLag == 0);
   }
 
-  // A new line that a step of the spectrum shows first still gets its own repaint, and at once if it moves.
+  // A step of the spectrum that meets a new line repaints all lines if they move. Otherwise the line gets its own repaint.
   // late: the line changes only after the step has looked for a new one.
   for (bool animations : {true, false}) for (bool late : {false, true}) {
     Rig r;
@@ -1001,10 +1001,41 @@ static void spectrumPace() {
     r.board.textsMs = late ? 40 : 0;
     while (strcmp(r.d.ui.currentLine, "Two")) playSound(r, 5);
     r.board.textsMs = 0;
-    CHECK(r.d.scheduler.renderPasses == passes);
+    CHECK(r.d.scheduler.renderPasses == passes + animations);
     const uint32_t shown = r.board.now;
     while (r.d.scheduler.renderPasses == passes && r.board.now - repainted < 500) playSound(r, 5);
     CHECK(r.board.now - shown <= 10 || (!animations && r.board.now - repainted <= 85));
+    CHECK(r.board.panel == whole(r.d.ui));
+  }
+}
+
+// Frames of moving lines and words leave the track and the tabs alone, but never the lines half drawn.
+static void movingLinesRepaintTheirRows() {
+  for (Look look : {Look::BigType, Look::Gauges, Look::Levels}) for (bool words : {true, false}) {
+    Rig r;
+    r.d.config.look = look;
+    openSpectrum(r);
+    r.lines = {{0, "Zero"}, {10.5f, "One two three"}, {11.3f, "Four five six"}, {12.1f, "Seven"}, {20, "Last"}};
+    if (words) r.words = {"", "0:0,4:20,8:50", "0:0,5:20,10:50", "", ""};
+    r.send();
+    playSound(r, 300);
+    int partial = 0, whole_ = 0;
+    const uint32_t start = r.board.now;
+    while (r.board.now - start < 3000) {
+      const int before = r.board.paints();
+      r.board.firstRow = 240;
+      playSound(r, 5);
+      if (r.board.paints() == before || !(r.d.ui.lineGlide > 0)) continue;
+      (r.board.firstRow >= 60 ? partial : whole_)++;
+      const Panel now = whole(r.d.ui);
+      const int bottom = look == Look::Levels ? 240 : 210;
+      CHECK(!memcmp(&r.board.panel[60 * 320], &now[60 * 320], (bottom - 60) * 320 * 2));
+    }
+    CHECK(partial > 15 && whole_ <= 6);
+    // The seconds of the track go on meanwhile, and nothing stays behind.
+    r.d.scheduler.request();
+    const uint32_t passes = r.d.scheduler.renderPasses;
+    while (r.d.scheduler.renderPasses == passes) playSound(r, 5);
     CHECK(r.board.panel == whole(r.d.ui));
   }
 }
@@ -1120,6 +1151,12 @@ static void openWords(Rig &r) {
   r.send();
 }
 
+// The rows below the track and above the tabs. The others wait for the repaint of the second.
+static bool lyricRowsRight(const Rig &r) {
+  const Panel now = whole(r.d.ui);
+  return !memcmp(&r.board.panel[60 * 320], &now[60 * 320], 150 * 320 * 2);
+}
+
 static void wordsLightUp() {
   // Without the spectrum: the word comes between the repaints of the seconds and then flows.
   for (Look look : looks) for (int mode = 0; mode < 3; mode++) {
@@ -1136,12 +1173,12 @@ static void wordsLightUp() {
     CHECK(r.d.ui.sung == 8 && r.d.ui.litBefore == 4 && r.d.ui.position >= 3 && r.d.ui.position < 3.09f);
     // Animations off or reduced motion: the first frame is final.
     CHECK((r.d.ui.wordPart < 1) == (mode == 0));
-    CHECK(r.board.panel == whole(r.d.ui));
+    CHECK(lyricRowsRight(r));
     r.board.paintedAt.clear();
     float last = r.d.ui.wordPart;
     for (int i = 0; i < 160; i++) {
       r.pass();
-      CHECK(r.d.ui.wordPart >= last && r.board.panel == whole(r.d.ui));
+      CHECK(r.d.ui.wordPart >= last && lyricRowsRight(r));
       last = r.d.ui.wordPart;
     }
     CHECK(r.d.ui.wordPart == 1);
@@ -1154,7 +1191,7 @@ static void wordsLightUp() {
     r.packet.position = 6.9f;
     r.send();
     r.run(900);
-    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart == 1 && r.board.panel == whole(r.d.ui));
+    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart == 1 && lyricRowsRight(r));
   }
 
   // A word that starts during a step of the spectrum is drawn, and no step leaves it half done.
@@ -1174,7 +1211,7 @@ static void wordsLightUp() {
     // Too early for the next normal repaint, so this was a step of the spectrum, and it sent the line.
     CHECK(r.board.paintedAt.back() - repainted < 75);
     CHECK(r.board.firstRow < spectrumTop(r.d.ui));
-    CHECK(r.board.panel == whole(r.d.ui));
+    CHECK(lyricRowsRight(r));
     for (int i = 0; i < 180; i++) {
       playSound(r, 5);
       // The rows of the lyric lines. The time above them may wait for the next full paint.
@@ -1214,7 +1251,7 @@ static void wordsLightUp() {
     if (sound && how == 0) playSound(r, 2000);
     else r.run(2000);
     CHECK(r.d.scheduler.renderPasses - passes <= 5);  // The repaints of the seconds and packets.
-    CHECK(r.d.ui.wordPart == part && r.board.panel == whole(r.d.ui));
+    CHECK(r.d.ui.wordPart == part && lyricRowsRight(r));
   }
 
   // A packet slightly behind does not darken a word, a real seek takes the flow back.
@@ -1238,11 +1275,11 @@ static void wordsLightUp() {
     r.packet.position = 6.05f;  // A packet behind the last one is a seek back, also within the word.
     r.send();
     r.run(50);
-    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart < 0.3f && r.board.panel == whole(r.d.ui));
+    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart < 0.3f && lyricRowsRight(r));
     r.packet.position = 0.5f;  // A real seek does.
     r.send();
     r.run(100);
-    CHECK(r.d.ui.sung == 4 && r.d.ui.litBefore == 0 && r.d.ui.wordPart > 0.5f && r.board.panel == whole(r.d.ui));
+    CHECK(r.d.ui.sung == 4 && r.d.ui.litBefore == 0 && r.d.ui.wordPart > 0.5f && lyricRowsRight(r));
   }
 
   // Lines without word times, messages and lines with a picture stay as they were.
@@ -2265,6 +2302,7 @@ int main() {
   searchThenCover();
   lyricsMessages();
   spectrumPace();
+  movingLinesRepaintTheirRows();
   dotsComeAtOnce();
   stageChangeRepaintsAll();
   usbIsReadAfterPaint();

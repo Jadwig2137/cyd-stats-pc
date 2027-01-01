@@ -319,8 +319,15 @@ struct WrappedText {
   WrappedText(const char *text, int width, const Font &large, const Font &small) {
     for (const Font *candidate : {&large, &small}) {
       font = candidate;
-      size_t rest = 0;
-      size_t length = wrapLine(text, width, [&](size_t bytes) { return Canvas::textWidth(*candidate, text, bytes); }, rest);
+      size_t rest = 0, known = 0;
+      int used = 0;
+      // Most calls ask for one more character than the last one, so only that one is measured.
+      size_t length = wrapLine(text, width, [&](size_t bytes) {
+        if (bytes < known) used = known = 0;
+        used += Canvas::textWidth(*candidate, text + known, bytes - known);
+        known = bytes;
+        return used;
+      }, rest);
       if (length > sizeof(first) - 1) length = sizeof(first) - 1;
       memcpy(first, text, length);
       first[length] = '\0';
@@ -622,7 +629,12 @@ class LineGlide {
       }
     }
     const int32_t x = sources[0].x, sx = sources[0].sx;
+    // Most columns are clearly lit or clearly waiting. Only those in between need a division.
+    const int litTo = sungTo == INT32_MAX ? INT32_MAX : sungTo ? (sungTo * sx + x) / 256 - 1 : INT32_MIN;
+    const int waitingFrom = end == INT32_MAX ? INT32_MAX : (end * sx + x) / 256 + 1;
     c.stretched(sources, count, leftEdge(), rightEdge(), [=](int column) {
+      if (column < litTo) return lit;
+      if (column > waitingFrom) return waiting;
       int u = (column * 256 + 128 - x) / sx;
       if (u < 0) u = 0;
       if (u < sungTo) return lit;

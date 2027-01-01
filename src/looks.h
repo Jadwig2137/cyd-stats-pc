@@ -19,6 +19,10 @@ inline int spectrumTop(const UiState &s) {
   return top / 10 * 10;
 }
 
+// Both begin and end with a band of the canvas: the rows below the track, and those above the tabs.
+static constexpr int kLyricsTop = 60;
+inline int spectrumBottom(const UiState &s) { return s.look == Look::Levels ? 240 : 210; }
+
 enum class TouchKind : uint8_t { None, Page, Banner, Previous, PlayPause, Next, Lyrics, Section, Setting, Clock };
 struct TouchAction {
   TouchKind kind;
