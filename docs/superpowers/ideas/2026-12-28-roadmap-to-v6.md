@@ -8,8 +8,8 @@ Written on 2026-12-28. 5.2, the web emulator, 5.3 and 5.4 are built, the rest is
 | Web emulator | The display in a browser, for friends and ideas | Built on 2026-12-28 and [online](https://jadwig2137.github.io/cyd-stats-pc/): [design](../specs/2026-12-28-web-emulator-design.md). It is not a firmware version. |
 | 5.3 | Japanese lyrics in the original script | Built as 5.3.0, merged and pushed to `main` on 2026-12-28, with some checks on the board open: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
 | 5.4 | Clock while the PC is locked | Built as 5.4.0 on 2026-12-28, locking tried on the board: [v5.4 design](../specs/2026-12-28-v5.4-lock-clock-design.md) |
-| 5.5 | Lyrics word by word, better breaks, lyrics kept on disk | Built as 5.5.0 on 2027-01-01, not tried on the board yet: [v5.5 design](../specs/2026-12-28-v5.5-word-highlight-design.md) |
-| Later | Smooth lyrics | Optional polish, to be decided after some days of use |
+| 5.5 | Lyrics word by word, better breaks, lyrics kept on disk | Built as 5.5.0 and 5.5.1 on 2027-01-01, tried on the board: [v5.5 design](../specs/2026-12-28-v5.5-word-highlight-design.md) |
+| 5.6 | Smooth lyrics, rain and snow, spectrum in the cover colour, panel colours | Built as 5.6.0 on 2027-01-02, tried on the board: [v5.6 design](../specs/2027-01-02-v5.6-glide-rain-colours-design.md) |
 | v6 | Plugins with touch and pictures | Outline only |
 
 The display stands under the monitor. It is mostly watched, not touched.
@@ -82,9 +82,9 @@ Lines appear in the original script, with small romaji under the current line.
 
 **Decided with the design:** each look has its own clock, and a tap shows the open page for 30 s. See the [design](../specs/2026-12-28-v5.4-lock-clock-design.md). Open checks are in [the verification snapshot](../../verification.md).
 
-## Later: smooth lyrics
+## 5.6: smooth lyrics
 
-This was planned as 5.5. The number went to the word highlight.
+This was planned as 5.5. The number went to the word highlight. It was built with 5.6.0, and the text below is the idea from before.
 
 The lines still jump from one to the next. They should move and change smoothly.
 

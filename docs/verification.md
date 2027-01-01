@@ -18,7 +18,7 @@ Lyric lines glide, rain and snow are announced, the spectrum has the cover colou
 
 **PENDING on the board**
 
-- [ ] The gliding lines look smooth to the user.
+- [x] The gliding lines look smooth to the user.
 - [ ] The same in the other two looks, and with a Japanese song.
 - [ ] Real rain or snow: the text on Home and on the clock, and the banner over the lyrics.
 - [ ] Which cover tone looks best with the corrected colours.
