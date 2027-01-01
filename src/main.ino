@@ -775,8 +775,32 @@ void reconnectWiFi() {
   lastReconnect = millis(); WiFi.disconnect(); WiFi.begin(ssid, password);
 }
 
+// What the panel answers to the question for its ID (0x04). An ILI9341 answers 0.
+uint32_t panelId() {
+  SPIClass &spi = TFT_eSPI::getSPIinstance();
+  spi.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(TFT_DC, LOW); digitalWrite(TFT_CS, LOW);
+  spi.transfer(0x04);
+  digitalWrite(TFT_DC, HIGH);
+  uint32_t id = 0;
+  for (int i = 0; i < 4; i++) id = id << 8 | spi.transfer(0);
+  digitalWrite(TFT_CS, HIGH);
+  spi.endTransaction();
+  return id;
+}
+
+// Many boards have another controller, which misreads the gamma tables of the ILI9341 and shows medium tones
+// too bright. Choosing another gamma curve and then the first one again brings back its own tables.
+void correctGamma() {
+  const uint32_t id = panelId();
+  if (id == 0 || id == 0xFFFFFFFF) return;  // An ILI9341, or nobody answers.
+  tft.writecommand(0x26); tft.writedata(2);
+  delay(120);
+  tft.writecommand(0x26); tft.writedata(1);
+}
+
 void setup() {
-  Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64); Serial.begin(SERIAL_BAUD); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); tft.setSwapBytes(true);
+  Serial.setRxBufferSize(SERIAL_MAX_PAYLOAD + 64); Serial.begin(SERIAL_BAUD); loadDisplayConfig(); tft.init(); tft.setRotation(1); tft.invertDisplay(true); tft.setSwapBytes(true); correctGamma();
   display.cover = (uint16_t *)malloc(COVER_BYTES); TJpgDec.setCallback(jpgOutput);
   pinMode(TOUCH_CS_PIN, OUTPUT); digitalWrite(TOUCH_CS_PIN, HIGH); pinMode(TOUCH_IRQ_PIN, INPUT);
   touchSPI.begin(TOUCH_CLK_PIN, TOUCH_MISO_PIN, TOUCH_MOSI_PIN, TOUCH_CS_PIN); irsend.begin(); setupWiFi();
