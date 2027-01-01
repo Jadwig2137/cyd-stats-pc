@@ -171,7 +171,7 @@ class LevelsLook {
     c.rect(260, 180, 1, 52, kLine);
     if (s.weather && s.rainMinutes >= 0) {
       // The tile is narrow: the icon says what is coming, the text when.
-      char when[12];
+      char when[16];
       if (s.rainMinutes) snprintf(when, sizeof(when), "%d min", s.rainMinutes);
       else strcpy(when, "soon");
       c.text(266, 179, 53, kArchivo15, kInk, weatherTemperature(s, false));
