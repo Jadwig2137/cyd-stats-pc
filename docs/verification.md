@@ -20,7 +20,7 @@ More songs have a highlight. 5.5.0 threw away word times whose line started more
 
 - Two songs with word times, measured while they were sung: **24 to 25** and **22 to 24 frames per second**, the spectrum included.
 - Average render 24 ms, longest 46 ms. 5.5.0 had 22 and 52 ms after 36 minutes of music.
-- No CRC errors and no rejected frames. Lowest free memory 109 KB after 4 minutes.
+- One damaged USB frame, which the board rejected as it should. 5.5.0 had one rejected frame too. Lowest free memory 109 KB.
 - `max_loop_gap_ms` was 1,121 from the first seconds after the start and did not grow. 5.5.0 had 855 ms.
 
 ## 5.5.0 (2027-01-01)
