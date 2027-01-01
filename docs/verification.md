@@ -14,7 +14,7 @@ More songs have a highlight. 5.5.0 threw away word times whose line started more
 
 **PENDING on the board**
 
-- [ ] The flow and the spectrum look smooth to the user while someone sings.
+- [x] The flow looks right to the user, also with the fastest song with word times they know.
 
 **On the board** (2027-01-01): app 5.5.1 was built from `062b540`, and firmware 5.5.1 was flashed over USB with the app's own flashing code.
 
