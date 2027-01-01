@@ -4,9 +4,20 @@ using Microsoft.AspNetCore.Builder;
 
 namespace CydStats;
 
+// A 15-minute interval with rain or snow, Start in unix seconds.
+public sealed record Wet(long Start, bool Snow);
+public sealed record Precipitation(int Minutes, string Kind);
+// What the display gets as the weather, and what stays here to announce rain from.
+public sealed record Conditions(JsonObject Current, IReadOnlyList<Wet> Rain)
+{
+    public Conditions() : this(new JsonObject(), []) { }
+}
+
 public static class Weather
 {
-    public static async Task<JsonObject> Get(HttpClient http, Forecast f, CancellationToken ct)
+    const int Step = 900;
+
+    public static async Task<Conditions> Get(HttpClient http, Forecast f, CancellationToken ct)
     {
         var name = Uri.EscapeDataString(f.Location.Split(',')[0].Trim());
         var locations = JsonNode.Parse(await http.GetStringAsync(
@@ -15,10 +26,13 @@ public static class Weather
         var country = f.Location.Split(',').Last().Trim();
         var place = locations.FirstOrDefault(x => string.Equals((string?)x?["country"], country, StringComparison.OrdinalIgnoreCase)) ?? locations[0]!;
         string url = $"https://api.open-meteo.com/v1/forecast?latitude={place["latitude"]}&longitude={place["longitude"]}" +
-            "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&temperature_unit=" + f.Units;
-        var current = JsonNode.Parse(await http.GetStringAsync(url, ct))!["current"]!;
+            "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&temperature_unit=" + f.Units +
+            // Enough to look an hour ahead until the next refresh.
+            $"&minutely_15=precipitation,snowfall&forecast_minutely_15={Math.Clamp((f.RefreshMinutes + 75 + 14) / 15, 8, 96)}&timeformat=unixtime";
+        var answer = JsonNode.Parse(await http.GetStringAsync(url, ct))!;
+        var current = answer["current"]!;
         int code = (int)current["weather_code"]!;
-        return new JsonObject
+        var now = new JsonObject
         {
             ["temperature"] = current["temperature_2m"]?.DeepClone(),
             ["apparent_temperature"] = current["apparent_temperature"]?.DeepClone(),
@@ -34,6 +48,35 @@ public static class Weather
                 >= 95 => "Thunderstorm", _ => "Weather"
             }
         };
+        return new(now, Rain(answer));
+    }
+
+    // The forecast is an extra: anything unexpected in it leaves the list empty.
+    static IReadOnlyList<Wet> Rain(JsonNode answer)
+    {
+        try
+        {
+            var data = answer["minutely_15"]!;
+            JsonArray times = data["time"]!.AsArray(), amounts = data["precipitation"]!.AsArray();
+            var snow = data["snowfall"]?.AsArray();
+            var wet = new List<Wet>();
+            for (int i = 0; i < times.Count; i++)
+                // A value is the sum of the 15 minutes before its time.
+                if ((double?)amounts[i] >= 0.1) wet.Add(new((long)times[i]! - Step, (double?)snow?[i] > 0));
+            return [.. wet.OrderBy(x => x.Start)];
+        }
+        catch (Exception) { return []; }
+    }
+
+    // Rain or snow that starts within an hour. Nothing while it already falls.
+    public static Precipitation? Soon(IReadOnlyList<Wet> rain, int code, long now)
+    {
+        if (code >= 51) return null;
+        // The first interval that is not over yet. It covers (Start, Start + Step].
+        if (rain.FirstOrDefault(x => x.Start + Step >= now) is not { } next) return null;
+        long ahead = next.Start - now;
+        if (ahead is < 0 or > 3600) return null;
+        return new(ahead < 300 ? 0 : (int)((ahead + 150) / 300) * 5, next.Snow ? "snow" : "rain");
     }
 }
 
@@ -228,7 +271,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         && other.Security.TelemetryToken == settings.Security.TelemetryToken;
     volatile Readings readings = new();
     volatile Track track = new(new());
-    volatile JsonObject weather = new();
+    volatile Conditions weather = new();
     volatile Sample measured = Sample.Empty;
     readonly Media media = new(settings.Music.CoverTone);
     readonly Stopwatch clock = Stopwatch.StartNew();
@@ -291,15 +334,23 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         return song with { Lyrics = lyrics, Romaji = japanese == "original" ? false : null };
     }
 
-    public static byte[] Payload(Sample sample, Song media, JsonObject weather, double uptime, int? commandPort, bool locked = false)
+    public static byte[] Payload(Sample sample, Song media, Conditions weather, double uptime, int? commandPort, bool locked = false,
+        DateTimeOffset? now = null)
     {
+        var shown = weather.Current;
+        if (Weather.Soon(weather.Rain, (int?)shown["weather_code"] ?? 0, (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds()) is { } soon)
+        {
+            // The weather task shares the object, so the announcement goes into a copy.
+            shown = shown.DeepClone().AsObject();
+            shown["precipitation"] = new JsonObject { ["minutes"] = soon.Minutes, ["kind"] = soon.Kind };
+        }
         // With no explicit host the firmware uses the request's source IP.
         var data = new
         {
             version = 2, sent_at = DateTime.UtcNow, uptime_ms = Environment.TickCount64,
             sender = new { hostname = Environment.MachineName, uptime_s = uptime,
                 media_command_port = commandPort, media_command_path = "/media/command" },
-            sample.System, sample.Gpu, media, weather, locked
+            sample.System, sample.Gpu, media, weather = shown, locked
         };
         return Wire.Encode(data);
     }
@@ -518,7 +569,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     }
                 }
                 lastError = error;
-                update(new(sample, song, weather, link.Route, latency, error));
+                update(new(sample, song, weather.Current, link.Route, latency, error));
                 regular = await pacer.Next(SendLevels, ct, Jumped, Spare);
             }
         }

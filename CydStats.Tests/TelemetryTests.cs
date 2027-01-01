@@ -288,11 +288,13 @@ public class TelemetryTests
         Assert.Equal(3, song.Lyrics!.Count);
         Assert.All(song.Lyrics, x => Assert.Equal(180, x.Text.Length));
         var weather = new JsonObject { ["temperature"] = -12.34, ["apparent_temperature"] = -12.34, ["wind_kmh"] = 123.45,
-            ["is_day"] = true, ["units"] = "fahrenheit", ["location"] = text, ["weather_code"] = 95, ["description"] = "Thunderstorm" };
+            ["is_day"] = true, ["units"] = "fahrenheit", ["location"] = text, ["weather_code"] = 45, ["description"] = "Thunderstorm" };
         const double x = 99.123456789012345;
         const long bytes = 999999999999999;
         var sample = new Sample(new(x, x, x, bytes, bytes, x * 1e9, x * 1e9, x * 1e9, x * 1e9), new(x, x, bytes, bytes, x, x));
-        var packet = Sender.Payload(sample, song, weather, 123456789.123, 65535);
+        var at = DateTimeOffset.FromUnixTimeSeconds(1798842600);
+        var packet = Sender.Payload(sample, song, new(weather, [new(at.ToUnixTimeSeconds() + 3600, true)]), 123456789.123, 65535, now: at);
+        Assert.Equal("snow", (string?)JsonNode.Parse(packet)!["weather"]!["precipitation"]!["kind"]);
         // The board's document of 12288 bytes keeps the text decoded, two bytes for each six sent here.
         Assert.InRange(packet.Length, 8000, 11264);
 
