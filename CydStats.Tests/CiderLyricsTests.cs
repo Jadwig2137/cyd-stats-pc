@@ -289,7 +289,7 @@ public class CiderLyricsTests
     [Fact]
     public async Task LrclibWithWordsDoesNotWaitForCider()
     {
-        var library = Lines("lrclib", 4, 1);
+        var library = Lines("lrclib", 4, 3);
         CancellationToken seen = default;
         var sources = new LyricsSources(Gives(library), (t, ct) => Hangs(t, seen = ct));
         Assert.Same(library, await sources.Find(Track, default).WaitAsync(TimeSpan.FromSeconds(30)));
@@ -318,11 +318,14 @@ public class CiderLyricsTests
     public async Task TheBetterAnswerWins(int library, int player, int timed, string winner) =>
         Assert.Equal(winner, (await Both(Lines("lrclib", library), Lines("cider", player, timed)))[0].Text);
 
-    // LRCLIB has songs with word times for only a few of the lines.
+    // LRCLIB has songs with word times for only some of the lines.
     [Theory]
     [InlineData(1, 8, "cider")]
     [InlineData(1, 0, "lrclib")]
-    [InlineData(2, 8, "lrclib")]
+    [InlineData(3, 4, "cider")]
+    [InlineData(5, 5, "lrclib")]
+    [InlineData(5, 4, "lrclib")]
+    [InlineData(6, 8, "lrclib")] // Enough, so Cider is not waited for.
     public async Task AFewWordTimesAreNotEnough(int library, int player, string winner) =>
         Assert.Equal(winner, (await Both(Lines("lrclib", 8, library), Lines("cider", 8, player)))[0].Text);
 

@@ -23,7 +23,7 @@ Cider 4.1.0 on `127.0.0.1:10767`, read only, with **Require API tokens** off:
 ## Behaviour
 
 - Only while **Synced lyrics** is on. The app talks to this PC only and sends nothing but the number of the song.
-- Both sources are asked together. LRCLIB's answer wins if it has word times for at least a quarter of its lines. Otherwise Cider's answer wins if LRCLIB has no lyrics or failed, or if Cider has word times and is as complete: at least three quarters of LRCLIB's lines, and word times for a quarter of its own.
+- Both sources are asked together. LRCLIB's answer wins at once if it has word times for at least three quarters of its lines. Otherwise Cider's answer wins if LRCLIB has no lyrics or failed, or if Cider has word times for more lines and is as complete: at least three quarters of LRCLIB's lines, and word times for a quarter of its own.
 - Cider's track has to be the one Windows reports: same title, artist and kind of version, length within 3 s. After a track change Cider can be late, so the app looks three times, 500 ms apart.
 - Lines go through the same steps as LRCLIB's: cleaning, romanization, Japanese script, breaks and word limits. A backing line that starts before the line above it has ended is left out, because the display shows one current line.
 - Nothing from Cider is saved on disk.
@@ -31,6 +31,9 @@ Cider 4.1.0 on `127.0.0.1:10767`, read only, with **Require API tokens** off:
 
 ## First run with real songs
 
-Nine songs, the finished code, the real services, nothing saved. Cider replaced lines without word times in three of them (51 of 51, 40 of 43 and 111 of 111 lines timed). LRCLIB stayed for the others. Answers took 0.7 to 2.2 s where Cider was needed. One song had word times for 3 of 70 lines in LRCLIB, which led to the rule of a quarter.
+Nine songs, the real services, nothing saved. This run showed two things to change:
+
+- LRCLIB won with word times for 3 of 70 lines, or 14 of 42, while Cider had nearly all. So the source with more timed lines wins.
+- LRCLIB had word times that the app threw away. One entry holds two sets of line times, usually less than half a second apart, and 5.5.0 accepted 0.02 s. Now a line has to have the same text and be at most 1 s away.
 
 Not in scope: a token, the queue, controlling Cider, other players.

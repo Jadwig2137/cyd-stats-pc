@@ -136,8 +136,9 @@ public sealed class LyricsSources(Func<TrackQuery, CancellationToken, Task<IRead
             if (await other is { Count: > 0 } instead) return instead;
             throw;
         }
-        // Some songs there have word times for a few lines only.
-        if (first.Count > 0 && LyricsClient.AsComplete(first, first))
+        static int Timed(IReadOnlyList<LyricLine> lines) => lines.Count(x => x.Words != null);
+        // Some songs there have word times for a few lines only. Three quarters are enough not to wait.
+        if (first.Count > 0 && Timed(first) * 4 >= first.Count(x => x.Text.Length > 0) * 3)
         {
             stop.Cancel();
             return first;
@@ -146,7 +147,7 @@ public sealed class LyricsSources(Func<TrackQuery, CancellationToken, Task<IRead
         if (first.Count == 0) return second;
         // LRCLIB stays for Japanese songs, as when it looks for word times itself.
         if (LyricsClient.Japanese(first) || LyricsClient.Japanese(second)) return first;
-        return second.Any(x => x.Words != null) && LyricsClient.AsComplete(second, first) ? second : first;
+        return Timed(second) > Timed(first) && LyricsClient.AsComplete(second, first) ? second : first;
     }
 
     // Never faults, so it may be left behind.
