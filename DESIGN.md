@@ -138,7 +138,7 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 
 Every movement starts fast and slows down. A page never slides, because sending the whole screen takes about 31 ms on this panel and the movement would stutter.
 
-`src/motion.h` adds temporary offsets to `UiState` after `updateUi()` has collected it. All offsets are zero at rest, so a finished movement leaves exactly the picture that a screen without movement shows. Positions depend on the time and not on the number of frames. Frames are at least 33 ms apart and leave a third of the time to the rest of the program.
+`src/motion.h` adds temporary offsets to `UiState` after `updateUi()` has collected it. All offsets are zero at rest, so a finished movement leaves exactly the picture that a screen without movement shows. Positions depend on the time and not on the number of frames. Frames are at least 33 ms apart and leave a third of the time to the rest of the program. Moving lyric lines leave it only 5 ms per frame, for less than half a second.
 
 **Animations** off stops all of this except the blinking, which is a warning. **Reduced motion** also stops the blinking and hides the spectrum.
 
@@ -180,7 +180,9 @@ Spectrum frames of the lyrics view and the [music stage](docs/device.md#music-st
 | Break | 12% | 8% | 13% |
 | Large cover | 9% | 8% | 12% |
 
-While a word is sung, the whole screen is drawn in memory for each frame, and about 1% of its pixels are sent without the spectrum, 5 to 8% with it.
+While lyric lines move or a word is sung, only the rows between the track and the tabs are drawn, in 5 of the 8 bands (6 in Levels). The track and the tabs follow with the repaint of the next second. About 1% of the pixels are sent per frame of a word without the spectrum, 5 to 8% with it.
+
+Measured on the board on 2027-01-02, one frame of moving lines with all bars changing: 18 to 32 ms, of which 8 to 17 ms for drawing and 8 to 16 ms for sending. Before these measures it was 28 to 49 ms.
 
 A break also draws more in memory: 6 of the 8 bands per frame, against 2 or 3 with the lyric lines. The time this takes on the board has not been measured; `/status` reports it as `last_spectrum_render_ms`. Spectrum frames keep the same pace as movements.
 

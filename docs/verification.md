@@ -1,5 +1,28 @@
 # Verification snapshot
 
+## 5.6.0 (2027-01-02)
+
+Lyric lines glide, rain and snow are announced, the spectrum has the cover colour, and the panel has its own gamma tables. See the [design](superpowers/specs/2027-01-02-v5.6-glide-rain-colours-design.md).
+
+- App tests: **1,113 of 1,113 passed**.
+- Firmware host tests: **15 of 15 passed**, 43 firmware source and config tests passed. Firmware build: **SUCCESS**, RAM 109,036 bytes (33.3%), application flash 1,664,997 bytes (84.7%). 3 points of the flash are the price of compiling for speed.
+- At rest, the 171 pictures of 5.5.1 differ only in the colour of the bars.
+- A separate review with 30,000 random states under ASan and UBSan found no memory error. Its two small findings are fixed. A third stays: the line that leaves at the top can vanish instead of fading if a packet arrives in the first 0.1 s.
+- Open-Meteo answered the app's request for four cities in the expected form. None had rain coming, so the announcement was seen only with test data.
+
+**On the board** (2027-01-02), app and firmware 5.6.0 over USB:
+
+- The panel gave the same ID in 50 of 50 readings. The user compared four variants of the colours and finds the chosen one better.
+- Automatic brightness in a dark room: 40%, before 29%.
+- The first version of the gliding lines stuttered: about 50 ms per frame, about 13 frames per second. Now about 37 ms at most and 11 to 21 ms while words are sung, before about 20 ms. Lowest free memory after the first minutes 106 KB, no CRC errors.
+
+**PENDING on the board**
+
+- [ ] The gliding lines look smooth to the user.
+- [ ] The same in the other two looks, and with a Japanese song.
+- [ ] Real rain or snow: the text on Home and on the clock, and the banner over the lyrics.
+- [ ] Which cover tone looks best with the corrected colours.
+
 ## 5.5.1 (2027-01-01)
 
 The colour flows through a word instead of changing it at once. The user had tried 5.5.0 on the board: the highlight was right, but the words jumped.
