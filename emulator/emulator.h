@@ -309,6 +309,7 @@ class Emulator : public Board {
     packet.sender = "Example PC";
     packet.locked = scene_ == Scene::Locked;
     packet.weather = sceneWeather();
+    if (scene_ == Scene::Locked) packet.weather.rainMinutes = 25;  // The clock of the locked PC announces rain.
     Telemetry &stats = packet.stats;
     stats.cpu = reading(Slider::Cpu);
     stats.cpuTemp = 38 + stats.cpu * 0.35f;

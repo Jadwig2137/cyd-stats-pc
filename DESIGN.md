@@ -1,4 +1,4 @@
-# Display design (v5.4)
+# Display design (v5.6)
 
 The display has three looks. They show the same pages, data and settings, and differ in everything visual. The code in `src/look_*.h` holds the exact coordinates; this document holds the rules behind them.
 
@@ -60,7 +60,9 @@ Lowest contrasts, calculated from the RGB565 values:
 | Levels: white on the red fill | 4.87:1 |
 | Levels: green plugin text on paper | 5.40:1 |
 
-**Cover colour.** The Windows app picks `media.accent` from the cover and lightens it until it reaches 4.5:1 on the surfaces in `CoverColor.cs`. Big type and Gauges use it for progress and the current line. Levels uses it as the background of Media with ink text on top. Without it each look uses its own yellow or apricot.
+**Cover colour.** The Windows app picks `media.accent` from the cover and lightens it until it reaches 4.5:1 on the surfaces in `CoverColor.cs`. Big type and Gauges use it for progress, the current line and the spectrum. Levels uses it as the background of Media with ink text on top, and the spectrum is a dark shade of it, the colour of waiting words. Without it each look uses its own yellow or apricot.
+
+**The panel.** `tft.init()` loads gamma tables for an ILI9341. The board used here has another controller, which misreads them and showed medium tones too bright until 5.6. `correctGamma()` in `src/main.ino` asks the panel for its ID (command `0x04`). An ILI9341 answers 0 and is left alone. Any other panel gets its own tables back: gamma curve 2, a pause of 120 ms, then curve 1.
 
 ## Fonts and icons
 
@@ -124,7 +126,8 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 | New readings on Home | Numbers, bars, rings and columns glide to the new value | 0.7 s |
 | Home or a plugin page opens | Bars and rings fill up. The numbers are right from the start. | 0.7 s |
 | Tab, settings section, toggle | The mark slides over | 0.26 s |
-| Next lyric line, or a picture that arrives late | All three lines rise into place, a picture together with its romaji | 0.38 s |
+| Next lyric line | The lines move up like one sheet, see [below](#from-line-to-line) | 0.45 s |
+| Lyrics after a seek or a break, or a picture that arrives late | All three lines rise into place, a picture together with its romaji | 0.38 s |
 | A word of the current line is sung | The lit colour flows through it from left to right. The highlight itself is a reading: with **Animations** off or **Reduced motion** it stays, and words change at once. | until the next word, at most 0.7 s |
 | New track | Title and artist rise, the cover fades in, the cover colour blends over, the progress bar runs back | 0.35 to 0.5 s |
 | Alert | The banner slides in and out | 0.26 s |
@@ -138,6 +141,16 @@ Every movement starts fast and slows down. A page never slides, because sending 
 `src/motion.h` adds temporary offsets to `UiState` after `updateUi()` has collected it. All offsets are zero at rest, so a finished movement leaves exactly the picture that a screen without movement shows. Positions depend on the time and not on the number of frames. Frames are at least 33 ms apart and leave a third of the time to the rest of the program.
 
 **Animations** off stops all of this except the blinking, which is a warning. **Reduced motion** also stops the blinking and hides the spectrum.
+
+### From line to line
+
+When the song moves on by one line, the next line travels to the middle and grows to the large font. The current one travels up and shrinks, the one above it leaves, and a new one comes in from below.
+
+- Words keep lighting up on the way.
+- A moving line is drawn from both fonts, stretched to the same size. The small one fades into the large one in the first half of the way, so neither end jumps.
+- If the large line has two rows, its first row is the beginning of the small one. The second row fades in below it.
+- A Japanese line grows as a picture, and its romaji fades in.
+- `LineGlide` in `src/ui_state.h` holds the rules, each look only its places and colours. `Motion` decides when: the new current line has to be the old next one.
 
 ## Drawing without flicker
 

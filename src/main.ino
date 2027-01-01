@@ -371,6 +371,8 @@ bool applyTelemetry(JsonDocument &doc, const String &senderLabel, bool fromUsb) 
   JsonObject incomingWeather = doc["weather"].as<JsonObject>(); weather.available = !incomingWeather.isNull() && !incomingWeather["temperature"].isNull();
   weather.temperature = jsonFloat(incomingWeather["temperature"]); weather.apparentTemperature = jsonFloat(incomingWeather["apparent_temperature"]); weather.windKmh = jsonFloat(incomingWeather["wind_kmh"]);
   weather.weatherCode = incomingWeather["weather_code"] | -1; weather.description = incomingWeather["description"] | ""; weather.units = incomingWeather["units"] | "celsius"; weather.location = incomingWeather["location"] | ""; weather.isDay = incomingWeather["is_day"] | true;
+  JsonVariantConst precipitation = incomingWeather["precipitation"];  // Absent from apps before 5.6 and while nothing is coming.
+  weather.announce(precipitation["minutes"].is<int>() ? precipitation["minutes"].as<int>() : -1, precipitation["kind"] | "");
   JsonVariantConst incomingLyrics = incomingMedia["lyrics"];
   display.receive(packet, incomingLyrics.is<JsonArrayConst>(), [&](LyricsWindow &lyrics) { addLyrics(incomingLyrics, lyrics); });
   return true;

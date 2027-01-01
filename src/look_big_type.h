@@ -42,7 +42,8 @@ class BigTypeLook {
   }
 
   static void banner(Canvas &c, const PluginAlert &alert, int y) {
-    const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kGreen : alert.level == PluginAlertLevel::Slow ? kYellow : kWhite;
+    const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kGreen : alert.level == PluginAlertLevel::Slow ? kYellow
+                        : alert.level == PluginAlertLevel::NeedsYou ? kWhite : kGrey;
     c.rect(0, y, 320, 36, fill);
     c.icon(alertIcon(alert.level), 12, y + 8, 20, kBlack);
     c.text(40, alert.detail[0] ? y + 3 : y + 10, 272, kBarlow17, kBlack, alert.title);
@@ -62,7 +63,8 @@ class BigTypeLook {
     snprintf(text, sizeof(text), "%s, %s", s.weekday, s.date);
     c.text(24, 152, 272, kBarlow22, kWhite, text);
     if (s.weather) {
-      snprintf(text, sizeof(text), "%s  %s", (const char *)weatherTemperature(s, true), s.weatherText);
+      const Text rain = rainText(s.snow, s.rainMinutes);
+      snprintf(text, sizeof(text), "%s  %s", (const char *)weatherTemperature(s, true), s.rainMinutes < 0 ? s.weatherText : rain.value);
       c.icon(weatherIcon(s), 24, 180, 20, kGrey);
       c.text(50, 181, 246, kBarlow17, kGrey, text);
     }
@@ -92,9 +94,12 @@ class BigTypeLook {
     int x = 60;
     if (s.weather) {
       char text[64];
-      snprintf(text, sizeof(text), "%s %s", (const char *)weatherTemperature(s, true), s.weatherText);
+      const Text rain = rainText(s.snow, s.rainMinutes);
+      snprintf(text, sizeof(text), "%s %s", (const char *)weatherTemperature(s, true), s.rainMinutes < 0 ? s.weatherText : rain.value);
       int width = Canvas::textWidth(kBarlow13, text);
-      if (width > 112) width = 112;
+      // An announcement is never cut.
+      const int room = s.rainMinutes < 0 ? 112 : 120;
+      if (width > room) width = room;
       c.text(x, 10, width, kBarlow13, kGrey, text);
       x += width + 14;
     }

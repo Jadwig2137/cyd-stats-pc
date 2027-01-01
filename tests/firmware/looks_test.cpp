@@ -194,6 +194,19 @@ static void criticalOf(UiState &s, Layout layout, bool dark) {
   s.blinkDark = dark;
 }
 
+static void rainOf(UiState &s, int minutes, bool snow = false) {
+  s.rainMinutes = minutes;
+  s.snow = snow;
+}
+static void frost(UiState &s) {
+  s.temperature = -12.3f;
+  s.fahrenheit = true;
+  s.title = longTitle;
+  s.usb = false;  // "Wi-Fi" is the longest link text.
+}
+static const PluginAlert rainAlert = alertOf(PluginAlertLevel::Rain, "Rain in 15 min", "");
+static const PluginAlert snowAlert = alertOf(PluginAlertLevel::Snow, "Snow in 5 min", "");
+
 struct Shot { const char *name; std::function<void(UiState &)> change; };
 static const std::vector<Shot> shots = {
   {"home", [](UiState &) {}},
@@ -253,6 +266,23 @@ static const std::vector<Shot> shots = {
   {"clock_no_weather", [](UiState &s) { clockOf(s); s.weather = false; }},
   {"clock_midnight", [](UiState &s) { clockOf(s, "00:00", 0, "Friday", "1 January"); }},
   {"clock_last_second", [](UiState &s) { clockOf(s, "23:59", 59, "Thursday", "31 December"); s.screen = Screen::Plugins; }},
+  {"rain_home", [](UiState &s) { rainOf(s, 25); }},
+  {"rain_home_soon", [](UiState &s) { rainOf(s, 0); }},
+  {"rain_home_long", [](UiState &s) { rainOf(s, 60, true); frost(s); }},
+  {"rain_home_warning", [](UiState &s) { rainOf(s, 55); frost(s); s.gpu = 97; s.gpuTemp = 88; s.gpuHot = true; s.memory = 93; s.memoryAlert = true; }},
+  {"rain_home_performance", [](UiState &s) { rainOf(s, 25); s.layout = Layout::Performance; }},
+  {"rain_home_performance_long", [](UiState &s) { rainOf(s, 60, true); frost(s); s.layout = Layout::Performance; s.cpuAlert = true; s.cpu = 99; }},
+  {"rain_home_media", [](UiState &s) { rainOf(s, 25); s.layout = Layout::Media; }},
+  {"rain_clock", [](UiState &s) { rainOf(s, 25); clockOf(s); }},
+  {"rain_clock_long", [](UiState &s) { rainOf(s, 60, true); frost(s); clockOf(s, "07:05", 12, "Wednesday", "30 September"); }},
+  {"rain_clock_soon", [](UiState &s) { rainOf(s, 0); s.temperature = 21.4f; clockOf(s, "00:00", 0, "Friday", "1 January"); }},
+  {"rain_clock_needs_you", [](UiState &s) { rainOf(s, 25); clockOf(s); s.banner = &needsYou; }},
+  {"rain_banner_home", [](UiState &s) { rainOf(s, 15); s.banner = &rainAlert; }},
+  {"rain_banner_performance", [](UiState &s) { rainOf(s, 15); s.layout = Layout::Performance; s.banner = &rainAlert; }},
+  {"rain_banner_media_layout", [](UiState &s) { rainOf(s, 5, true); s.layout = Layout::Media; s.banner = &snowAlert; }},
+  {"rain_banner_lyrics", [](UiState &s) { rainOf(s, 15); s.screen = Screen::Media; s.lyricsView = true; s.banner = &rainAlert; }},
+  {"rain_banner_media", [](UiState &s) { rainOf(s, 5, true); s.screen = Screen::Media; s.banner = &snowAlert; }},
+  {"rain_banner_settings", [](UiState &s) { addSettings(s, 0); s.banner = &rainAlert; }},
 };
 static const Look looks[] = {Look::BigType, Look::Gauges, Look::Levels};
 static const char *lookNames[] = {"big_type", "gauges", "levels"};
@@ -356,6 +386,25 @@ static bool shows(const Panel &panel, const char *text, const Font &font, int ri
   }
   return true;
 }
+
+// The rows and the colours of the pixels that differ.
+struct Difference {
+  int top = 240, bottom = -1, count = 0;
+  std::vector<uint16_t> first;  // Their colours in the first picture.
+};
+static Difference difference(const Panel &a, const Panel &b) {
+  Difference d;
+  for (int i = 0; i < 320 * 240; i++) {
+    if (a[i] == b[i]) continue;
+    const int y = i / 320;
+    if (y < d.top) d.top = y;
+    if (y > d.bottom) d.bottom = y;
+    d.count++;
+    d.first.push_back(a[i]);
+  }
+  return d;
+}
+static bool has(const Difference &d, uint16_t color) { return std::find(d.first.begin(), d.first.end(), color) != d.first.end(); }
 
 // A mix can be longer than 100 minutes.
 static void checkLongTime() {
@@ -481,6 +530,54 @@ static void checkClock() {
     UiState s = live(Look::Levels);
     clockOf(s, time.first);
     CHECK(level(whole(s), 2, rgb(0x6EA8FF)) == time.second.first && level(whole(s), 162, rgb(0xFF9F55)) == time.second.second);
+  }
+}
+
+// Rain that starts soon changes nothing but its own places, and stands there uncut.
+static void checkRain() {
+  for (Look look : looks) for (bool locked : {false, true}) {
+    UiState s = live(look);
+    if (locked) clockOf(s);
+    UiState none = s;
+    none.snow = true;
+    CHECK(whole(none) == whole(s));
+    UiState soon = s, snow = s, other = s;
+    rainOf(soon, 25);
+    rainOf(snow, 25, true);
+    rainOf(other, 30);
+    CHECK(whole(soon) != whole(s) && whole(snow) != whole(soon) && whole(other) != whole(soon));
+    soon.weather = false;  // Without weather there is nothing to announce.
+    s.weather = false;
+    CHECK(whole(soon) == whole(s));
+  }
+  // The longest ones, in the places that are narrow.
+  for (const char *text : {"Rain in 60 min", "Snow in 60 min"}) {
+    const uint16_t black = 0;
+    for (float temperature : {-12.3f, 104.5f}) {
+      UiState s = live(Look::BigType);
+      frost(s);
+      s.temperature = temperature;
+      rainOf(s, 60, text[0] == 'S');
+      const std::string strip = std::string((const char *)weatherTemperature(s, true)) + " " + text;
+      CHECK(shows(whole(s), strip.c_str(), kBarlow13, 60 + Canvas::textWidth(kBarlow13, strip.c_str()), 10, rgb(0xA3A3A3), black));
+      CHECK(60 + Canvas::textWidth(kBarlow13, strip.c_str()) + 14 <= 250 - 60);  // The title keeps some room.
+      clockOf(s);
+      const std::string line = std::string((const char *)weatherTemperature(s, true)) + "  " + text;
+      CHECK(shows(whole(s), line.c_str(), kBarlow17, 50 + Canvas::textWidth(kBarlow17, line.c_str()), 181, rgb(0xA3A3A3), black));
+    }
+  }
+  for (const char *text : {"60 min", "soon"}) CHECK(Canvas::textWidth(kArchivo13, text) <= 53);
+  // The banner is calm: no red, and its text can be read.
+  for (Look look : looks) for (const PluginAlert *alert : {&rainAlert, &snowAlert}) {
+    UiState s = live(look), bare = s;
+    s.banner = alert;
+    const Difference d = difference(whole(s), whole(bare));
+    CHECK(d.count > 320 * 20);
+    const Panel panel = whole(s);
+    for (int y = 206; y < 236; y++) for (int x = 60; x < 300; x++) {
+      const uint16_t p = panel[y * 320 + x];
+      CHECK(p != rgb(0xFF5A40) && p != rgb(0xFF8F7F) && p != rgb(0xD9230F));
+    }
   }
 }
 
@@ -805,25 +902,6 @@ static UiState singing(Look look, const char *line, size_t sung, size_t word = 0
   s.wordPart = part;
   return s;
 }
-
-// The rows and the colours of the pixels that differ.
-struct Difference {
-  int top = 240, bottom = -1, count = 0;
-  std::vector<uint16_t> first;  // Their colours in the first picture.
-};
-static Difference difference(const Panel &a, const Panel &b) {
-  Difference d;
-  for (int i = 0; i < 320 * 240; i++) {
-    if (a[i] == b[i]) continue;
-    const int y = i / 320;
-    if (y < d.top) d.top = y;
-    if (y > d.bottom) d.bottom = y;
-    d.count++;
-    d.first.push_back(a[i]);
-  }
-  return d;
-}
-static bool has(const Difference &d, uint16_t color) { return std::find(d.first.begin(), d.first.end(), color) != d.first.end(); }
 
 static uint16_t waitingColor(Look look, uint16_t accent) {
   return look == Look::BigType ? rgb(0xFFFFFF) : look == Look::Gauges ? rgb(0xFBF3DF) : LevelsLook::waiting(accent);
@@ -1240,6 +1318,7 @@ int main(int count, char **arguments) {
   checkNoBars();
   checkLongTime();
   checkClock();
+  checkRain();
   checkSpectrumTop();
   checkDotsAboveBars();
   checkScriptRows();

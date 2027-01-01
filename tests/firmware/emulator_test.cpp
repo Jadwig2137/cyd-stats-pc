@@ -118,7 +118,10 @@ static void scenesShowWhatTheyPromise() {
       CHECK(ui.lockClock && !strcmp(ui.weekday, "Monday") && !strcmp(ui.date, "28 December") && ui.second <= 2);
       CHECK(ui.screen == Screen::Home && ui.link == Link::Live && !ui.banner && !ui.title[0]);
       CHECK(ui.weather && ui.temperature == 21.4f && !strcmp(ui.weatherText, "Partly cloudy"));
+      CHECK(ui.rainMinutes == 25 && !ui.snow);
     }
+    // Rain is announced on the locked PC only, and too far off for a banner.
+    for (Scene scene : scenes) if (scene != Scene::Locked) CHECK(after(scene).ui().rainMinutes == -1);
   }
 
   // The readings move, but never far.

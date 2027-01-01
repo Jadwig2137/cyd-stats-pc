@@ -39,7 +39,8 @@ class GaugesLook {
   }
 
   static void banner(Canvas &c, const PluginAlert &alert, int y) {
-    const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kMint : alert.level == PluginAlertLevel::Slow ? kApricot : kCoral;
+    const uint16_t fill = alert.level == PluginAlertLevel::Finished ? kMint : alert.level == PluginAlertLevel::Slow ? kApricot
+                        : alert.level == PluginAlertLevel::NeedsYou ? kCoral : kMuted;
     c.roundRect(4, y, 312, 35, 14, fill);
     c.icon(alertIcon(alert.level), 14, y + 7, 20, kGround);
     c.text(42, alert.detail[0] ? y + 3 : y + 10, 264, kRubik15, kGround, alert.title);
@@ -56,6 +57,8 @@ class GaugesLook {
       const int width = Canvas::textWidth(kRubik17, degrees), x = 160 - (width + 26) / 2;
       c.icon(weatherIcon(s), x, cy - 66, 20, kApricot);
       c.text(x + 26, cy - 65, width, kRubik17, kCream, degrees);
+      // Between the temperature and the time.
+      if (s.rainMinutes >= 0) c.text(80, cy - 42, 160, kRubik13, kApricot, rainText(s.snow, s.rainMinutes), Align::Center);
     }
     const Text hour = hourText(s), minute = minuteText(s);
     const int baseline = cy + 20, gap = 14, width = Canvas::textWidth(kRubik58, hour);
@@ -72,8 +75,12 @@ class GaugesLook {
     c.text(12, 7, 60, kRubik17, kCream, s.clock);
     if (s.weather) {
       const Text degrees = weatherTemperature(s, true);
-      c.icon(weatherIcon(s), 112, 6, 20, kMuted);
-      c.text(136, 9, 70, kRubik13, kMuted, degrees);
+      // An announcement moves the weather to the left to make room.
+      const bool rain = s.rainMinutes >= 0;
+      const int x = rain ? 72 : 112;
+      c.icon(weatherIcon(s), x, 6, 20, rain ? kApricot : kMuted);
+      c.text(x + 24, 9, 70, kRubik13, kMuted, degrees);
+      if (rain) c.text(162, 9, 100, kRubik13, kApricot, rainText(s.snow, s.rainMinutes));
     }
     c.text(230, 9, 78, kRubik13, s.link == Link::Live ? kMint : kCoral, s.linkText(), Align::Right);
   }

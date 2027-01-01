@@ -64,6 +64,7 @@ class LevelsLook {
     const int width = Canvas::textWidth(kArchivo22, degrees), x = width > 64 ? 312 - width : 248;
     c.icon(weatherIcon(s), x - 32, kClockBanner + 18, 28, kInk);
     c.text(x, kClockBanner + 20, width, kArchivo22, kInk, degrees);
+    if (s.rainMinutes >= 0) c.text(172, kClockBanner + 47, 140, kArchivo13, kInk, rainText(s.snow, s.rainMinutes), Align::Right);
   }
 
   static void tank(Canvas &c, int x, const char *name, const char *digits, int full, uint16_t fill, uint16_t track) {
@@ -75,7 +76,8 @@ class LevelsLook {
   }
 
   static void banner(Canvas &c, const PluginAlert &alert, int y, int left, int hidden) {
-    const uint16_t mark = alert.level == PluginAlertLevel::Finished ? rgb(0x5ED6AC) : alert.level == PluginAlertLevel::Slow ? kOrange : kYellow;
+    const uint16_t mark = alert.level == PluginAlertLevel::Finished ? rgb(0x5ED6AC) : alert.level == PluginAlertLevel::Slow ? kOrange
+                        : alert.level == PluginAlertLevel::NeedsYou ? kYellow : kBlue;
     const int height = 240 - y, middle = y + height / 2 + hidden;
     const bool tall = height > 60;
     const int x = left + 52, width = 312 - x;
@@ -167,7 +169,15 @@ class LevelsLook {
     snprintf(disk, sizeof(disk), "Disk %s", (const char *)rate(isnan(s.read) || isnan(s.write) ? NAN : s.read + s.write));
     c.text(192, 219, 66, kArchivo13, kGrey, disk);
     c.rect(260, 180, 1, 52, kLine);
-    if (s.weather) {
+    if (s.weather && s.rainMinutes >= 0) {
+      // The tile is narrow: the icon says what is coming, the text when.
+      char when[12];
+      if (s.rainMinutes) snprintf(when, sizeof(when), "%d min", s.rainMinutes);
+      else strcpy(when, "soon");
+      c.text(266, 179, 53, kArchivo15, kInk, weatherTemperature(s, false));
+      c.icon(weatherIcon(s), 278, 199, 20, kInk);
+      c.text(262, 220, 56, kArchivo13, kInk, when, Align::Center);
+    } else if (s.weather) {
       c.text(266, 179, 53, kArchivo15, kInk, weatherTemperature(s, false));
       c.icon(weatherIcon(s), 274, 201, 28, kInk);
     } else {

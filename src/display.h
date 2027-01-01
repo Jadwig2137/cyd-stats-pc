@@ -26,7 +26,7 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.5.1";
+static const char *const FIRMWARE_VERSION = "5.6.0";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // After the last tap while the PC is locked.
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // Lyrics that take longer still replace the cover when they arrive.
@@ -70,6 +70,16 @@ struct Weather {
   std::string description, units, location;
   int weatherCode = -1;
   bool available = false, isDay = true;
+  int rainMinutes = -1;  // Until rain or snow starts, -1 = nothing is announced.
+  bool snow = false;
+
+  // The member "precipitation" of the PC. Anything else than it describes announces nothing.
+  void announce(int minutes, const char *kind) {
+    snow = !strcmp(kind, "snow");
+    const bool valid = (snow || !strcmp(kind, "rain")) && minutes >= 0 && minutes <= 60 && minutes % 5 == 0;
+    rainMinutes = valid ? minutes : -1;
+    snow = valid && snow;
+  }
 };
 
 // One checked message from the PC. media.playing and media.receivedAt are set by receive().
@@ -163,7 +173,11 @@ class Display {
     if (pcLocked && !(ui.lockClock && action.kind == TouchKind::Banner)) { clockAway = true; clockAwayAt = millis(); }
     switch (action.kind) {
       case TouchKind::Page: musicFollow.tabTapped(); setPage(action.index); break;
-      case TouchKind::Banner: alertBanner.tap(); redrawNow(); break;
+      case TouchKind::Banner:
+        if (ui.banner == &rainAlert) rainUp = false;
+        else alertBanner.tap();
+        redrawNow();
+        break;
       case TouchKind::Previous: motion.press(0, millis()); redrawNow(); board.mediaCommand("previous"); break;
       case TouchKind::PlayPause: motion.press(1, millis()); redrawNow(); board.mediaCommand("play_pause"); break;
       case TouchKind::Next: motion.press(2, millis()); redrawNow(); board.mediaCommand("next"); break;
@@ -179,6 +193,7 @@ class Display {
     const uint32_t now = millis();
     if (clockAway && now - clockAwayAt >= CLOCK_BACK_AFTER_MS) clockAway = false;
     bool shouldSleep = sleepDue() || autoBacklightExpired(); if (!backlightOff && shouldSleep) setBacklight(false); else if (backlightOff && !shouldSleep && !stale()) setBacklight(true);
+    updateRainBanner();
     // The clock, the track position, the age of old data and the Wi-Fi state all change by the second.
     // The clock of a locked PC has a tick of its own below.
     if (now - lastTick >= 1000) { lastTick = now; if (!ui.lockClock) scheduler.request(); }
@@ -302,6 +317,9 @@ class Display {
   }
 
  private:
+  static constexpr uint32_t kRainBannerMs = 10000, kRainAgainMs = 3600000;
+  static constexpr int kRainBannerMinutes = 15;
+
   // Half a blink. Not faster: three flashes a second are the limit for photosensitive epilepsy.
   static constexpr uint32_t kBlinkMs = 250;
 
@@ -365,6 +383,25 @@ class Display {
   bool pageHasBanner() { return ui.lockClock || currentPage != 1; }
   bool lyricsViewOpen() { return currentPage == 2 && lyricsView; }  // Perhaps under the clock.
   bool lyricsViewActive() { return lyricsViewOpen() && !clockShown(); }
+
+  // Shows the banner once when rain or snow is close, and at most once an hour. It waits while
+  // there is no place for it: in the dark, under the clock, on the plugins page and behind an alert.
+  void updateRainBanner() {
+    const uint32_t now = millis();
+    if (rainShown && now - rainShownAt >= kRainAgainMs) rainShown = false;
+    const bool alert = alertBanner.active(plugins.snapshot().alert);
+    // An alert takes its place, and it does not come back after that.
+    if (rainUp && (now - rainShownAt >= kRainBannerMs || stale() || alert)) { rainUp = false; scheduler.request(); }
+    if (rainShown || alert || backlightOff || stale() || currentPage == 1 || !weather.available ||
+        weather.rainMinutes < 0 || weather.rainMinutes > kRainBannerMinutes || clockShown()) return;
+    rainUp = rainShown = true;
+    rainShownAt = now;
+    rainAlert = PluginAlert();
+    rainAlert.present = true;
+    rainAlert.level = weather.snow ? PluginAlertLevel::Snow : PluginAlertLevel::Rain;
+    strlcpy(rainAlert.title, rainText(weather.snow, weather.rainMinutes), sizeof(rainAlert.title));
+    scheduler.request();
+  }
 
   bool artworkReady() { return coverReady && media.artworkId.length() && media.artworkId == coverId; }
 
@@ -487,6 +524,7 @@ class Display {
 
     ui.weather = weather.available; ui.day = weather.isDay; ui.fahrenheit = weather.units == "fahrenheit";
     ui.temperature = weather.temperature; ui.weatherCode = weather.weatherCode; ui.weatherText = weather.description.c_str();
+    if (isLive && weather.available) { ui.rainMinutes = weather.rainMinutes; ui.snow = weather.snow; }
 
     ui.title = media.title.c_str(); ui.artist = media.artist.c_str(); ui.album = media.album.c_str(); ui.source = media.source.c_str();
     ui.playing = media.playing; ui.paused = media.state == "paused";
@@ -525,6 +563,8 @@ class Display {
     ui.page = snapshot.page.present ? &snapshot.page : nullptr;
     ui.pluginMessage = pluginEmptyMessage(plugins.view());
     ui.banner = alertBanner.draw(snapshot.alert, pageHasBanner()) ? &snapshot.alert : nullptr;
+    // The clock has the text already.
+    if (!ui.banner && rainUp && !ui.lockClock && currentPage != 1) ui.banner = &rainAlert;
 
     ui.section = settingsSection;
     if (currentPage == 3) fillSettings(texts);
@@ -624,6 +664,9 @@ class Display {
   LyricPictures lyricPictures;
   SpectrumBars spectrum;
   MusicFollow musicFollow;
+  PluginAlert rainAlert{};     // The banner about rain or snow,
+  uint32_t rainShownAt = 0;    // which came at this moment.
+  bool rainUp = false, rainShown = false;  // rainShown: less than an hour ago.
   bool pcLocked = false;       // Said by the last message.
   bool clockAway = false;      // A tap keeps the clock away, and
   uint32_t clockAwayAt = 0;    // this was the last one.

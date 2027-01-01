@@ -246,9 +246,19 @@ While the display has no plugin content for the current connection, its replies 
 
 `trend_seconds` in the display settings is left over from the removed Trends page. The firmware still accepts, saves, and reports it so that older apps keep working. It changes nothing on the screen.
 
+### Field added in 5.6.0
+
+It is optional. The protocol version is still 2.
+
+| Field | Value |
+| --- | --- |
+| `weather.precipitation` | `{"minutes": 25, "kind": "rain"}`: rain or snow (`"snow"`) starts in that many minutes, a multiple of 5 from 0 to 60. 0 means less than 5 minutes. Missing: nothing starts within an hour, or it already falls. The firmware ignores damaged values and keeps the rest of the message. |
+
 ### Capabilities and compatibility
 
 Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
+
+Firmware 5.6.0 announces rain and snow, with no new capability. Older firmware ignores the field, and an older app does not send it.
 
 Firmware 5.5.0 adds lyrics word by word, with no new capability. Older firmware ignores the word times, and an older app does not send them. In both cases the current line has one colour.
 

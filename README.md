@@ -6,6 +6,13 @@ CYD Stats turns an ESP32-2432S028 Cheap Yellow Display into a 320×240 Windows P
 
 ## What changed in v5
 
+New in 5.6:
+
+- **Lyrics glide from line to line.** The next line grows on its way to the middle instead of appearing there.
+- **Rain and snow in time.** With weather on, the display says [when it starts to rain or snow](#rain-and-snow) within the next hour.
+- **Spectrum in the cover colour.** The bars match the album cover, like the progress bar.
+- **Better colours.** On boards whose panel showed medium tones too bright, all colours are now closer to a monitor.
+
 New in 5.5:
 
 - **Lyrics word by word.** The current line fills with colour as it is sung, for songs whose [word times](#word-by-word) LRCLIB knows.
@@ -80,12 +87,14 @@ The script runs the tests, publishes the dashboard and optional CPU service, the
 
 V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, the startup entry `CYD Stats v3` and the CPU service keep their names on purpose, so settings, tokens, startup and an installed service carry over without migration.
 
-The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, Japanese script needs 5.3.0, the clock while locked needs 5.4.0, and lyrics word by word need 5.5.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
+The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, Japanese script needs 5.3.0, the clock while locked needs 5.4.0, lyrics word by word need 5.5.0, and everything new in 5.6 needs 5.6.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
 
 5.5.1 only makes the colour flow through the words instead of changing them at once. 5.4.1 and 5.4.2 change only the [dots in a break](#lyrics), and 5.4.3 only makes a critical GPU temperature or RAM use blink on Home. Each needs its firmware.
 
 | App | Firmware | Result |
 | --- | --- | --- |
+| 5.6.0 | 5.5.0 | Works like 5.5.1. Rain is not announced. |
+| 5.5.0 | 5.6.0 | Lines glide, and the spectrum and colours are the new ones. Rain is not announced. |
 | 5.5.0 | 5.4.0 | Lyrics are kept on the PC and more breaks are found. Lines are not coloured word by word. |
 | 5.4.0 | 5.5.0 | Works like 5.4.0. |
 | 5.4.0 | 5.3.0 | Works like 5.3.0. There is no clock. |
@@ -206,13 +215,19 @@ Other sounds on the same output also move the bars. The analysis is local: the a
 
 ### Cover colour
 
-The app picks the dominant saturated colour of the cover and lightens it until it is readable. Big type and Gauges use it for the progress and the current lyric line, on Media and in the **Media** layout of Home. Levels uses it as the background. With a colourless cover each look uses its own colour.
+The app picks the dominant saturated colour of the cover and lightens it until it is readable. Big type and Gauges use it for the progress, the current lyric line and the spectrum, on Media and in the **Media** layout of Home. Levels uses it as the background. With a colourless cover each look uses its own colour.
 
 ### Cover quality
 
 The app shrinks a cover to the 112×112 pixels of the display and mixes its 65,536 colours finely, so soft gradients stay soft. It sends the result uncompressed, over USB and Wi-Fi. Firmware before 5.1.0 gets a JPEG instead.
 
-The display shows medium tones too bright. **Sources → Cover tone on the display** corrects this for covers: `natural` changes nothing, `deep` is the default and `deepest` is the strongest. Choose **Save settings** to see the change.
+Some displays show medium tones too bright. Firmware 5.6 corrects that for the whole screen, so covers that now look too dark need a weaker cover tone. **Sources → Cover tone on the display** corrects this for covers: `natural` changes nothing, `deep` is the default and `deepest` is the strongest. Choose **Save settings** to see the change.
+
+## Rain and snow
+
+With **Sources → Weather** on, the display says when rain or snow starts within the next hour, for example `Rain in 25 min`. The text stands next to the weather, on Home and on the clock of a locked PC. From 15 minutes before the start, a banner also appears once for 10 seconds, over the lyrics too. Tap it to hide it. It never wakes a dark display.
+
+The forecast comes from Open-Meteo in steps of 15 minutes, so the minutes are rounded to 5. In Central Europe and North America the steps are real, elsewhere Open-Meteo derives them from hourly values. Nothing is announced while it already rains. It needs the 5.6.0 app and firmware.
 
 ## Clock while locked
 

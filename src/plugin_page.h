@@ -7,7 +7,8 @@
 enum class PluginRowType : uint8_t { Text, Number, Progress, Pair, Chart, Divider };
 enum class PluginColor : uint8_t { Primary, Good, Warning, Danger, Muted };
 enum class PluginIcon : uint8_t { None, Cpu, Gpu, Memory, Agent, Check, Warning, Clock, Music };
-enum class PluginAlertLevel : uint8_t { NeedsYou, Slow, Finished };
+// Rain and Snow are the display's own banner. The parser knows only the first three.
+enum class PluginAlertLevel : uint8_t { NeedsYou, Slow, Finished, Rain, Snow };
 enum class PluginView : uint8_t { Waiting, NeedsApp, Empty, Page, Offline };
 
 struct PluginRow {

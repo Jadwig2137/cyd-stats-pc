@@ -52,6 +52,8 @@ struct UiState {
   float temperature = NAN;
   int weatherCode = -1;
   const char *weatherText = "";
+  int rainMinutes = -1;  // Until rain or snow starts, -1 = nothing is announced.
+  bool snow = false;
 
   const char *title = "", *artist = "", *album = "", *source = "";
   bool playing = false, paused = false;
@@ -186,6 +188,15 @@ inline Text weatherTemperature(const UiState &s, bool unit) {
   return out;
 }
 
+// "Rain in 25 min". 0 minutes stands for less than five.
+inline Text rainText(bool snow, int minutes) {
+  Text out;
+  const char *what = snow ? "Snow" : "Rain";
+  if (minutes > 0) snprintf(out.value, sizeof(out.value), "%s in %d min", what, minutes);
+  else snprintf(out.value, sizeof(out.value), "%s soon", what);
+  return out;
+}
+
 // 4.2 M, 310 K. Bytes per second, in units of 1024.
 inline Text rate(float value) {
   Text out;
@@ -221,6 +232,7 @@ inline Text timeText(float seconds) {
 }
 
 inline Icon weatherIcon(const UiState &s) {
+  if (s.rainMinutes >= 0) return s.snow ? Icon::Snow : Icon::Rain;
   const int code = s.weatherCode;
   if (code >= 95) return Icon::Storm;
   if ((code >= 71 && code <= 77) || code == 85 || code == 86) return Icon::Snow;
@@ -243,7 +255,13 @@ inline Icon pluginIcon(PluginIcon icon) {
   }
 }
 inline Icon alertIcon(PluginAlertLevel level) {
-  return level == PluginAlertLevel::Finished ? Icon::Check : level == PluginAlertLevel::Slow ? Icon::Clock : Icon::Warning;
+  switch (level) {
+    case PluginAlertLevel::Finished: return Icon::Check;
+    case PluginAlertLevel::Slow: return Icon::Clock;
+    case PluginAlertLevel::Rain: return Icon::Rain;
+    case PluginAlertLevel::Snow: return Icon::Snow;
+    default: return Icon::Warning;
+  }
 }
 
 // Plugin rows have fixed minimum heights. A page with few rows grows to fill the space.

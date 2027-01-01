@@ -2027,7 +2027,225 @@ static void criticalBlinks() {
   }
 }
 
+// Rain or snow that starts within the hour.
+static void forecast(Rig &r, int minutes, bool snow = false) {
+  r.packet.weather.available = true;
+  r.packet.weather.temperature = 21.4f;
+  r.packet.weather.weatherCode = 2;
+  r.packet.weather.rainMinutes = minutes;
+  r.packet.weather.snow = snow;
+  r.send();
+}
+static bool rainBanner(const Rig &r) {
+  return r.d.ui.banner && (r.d.ui.banner->level == PluginAlertLevel::Rain || r.d.ui.banner->level == PluginAlertLevel::Snow);
+}
+static const uint32_t kHour = 3600000;
+// Time goes by without a pass in between: the loop would take long to run through an hour.
+static void later(Rig &r, uint32_t ms) {
+  r.board.now += ms;
+  r.send();
+  r.run(100);
+}
+
+static void rainWords() {
+  CHECK(!strcmp(rainText(false, 0), "Rain soon") && !strcmp(rainText(true, 0), "Snow soon"));
+  CHECK(!strcmp(rainText(false, 5), "Rain in 5 min") && !strcmp(rainText(false, 60), "Rain in 60 min"));
+  CHECK(!strcmp(rainText(true, 25), "Snow in 25 min"));
+
+  Weather w;
+  CHECK(w.rainMinutes == -1 && !w.snow);
+  for (int minutes : {0, 5, 25, 60}) {
+    w.announce(minutes, "rain");
+    CHECK(w.rainMinutes == minutes && !w.snow);
+  }
+  w.announce(15, "snow");
+  CHECK(w.rainMinutes == 15 && w.snow);
+  for (int minutes : {-1, -5, 1, 7, 61, 65, 100000}) {
+    w.announce(minutes, "rain");
+    CHECK(w.rainMinutes == -1 && !w.snow);
+  }
+  for (const char *kind : {"", "hail", "Rain", "rain "}) {
+    w.announce(25, kind);
+    CHECK(w.rainMinutes == -1 && !w.snow);
+  }
+  // The plugins cannot send these levels.
+  Rig r;
+  CHECK(!r.plugin(alertBody(1, "rain", false)) && !r.plugin(alertBody(1, "snow", false)));
+}
+
+static void rainIsAnnounced() {
+  Rig r;
+  r.run(1500);
+  CHECK(r.d.ui.rainMinutes == -1 && !r.d.ui.banner);  // An old app sends none.
+  forecast(r, 25, true);
+  r.run(100);
+  CHECK(r.d.ui.rainMinutes == 25 && r.d.ui.snow && !r.d.ui.banner);
+  r.packet.weather.available = false;
+  r.send();
+  r.run(2000);
+  CHECK(r.d.ui.rainMinutes == -1 && !r.d.ui.banner);
+  forecast(r, 10);
+  r.run(100);
+  CHECK(r.d.ui.rainMinutes == 10 && rainBanner(r));
+  r.silentFor(5100);
+  CHECK(r.d.ui.link == Link::Offline && r.d.ui.rainMinutes == -1 && !r.d.ui.banner);
+}
+
+static void rainBannerOnce(uint32_t start) {
+  for (Look look : looks) {
+    Rig r(start);
+    r.setLook(look);
+    forecast(r, 20);
+    r.run(2000);
+    CHECK(!r.d.ui.banner);
+    forecast(r, 15);
+    const uint32_t shown = r.board.now;
+    r.run(1000);
+    CHECK(rainBanner(r) && r.d.ui.banner->level == PluginAlertLevel::Rain && r.d.ui.banner->present);
+    CHECK(!strcmp(r.d.ui.banner->title, "Rain in 15 min") && !r.d.ui.banner->detail[0] && r.d.ui.bannerLag == 0);
+    CHECK(r.board.panel == whole(r.d.ui));
+    forecast(r, 10);
+    r.run(100);
+    CHECK(rainBanner(r) && !strcmp(r.d.ui.banner->title, "Rain in 15 min") && r.d.ui.rainMinutes == 10);
+    until(r, shown, 9900);
+    CHECK(rainBanner(r));
+    until(r, shown, 10100);
+    // It slides out with its text.
+    CHECK(!r.d.ui.banner && r.d.ui.leavingBanner && !strcmp(r.d.ui.leavingBanner->title, "Rain in 15 min"));
+    r.run(600);
+    CHECK(!r.d.ui.leavingBanner && r.board.panel == whole(r.d.ui));
+
+    // A forecast that comes and goes does not bring it back within the hour.
+    for (int minutes : {-1, 10, -1, 20, 15, 0}) {
+      forecast(r, minutes);
+      r.run(1500);
+      CHECK(!r.d.ui.banner);
+    }
+    later(r, kHour - 30000 - (r.board.now - shown));
+    CHECK(!r.d.ui.banner);
+    later(r, 31000);
+    CHECK(rainBanner(r) && !strcmp(r.d.ui.banner->title, "Rain soon"));
+  }
+  Rig r(start);
+  forecast(r, 5, true);
+  r.run(100);
+  CHECK(rainBanner(r) && r.d.ui.banner->level == PluginAlertLevel::Snow && !strcmp(r.d.ui.banner->title, "Snow in 5 min"));
+  CHECK(alertIcon(PluginAlertLevel::Snow) == Icon::Snow && alertIcon(PluginAlertLevel::Rain) == Icon::Rain);
+}
+
+static void rainBannerTapped() {
+  for (Look look : looks) for (bool lyricsView : {false, true}) {
+    Rig r;
+    r.setLook(look);
+    r.d.setLyricsView(lyricsView);
+    r.playMusic();
+    r.run(1500);
+    CHECK(r.d.currentPage == 2);
+    forecast(r, 10);
+    r.run(600);
+    CHECK(rainBanner(r));
+    const int saves = r.board.viewSaves;
+    r.tap(200, 222);
+    CHECK(!r.d.ui.banner && r.touchPaints == 1 && r.d.currentPage == 2 && r.d.lyricsView == lyricsView);
+    CHECK(r.board.command.empty() && r.board.viewSaves == saves);
+    r.run(12000);
+    CHECK(!r.d.ui.banner);
+  }
+}
+
+static void rainBannerAndAlerts() {
+  {  // An alert is there first. The rain waits until it is gone.
+    Rig r;
+    r.run(100);
+    CHECK(r.plugin(alertBody(1, "needs_you", false)));
+    forecast(r, 15);
+    r.run(20000);
+    CHECK(r.d.ui.banner && !rainBanner(r));
+    r.tap(200, 222);
+    r.run(600);
+    CHECK(rainBanner(r) && !r.d.alertBanner.active(r.d.plugins.snapshot().alert));
+    r.tap(200, 222);
+    r.run(600);
+    CHECK(!r.d.ui.banner && !r.d.alertBanner.active(r.d.plugins.snapshot().alert));
+  }
+  {  // The alert takes the place of the rain, which is over with that.
+    Rig r;
+    forecast(r, 15);
+    r.run(2000);
+    CHECK(rainBanner(r));
+    CHECK(r.plugin(alertBody(2, "needs_you", false)));
+    r.run(600);
+    CHECK(r.d.ui.banner && !rainBanner(r));
+    r.tap(200, 222);
+    r.run(2000);
+    CHECK(!r.d.ui.banner);
+  }
+  {  // A tap before the alert is painted is meant for the rain.
+    Rig r;
+    forecast(r, 15);
+    r.run(2000);
+    CHECK(r.plugin(alertBody(3, "needs_you", false)));
+    CHECK(rainBanner(r));
+    r.d.touch(200, 222);
+    CHECK(r.d.alertBanner.active(r.d.plugins.snapshot().alert));
+    r.run(600);
+    CHECK(r.d.ui.banner && !rainBanner(r));
+  }
+}
+
+static void rainBannerWaits() {
+  {  // Not in the dark, and it neither wakes the display nor comes up long after.
+    Rig r;
+    r.d.config.sleepEnabled = true;
+    r.setClock(23, 30);
+    CHECK(r.dark());
+    const std::string log = r.board.log;
+    forecast(r, 10);
+    r.run(3000);
+    CHECK(r.dark() && r.board.log == log);
+    forecast(r, -1);
+    later(r, 2 * kHour);
+    r.setClock(8, 0);
+    r.run(2000);
+    CHECK(!r.dark() && !r.d.ui.banner);
+    forecast(r, 10);
+    r.run(100);
+    CHECK(rainBanner(r));
+  }
+  {  // The clock of a locked PC has the text already.
+    Rig r;
+    setLocked(r, true);
+    forecast(r, 10);
+    r.run(3000);
+    CHECK(clockThere(r) && !r.d.ui.banner && r.d.ui.rainMinutes == 10);
+    setLocked(r, false);
+    r.run(100);
+    CHECK(rainBanner(r));
+  }
+  {  // The plugins page shows no banner.
+    Rig r;
+    r.d.openPage(1);
+    forecast(r, 10);
+    r.run(20000);
+    CHECK(!r.d.ui.banner);
+    r.tapTab(0);
+    r.run(600);
+    CHECK(rainBanner(r));
+    r.tapTab(1);
+    CHECK(!r.d.ui.banner);
+  }
+}
+
 int main() {
+  rainWords();
+  rainIsAnnounced();
+  rainBannerOnce(1);  // Right after boot.
+  rainBannerOnce(1000);
+  rainBannerOnce(UINT32_MAX - 5000);
+  rainBannerOnce(UINT32_MAX - kHour);
+  rainBannerTapped();
+  rainBannerAndAlerts();
+  rainBannerWaits();
   firstPictureBeforeLight();
   waitingLiveOffline();
   criticalBlinks();

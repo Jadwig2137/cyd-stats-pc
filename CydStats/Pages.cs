@@ -221,7 +221,7 @@ public partial class MainWindow
                     Field("music.cover_tone","Cover tone on the display",[..CoverArt.Tones.Keys])),
                 Note("Japanese lyrics in the original script need firmware 5.3. Older firmware shows romaji."),
                 Note("Spectrum sound is the output the spectrum listens to. If the bars stay empty, play some music, open the list and choose the output marked \"playing now\". Then save the settings."),
-                Note("Cover tone darkens the medium tones of album covers, which the display shows too bright. Needs firmware 5.1.")
+                Note("Cover tone darkens the medium tones of album covers, which some displays show too bright. Firmware 5.6 corrects most of it, so natural may look best then.")
             }}),
             Note("The built-in CPU reader works independently of the external sensor setting. NVIDIA readings use NVML.")
         } });

@@ -12,7 +12,7 @@ public sealed record CoverArt(byte[] Jpeg, byte[] Pixels)
 {
     public const int Side = 112, PixelBytes = Side * Side * 2, MaxJpegBytes = 24576;
 
-    // The display shows medium tones too bright. A higher exponent darkens them and leaves black and white alone.
+    // Some displays show medium tones too bright. A higher exponent darkens them and leaves black and white alone.
     public static readonly IReadOnlyDictionary<string, double> Tones =
         new Dictionary<string, double> { ["natural"] = 1, ["deep"] = 1.3, ["deepest"] = 1.6 };
 
