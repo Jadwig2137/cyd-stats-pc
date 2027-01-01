@@ -1364,6 +1364,47 @@ static void picturesFollowTheSong() {
   CHECK(!night.dark() && night.d.ui.currentPicture && night.d.ui.currentPicture->width == 120);
 }
 
+// When the song moves on by one line, the lines glide, with pictures of both sizes for the two that change places.
+static void linesGlide() {
+  for (Look look : looks) {
+    Rig r;
+    r.d.config.look = look;
+    r.playMusic();  // At 10 s.
+    r.packet.overUsb = false;  // Otherwise the spectrum repaints the bottom alone between two whole paints.
+    r.lines = {{0, "kimi"}, {11, "sora"}, {12.5f, "umi"}, {40, "yama"}};
+    r.ids = {11, 12, 13, 14};
+    openLyrics(r);
+    const int set = (int)look + 1;
+    // One order and its answers, as after a packet. The next would come a second later.
+    const auto fill = [&] {
+      ordered(r);
+      for (uint32_t id : {11u, 12u, 13u, 14u}) {
+        give(r, lyricPicture(id, set, 0, 120, 28));
+        give(r, lyricPicture(id, set, 1, 90, 15));
+      }
+    };
+    r.run(50);
+    fill();
+    r.connected = false;  // The song runs on between two packets, which would set it back.
+    const auto until = [&](const char *line) {
+      for (int i = 0; i < 2000 && strcmp(r.d.ui.currentLine, line); i++) {
+        r.run(5);
+      }
+      CHECK(!strcmp(r.d.ui.currentLine, line));
+    };
+    until("sora");
+    until("umi");
+    CHECK(r.d.ui.lineGlide > 0.8f && !strcmp(r.d.ui.previousLine, "sora") && !strcmp(r.d.ui.leavingLine, "kimi"));
+    CHECK(r.d.ui.currentSmallPicture && r.d.ui.previousLargePicture && LineGlide::possible(r.d.ui));
+    const uint32_t start = r.board.now;
+    const int paints = r.board.paints();
+    r.run(600);
+    CHECK(r.d.ui.lineGlide == 0 && r.board.paints() - paints >= 8 && r.board.now - start == 600);
+    // At rest the screen is the plain one.
+    CHECK(r.board.panel == whole(r.d.ui));
+  }
+}
+
 static void picturesBelongToALook() {
   static const char *const starts[] = {"{\"set\":1,\"width\":296,", "{\"set\":2,\"width\":284,", "{\"set\":3,\"width\":256,"};
   Rig r;
@@ -1425,7 +1466,7 @@ static void until(Rig &r, uint32_t from, uint32_t ms) {
 }
 
 static bool still(const UiState &s) {
-  return s.screenLag == 0 && s.sectionLag == 0 && s.vramLag == 0 && s.partLag == 0 && s.empty == 0 && s.titleLag == 0 && s.lineLag == 0 &&
+  return s.screenLag == 0 && s.sectionLag == 0 && s.vramLag == 0 && s.partLag == 0 && s.empty == 0 && s.titleLag == 0 && s.lineLag == 0 && s.lineGlide == 0 &&
          s.stageLag == 0 && s.bannerLag == 0 && s.coverFade == 0 && s.press == 0 && !s.leavingBanner;
 }
 
@@ -2013,6 +2054,7 @@ int main() {
   picturesAreOrderedAndShown();
   everyPictureRepaints();
   picturesFollowTheSong();
+  linesGlide();
   picturesBelongToALook();
   romajiCanBeHidden();
   clockWhileLocked();

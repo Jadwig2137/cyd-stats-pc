@@ -11,7 +11,7 @@
 class LyricPictures {
  public:
   enum Kind : uint8_t { kCurrent = 0, kNeighbour = 1 };
-  static constexpr int kCurrentPlaces = 3, kNeighbourPlaces = 4, kPlaces = kCurrentPlaces + kNeighbourPlaces;
+  static constexpr int kCurrentPlaces = 4, kNeighbourPlaces = 4, kPlaces = kCurrentPlaces + kNeighbourPlaces;
   static constexpr size_t kHead = 9, kCurrentBytes = 296 / 4 * 52, kNeighbourBytes = 296 / 4 * 18;
   static constexpr size_t kMaxMessage = kHead + kCurrentBytes;
   static constexpr size_t kMaxOrder = 256;
@@ -35,8 +35,11 @@ class LyricPictures {
     add(window.id(current), kNeighbour);
     add(window.id(current + 2), kCurrent);
     add(window.id(current + 2), kNeighbour);
+    // The large picture of the line that has just been current stays while there is a place for it: it shrinks
+    // on its way up.
+    const uint32_t passed = window.id(current - 1);
     for (int i = 0; i < kPlaces; i++) {
-      if (places_[i].id && !wants(places_[i].id, kindOf(i))) places_[i].id = 0;
+      if (places_[i].id && !wants(places_[i].id, kindOf(i)) && !(kindOf(i) == kCurrent && places_[i].id == passed)) places_[i].id = 0;
     }
   }
 
@@ -56,7 +59,7 @@ class LyricPictures {
       if (places_[i].id == id) { free = i; break; }
       if (!places_[i].id && free < 0) free = i;
     }
-    if (free < 0) return true;  // Cannot happen: there are as many places as lines to ask for.
+    if (free < 0) return true;  // Cannot happen: there are more places than lines to ask for.
     memcpy(bitsOf(free), data + kHead, length - kHead);
     places_[free].id = id;
     places_[free].picture.bits = bitsOf(free);

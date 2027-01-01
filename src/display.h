@@ -501,6 +501,12 @@ class Display {
     ui.previousPicture = lyricPictures.find(lyrics.id(lines.previous), LyricPictures::kNeighbour);
     ui.currentPicture = lyricPictures.find(lyrics.id(lines.current), LyricPictures::kCurrent);
     ui.nextPicture = lyricPictures.find(lyrics.id(lines.next), LyricPictures::kNeighbour);
+    // While the lines move on: the one that leaves, and the other size of the two that change places.
+    ui.currentSmallPicture = lyricPictures.find(lyrics.id(lines.current), LyricPictures::kNeighbour);
+    ui.previousLargePicture = lyricPictures.find(lyrics.id(lines.previous), LyricPictures::kCurrent);
+    ui.leavingPicture = lyricPictures.find(lyrics.id(lines.previous - 1), LyricPictures::kNeighbour);
+    // Its picture may be gone already. Romaji would not do then.
+    ui.leavingLine = lyrics.id(lines.previous - 1) && !ui.leavingPicture ? "" : lyrics.text(lines.previous - 1);
     // A line with a picture keeps one colour.
     ui.timedLine = lyrics.timed(lines.current) && !ui.currentPicture;
     ui.sung = sungAt(ui.position);

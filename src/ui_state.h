@@ -64,6 +64,9 @@ struct UiState {
   const char *previousLine = "", *currentLine = "", *nextLine = "";
   // The same lines in their original script, null = only the text is there.
   const Picture *previousPicture = nullptr, *currentPicture = nullptr, *nextPicture = nullptr;
+  // For a line that is moving: the line above the previous one, and the other size of two pictures.
+  const char *leavingLine = "";
+  const Picture *leavingPicture = nullptr, *currentSmallPicture = nullptr, *previousLargePicture = nullptr;
   bool timedLine = false;     // The current line is sung word by word,
   size_t sung = 0;            // and so many of its bytes are sung.
   size_t litBefore = 0;       // The newest of these words starts here, and so much of it is lit
@@ -86,6 +89,7 @@ struct UiState {
   float vramLag = 0, screenLag = 0, sectionLag = 0, partLag = 0, rowLag[PluginPage::kMaxRows] = {};
   float empty = 0;      // 1 = bars and rings are still empty.
   float titleLag = 0, lineLag = 0, bannerLag = 0;  // 1 = just changed.
+  float lineGlide = 0;  // 1 = the song has just moved on by one line, see LineGlide.
   float stageLag = 0;   // 1 = still looks like fromStage.
   Stage fromStage = Stage::None;
   float coverFade = 0;  // 1 = the cover is still invisible.
@@ -326,11 +330,14 @@ struct ScriptLayout {
   int romajiStep;
   WrappedText romaji;
 
-  ScriptLayout(const UiState &s, const ScriptStyle &style)
-      : romaji(s.romaji ? s.currentLine : "", style.width, fits(s, style) ? style.large : style.small, style.small) {
+  ScriptLayout(const UiState &s, const ScriptStyle &style) : ScriptLayout(s.currentLine, *s.currentPicture, s.romaji, style) {}
+
+  // The layout of a line, which is the current one or has just been it.
+  ScriptLayout(const char *text, const Picture &picture, bool shown, const ScriptStyle &style)
+      : romaji(shown ? text : "", style.width, fits(text, style) ? style.large : style.small, style.small) {
     const bool two = romaji.second[0];
     romajiStep = romaji.font->size + 1;
-    cardHeight = style.above + s.currentPicture->height + style.below;
+    cardHeight = style.above + picture.height + style.below;
     if (romaji.first[0]) cardHeight += kGap + (two ? 2 * romajiStep : romaji.font->size);
     const int side = style.row + style.gap, total = cardHeight + (two ? side : 2 * side);
     int y = style.top + (style.bottom - style.top - total) / 2;
@@ -341,7 +348,7 @@ struct ScriptLayout {
   }
 
  private:
-  static bool fits(const UiState &s, const ScriptStyle &style) { return Canvas::textWidth(style.large, s.currentLine) <= style.width; }
+  static bool fits(const char *text, const ScriptStyle &style) { return Canvas::textWidth(style.large, text) <= style.width; }
 };
 
 // A row of the current line, which begins at byte start of it. Words that are not sung yet wait in
@@ -385,3 +392,231 @@ inline void scriptLines(Canvas &c, const UiState &s, const ScriptStyle &style, c
   sideLine(c, style.sideX, at.next + drop + lift, style.sideWidth, style.side, dim, s.nextLine, s.nextPicture, style.align);
   c.unclip();
 }
+
+// Where a current line and its neighbours stand: the top of each of them, as for text().
+struct LinePlaces {
+  int previous;  // -1 = there is no room for it.
+  int current, second, next;
+  int card, cardHeight;  // Only Gauges has a card.
+};
+
+struct GlideColors {
+  uint16_t dim, lit, waiting, romaji;
+};
+
+// The three lines move like one sheet when the song moves on by one line. The next line grows on its way
+// to the middle, the current one shrinks on its way up, the previous one leaves and a new one comes in.
+// All of it follows s.lineGlide, and at 0 the caller draws the lines as usual.
+class LineGlide {
+ public:
+  typedef LinePlaces (*Plain)(const WrappedText &);  // The places of a look for a line without a picture.
+
+  // False when there is nothing to glide, or a picture that is needed is missing.
+  static bool possible(const UiState &s) {
+    return s.lineGlide > 0 && !s.lyricsMessage && !s.currentPicture == !s.currentSmallPicture &&
+           !s.previousPicture == !s.previousLargePicture;
+  }
+
+  // style has the places of both kinds of lines, large and small are the fonts of a current line without a picture.
+  LineGlide(const UiState &s, const ScriptStyle &style, const Font &large, const Font &small, Plain plain)
+      : s_(s), style_(style), p_(1 - s.lineGlide),
+        old_(s, s.previousLine, s.previousLargePicture, style, large, small, plain),
+        new_(s, s.currentLine, s.currentPicture, style, large, small, plain) {}
+
+  int card() const { return (int)lroundf(between((float)old_.at.card, (float)new_.at.card, p_)); }
+  int cardHeight() const { return (int)lroundf(between((float)old_.at.cardHeight, (float)new_.at.cardHeight, p_)); }
+
+  void draw(Canvas &c, const GlideColors &colors) const {
+    if (!c.touches(style_.top, style_.bottom - style_.top)) return;
+    c.clip(style_.top, style_.bottom - style_.top);
+    const LinePlaces &from = old_.at, &to = new_.at;
+    // Long romaji needs the place of the previous line. The old current line then fades out above it.
+    const int above = to.previous >= 0 ? to.previous : to.card - style_.row - style_.gap + (style_.row - style_.side.size) / 2;
+    if (from.previous >= 0) {
+      side(c, s_.leavingLine, s_.leavingPicture, from.previous - (from.current - above) * p_, part(1 - 2 * p_), colors.dim);
+    }
+    side(c, s_.nextLine, s_.nextPicture, to.next + (from.next - to.current) * (1 - p_), part(2 * p_ - 1), colors.dim);
+    // The old current line was sung to its end.
+    const Highlighting sung = {colors.lit, colors.lit, colors.dim, 1 - p_, false};
+    moving(c, old_, s_.previousLine, s_.previousPicture, s_.previousLargePicture, 1 - p_, above, sung,
+           part(1 - 2.5f * p_), to.previous >= 0 ? 256 : part(1 - 2 * p_), colors);
+    const Highlighting coming = {colors.lit, colors.waiting, colors.dim, p_, s_.timedLine};
+    moving(c, new_, s_.currentLine, s_.currentSmallPicture, s_.currentPicture, p_, from.next, coming,
+           part(2 * p_ - 1), 256, colors);
+    c.unclip();
+  }
+
+ private:
+  // A line in the middle, with or without a picture.
+  struct Centre {
+    WrappedText text;          // The line, or the romaji under its picture.
+    LinePlaces at;
+    int romajiStep;
+
+    Centre(const UiState &s, const char *line, const Picture *picture, const ScriptStyle &style,
+           const Font &large, const Font &small, Plain plain)
+        : text(!picture ? line : s.romaji ? line : "", style.width,
+               !picture ? large : Canvas::textWidth(style.large, line) <= style.width ? style.large : style.small,
+               !picture ? small : style.small),
+          at(), romajiStep(0) {
+      if (!picture) {
+        at = plain(text);
+        return;
+      }
+      const ScriptLayout layout(line, *picture, s.romaji, style);
+      const int drop = (style.row - style.side.size) / 2;
+      at.previous = layout.previous < 0 ? -1 : layout.previous + drop;
+      at.current = layout.card + style.above;
+      at.next = layout.next + drop;
+      at.card = layout.card;
+      at.cardHeight = layout.cardHeight;
+      romajiStep = layout.romajiStep;
+    }
+  };
+
+  // The colours of a moving line: sung and waiting words, both on their way out of dim.
+  struct Highlighting {
+    uint16_t lit, waiting, dim;
+    float strength;  // 0 = dim, 1 = the colours themselves.
+    bool words;
+  };
+
+  static float between(float a, float b, float t) { return a + (b - a) * t; }
+  static int32_t fixed(float value) { return (int32_t)lroundf(value * 256); }
+  static int part(float value) { return value <= 0 ? 0 : value >= 1 ? 256 : (int)lroundf(value * 256); }
+  float aligned(int x, int width, float used) const { return style_.align == Align::Center ? x + (width - (int)lroundf(used)) / 2 : x; }
+  int leftEdge() const { return style_.x < style_.sideX ? style_.x : style_.sideX; }
+  int rightEdge() const {
+    const int line = style_.x + style_.width, side = style_.sideX + style_.sideWidth;
+    return line > side ? line : side;
+  }
+
+  static Stretched words(const Font &font, const char *text, size_t length, float x, float baseline, float sx, float sy,
+                         int weight, bool dots = false) {
+    return {&font, text, nullptr, length, length, dots, fixed(x), fixed(baseline), fixed(sx), fixed(sy), weight, weight, nullptr, 0, 0};
+  }
+  static Stretched stretchedPicture(const Picture &picture, float x, float y, float width, float height, int weight) {
+    return {nullptr, nullptr, &picture, 0, 0, false, fixed(x), fixed(y), fixed(width / picture.width), fixed(height / picture.height),
+            weight, weight, nullptr, 0, 0};
+  }
+
+  void one(Canvas &c, const Stretched &source, uint16_t color) const {
+    c.stretched(&source, 1, leftEdge(), rightEdge(), [color](int) { return color; });
+  }
+
+  // A line above or below at its own size, like sideLine().
+  void side(Canvas &c, const char *text, const Picture *picture, float y, int weight, uint16_t color) const {
+    if (!weight) return;
+    const Font &font = style_.side;
+    if (picture) {
+      const float x = aligned(style_.sideX, style_.sideWidth, picture->width);
+      return one(c, stretchedPicture(*picture, x, y + (font.size - picture->height) / 2, picture->width, picture->height, weight), color);
+    }
+    const Canvas::Placed placed = Canvas::place(style_.sideX, style_.sideWidth, font, text, style_.align);
+    one(c, words(font, text, placed.length, placed.pen, y + font.baseline, 1, 1, weight, placed.cut), color);
+  }
+
+  // A line between its small place (grown 0, its top at small) and the middle (grown 1). rows is the
+  // opacity of what only the large line has, the second row or the romaji, and weight that of the rest.
+  void moving(Canvas &c, const Centre &centre, const char *line, const Picture *small, const Picture *large, float grown,
+              int smallTop, const Highlighting &colors, int rows, int weight, const GlideColors &plain) const {
+    const Font &side = style_.side;
+    // The small version fades into the large one in the first half of the way, where their sizes are close.
+    const int faded = part(1 - 2 * grown) * weight / 256, full = weight - faded;
+    if (large) {
+      const float smallX = aligned(style_.sideX, style_.sideWidth, small->width), largeX = aligned(style_.x, style_.width, large->width);
+      const float x = between(smallX, largeX, grown), y = between(smallTop + (side.size - small->height) / 2, centre.at.current, grown);
+      const float width = between(small->width, large->width, grown), height = between(small->height, large->height, grown);
+      const Stretched sources[] = {stretchedPicture(*large, x, y, width, height, full), stretchedPicture(*small, x, y, width, height, faded)};
+      const uint16_t color = shade(colors, colors.lit);
+      c.stretched(sources, 2, leftEdge(), rightEdge(), [color](int) { return color; });
+      const WrappedText &romaji = centre.text;
+      const int shown = rows * weight / 256;
+      if (!shown || !romaji.first[0]) return;
+      const char *texts[] = {romaji.first, romaji.second};
+      float top = y + height + ScriptLayout::kGap;
+      for (int i = 0; i < 2; i++, top += centre.romajiStep) {
+        const Canvas::Placed placed = Canvas::place(style_.x, style_.width, *romaji.font, texts[i], style_.align);
+        one(c, words(*romaji.font, texts[i], placed.length, placed.pen, top + romaji.font->baseline, 1, 1, shown, placed.cut), plain.romaji);
+      }
+      return;
+    }
+    const WrappedText &text = centre.text;
+    const Font &font = *text.font;
+    const Canvas::Placed flat = Canvas::place(style_.sideX, style_.sideWidth, side, line, style_.align);
+    const Canvas::Placed first = Canvas::place(style_.x, style_.width, font, text.first, style_.align);
+    // The first row of the large line is the beginning of the small one.
+    size_t shared = strlen(text.first);
+    if (shared > flat.length) shared = flat.length;
+    const int smallWidth = Canvas::textWidth(side, line, shared);
+    const int largeWidth = Canvas::textWidth(font, text.first, first.length);
+    if (!smallWidth || !largeWidth) return;  // An empty line.
+    const float size = between(side.size, font.size, grown), width = between(smallWidth, largeWidth, grown);
+    const float x = between(flat.pen, first.pen, grown);
+    const float baseline = between(smallTop + side.baseline, centre.at.current + font.baseline, grown);
+    Stretched sources[] = {
+      words(font, text.first, first.length, x, baseline, width / largeWidth, size / font.size, full, first.cut),
+      words(side, line, flat.length, x, baseline, width / smallWidth, size / side.size, faded, flat.cut)};
+    // What the first row does not have fades in at the end of the way down.
+    sources[1].split = shared;
+    sources[1].tailWeight = part(1 - 4 * grown) * weight / 256;
+    for (int i = 0; i < 2; i++) {
+      sources[i].mate = sources[1 - i].font;
+      sources[i].mateSx = sources[1 - i].sx;
+    }
+    sources[0].toMate = part(1 - grown);
+    sources[1].toMate = part(grown);
+    row(c, sources, 2, text.first, 0, font, colors);
+    if (!text.second[0] || !rows) return;
+    const Canvas::Placed second = Canvas::place(style_.x, style_.width, font, text.second, style_.align);
+    const float scale = size / font.size;
+    const float used = (Canvas::textWidth(font, text.second, second.length) + (second.cut ? Canvas::textWidth(font, "...") : 0)) * scale;
+    const float left = style_.align == Align::Center ? aligned(style_.x, style_.width, used) : x;
+    const Stretched source = words(font, text.second, second.length, left,
+                                   baseline + (centre.at.second - centre.at.current) * scale, scale, scale, rows * weight / 256, second.cut);
+    row(c, &source, 1, text.second, (size_t)(text.second - line), font, colors);
+  }
+
+  static uint16_t shade(const Highlighting &colors, uint16_t color) { return mix(colors.dim, color, (uint32_t)lroundf(colors.strength * 32)); }
+
+  // One row of a text line, which begins at byte start of it, coloured like sungText(). The first source is
+  // in the large font, so columns are measured in its pixels.
+  void row(Canvas &c, const Stretched *sources, int count, const char *text, size_t start, const Font &font,
+           const Highlighting &colors) const {
+    const uint16_t lit = shade(colors, colors.lit), waiting = shade(colors, colors.waiting);
+    int sungTo = INT32_MAX, end = INT32_MAX, span = 0, edge = 0;  // Columns: lit before sungTo, waiting from end on.
+    if (colors.words) {
+      const size_t length = strlen(text), sung = s_.sung, word = s_.litBefore;
+      const auto width = [&](size_t bytes) { return Canvas::textWidth(font, text, bytes < length ? bytes : length); };
+      if (s_.wordPart < 1 && word < sung && word < start + length && sung > start) {
+        const char *const from = s_.currentLine + word;
+        const int whole = Canvas::textWidth(font, from, sung - word);
+        const int before = word < start ? Canvas::textWidth(font, from, start - word) : 0;
+        sungTo = width(word > start ? word - start : 0);
+        end = width(sung - start);
+        span = whole - before;
+        edge = (int)lroundf(s_.wordPart * (whole + Canvas::kSoftEdge) * 16) - before * 16;
+      } else sungTo = end = width(sung > start ? sung - start : 0);
+      // A row that is all sung is lit past its end too, where its "..." stands.
+      if (sung >= start + length) {
+        if (sungTo == end) sungTo = INT32_MAX;
+        end = INT32_MAX;
+      }
+    }
+    const int32_t x = sources[0].x, sx = sources[0].sx;
+    c.stretched(sources, count, leftEdge(), rightEdge(), [=](int column) {
+      int u = (column * 256 + 128 - x) / sx;
+      if (u < 0) u = 0;
+      if (u < sungTo) return lit;
+      if (u >= end) return waiting;
+      const int inside = u > sungTo + span ? sungTo + span : u;
+      const int share = (sungTo * 16 + edge - inside * 16) * 2 / Canvas::kSoftEdge;  // Of 32.
+      return share <= 0 ? waiting : share >= 32 ? lit : mix(waiting, lit, (uint32_t)share);
+    });
+  }
+
+  const UiState &s_;
+  const ScriptStyle &style_;
+  const float p_;  // 0 = the old places, 1 = the new ones.
+  const Centre old_, new_;
+};

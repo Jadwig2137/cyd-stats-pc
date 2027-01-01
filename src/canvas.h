@@ -32,6 +32,25 @@ struct Picture {
   uint8_t height;
 };
 
+// A line of text or a picture stretched to any size, one of the sources of a moving line.
+// x, y, sx and sy are in 256ths of a pixel.
+struct Stretched {
+  const Font *font;        // With the text, or
+  const char *text;
+  const Picture *picture;  // a picture instead of both.
+  size_t length;           // Bytes of the text that are drawn.
+  size_t split;            // From this byte on, and for "...", tailWeight applies.
+  bool dots;               // "..." follows the text.
+  int32_t x, y;            // Left end, and the baseline of a text or the top of a picture.
+  int32_t sx, sy;          // Screen pixels per source pixel.
+  int weight, tailWeight;  // Opacity, 0..256.
+  // For two fonts that fade into each other: each letter starts part of the way towards where it would
+  // start in the other one, so that both versions of it lie on top of each other.
+  const Font *mate;        // null = none.
+  int32_t mateSx;
+  int toMate;              // 0..256.
+};
+
 // Draws on one horizontal band of the screen in memory. All coordinates are screen
 // coordinates; anything outside the band is clipped.
 class Canvas {
@@ -167,6 +186,59 @@ class Canvas {
     }
   }
 
+  // Where a line of text goes: how many of its bytes are shown, the left end and whether "..." follows.
+  struct Placed {
+    size_t length;
+    int pen;
+    bool cut;
+  };
+  static Placed place(int x, int width, const Font &font, const char *text, Align align) {
+    size_t length = strlen(text);
+    int used = textWidth(font, text);
+    const bool cut = used > width && !font.digitsOnly;
+    if (cut) {
+      const int dots = textWidth(font, "...");
+      length = fitPrefix(text, length, width, [&](size_t bytes) { return textWidth(font, text, bytes) + dots; });
+      used = textWidth(font, text, length) + dots;
+    }
+    return {length, align == Align::Left ? x : align == Align::Right ? x + width - used : x + (width - used) / 2, cut};
+  }
+
+  // Draws sources that lie on top of each other as one shape, with colorAt(column) as the colour. Their
+  // weighted coverage is added up, so that two versions of a letter fade into each other without getting
+  // paler in between. Nothing is drawn outside the columns left..right - 1.
+  template <typename ColorAt>
+  void stretched(const Stretched *parts, int count, int left, int right, const ColorAt &colorAt) {
+    if (left < 0) left = 0;
+    if (right > kWidth) right = kWidth;
+    int32_t top = INT32_MAX, bottom = INT32_MIN;
+    for (int i = 0; i < count; i++) {
+      if (!visible(parts[i])) continue;
+      int32_t from, to;
+      reach(parts[i], from, to);
+      if (from < top) top = from;
+      if (to > bottom) bottom = to;
+    }
+    if (top >= bottom || left >= right) return;
+    const int first = (top >> 8) > from_ ? top >> 8 : from_;
+    const int last = (bottom >> 8) + 1 < to_ ? (bottom >> 8) + 1 : to_;
+    for (int y = first; y < last; y++) {
+      int from = right, to = left;  // The columns of this row that got something.
+      memset(cover_ + left, 0, (right - left) * sizeof(cover_[0]));
+      for (int i = 0; i < count; i++) {
+        if (!visible(parts[i])) continue;
+        int32_t above, below;
+        reach(parts[i], above, below);
+        if (y * 256 + 256 > above && y * 256 < below) coverRow(parts[i], y, left, right, from, to);
+      }
+      uint16_t *line = at(0, y);
+      for (int x = from; x < to; x++) {
+        const uint32_t alpha = (cover_[x] + 128) >> 8;
+        if (alpha) line[x] = alpha >= 32 ? colorAt(x) : mix(line[x], colorAt(x), alpha);
+      }
+    }
+  }
+
   // A ring segment with round ends. Angles are degrees clockwise from three o'clock.
   void arc(int cx, int cy, float radius, float thickness, float start, float sweep, uint16_t color) {
     if (sweep <= 0) return;
@@ -290,22 +362,84 @@ class Canvas {
     return pen + shape.advance;
   }
 
-  // Where a line of text goes: how many of its bytes are shown, the left end and whether "..." follows.
-  struct Placed {
-    size_t length;
-    int pen;
-    bool cut;
-  };
-  static Placed place(int x, int width, const Font &font, const char *text, Align align) {
-    size_t length = strlen(text);
-    int used = textWidth(font, text);
-    const bool cut = used > width && !font.digitsOnly;
-    if (cut) {
-      const int dots = textWidth(font, "...");
-      length = fitPrefix(text, length, width, [&](size_t bytes) { return textWidth(font, text, bytes) + dots; });
-      used = textWidth(font, text, length) + dots;
+  static bool visible(const Stretched &part) {
+    return (part.weight > 0 || part.tailWeight > 0) && part.sx > 0 && part.sy > 0;
+  }
+
+  // The rows that a source can cover, in 256ths of a pixel.
+  static void reach(const Stretched &part, int32_t &top, int32_t &bottom) {
+    const int above = part.picture ? 0 : part.font->baseline + part.font->size / 4;
+    const int below = part.picture ? part.picture->height : part.font->size - part.font->baseline + part.font->size / 4;
+    top = part.y - (above + 1) * part.sy;
+    bottom = part.y + (below + 1) * part.sy;
+  }
+
+  // Adds the coverage of one source in row y to cover_ and widens from..to to the touched columns.
+  void coverRow(const Stretched &part, int y, int left, int right, int &from, int &to) {
+    if (part.picture) {
+      const Picture &picture = *part.picture;
+      const uint8_t *bits = picture.bits;
+      const int stride = (picture.width + 3) / 4;
+      // Four shades as levels 0..15, like the pixels of a glyph.
+      sample([bits, stride](int i, int j) { return (bits[j * stride + i / 4] >> (6 - 2 * (i & 3)) & 3) * 5; },
+             picture.width, picture.height, part.x, part.y, part, part.weight, y, left, right, from, to);
+      return;
     }
-    return {length, align == Align::Left ? x : align == Align::Right ? x + width - used : x + (width - used) / 2, cut};
+    const Font &font = *part.font;
+    const char *text = part.text;
+    const char *const start = text, *const end = text + part.length;
+    int pen = 0, matePen = 0;
+    const auto add = [&](uint32_t code, int weight) {
+      const Glyph &shape = glyph(font, code);
+      int32_t at = part.x + pen * part.sx;
+      if (part.mate) {
+        at += (int32_t)((int64_t)(matePen * part.mateSx - pen * part.sx) * part.toMate / 256);
+        matePen += glyph(*part.mate, code).advance;
+      }
+      if (shape.width && weight > 0) {
+        const uint8_t *bits = font.bits + shape.offset;
+        const int stride = (shape.width + 1) / 2;
+        sample([bits, stride](int i, int j) { return i & 1 ? bits[j * stride + i / 2] & 15 : bits[j * stride + i / 2] >> 4; },
+               shape.width, shape.height, at + shape.left * part.sx, part.y - shape.top * part.sy, part, weight,
+               y, left, right, from, to);
+      }
+      pen += shape.advance;
+    };
+    while (text < end) {
+      const size_t byte = (size_t)(text - start);
+      add(next(text), byte < part.split ? part.weight : part.tailWeight);
+    }
+    for (int i = 0; part.dots && i < 3; i++) add('.', part.tailWeight);
+  }
+
+  // Bilinear sampling of a width x height source whose left top corner is at gx, gy.
+  template <typename Level>
+  void sample(const Level &level, int width, int height, int32_t gx, int32_t gy, const Stretched &part, int weight,
+              int y, int left, int right, int &from, int &to) {
+    const int32_t stepY = 65536 / part.sy;
+    const int32_t v = ((((y * 256) + 128 - gy) * stepY) >> 8) - 128;  // The source row, in 256ths.
+    if (v <= -256 || v >= height * 256) return;
+    int x = (gx >> 8) - 1, last = ((gx + (width + 1) * part.sx) >> 8) + 1;
+    if (x < left) x = left;
+    if (last > right) last = right;
+    if (x >= last) return;
+    if (x < from) from = x;
+    if (last > to) to = last;
+    const int j = v >> 8, fv = v & 255;
+    const bool upper = j >= 0, lower = j + 1 < height;
+    const int32_t step = 65536 / part.sx;
+    for (int32_t u = (((x * 256 + 128 - gx) * step) >> 8) - 128; x < last; x++, u += step) {
+      if (u <= -256 || u >= width * 256) continue;
+      const int i = u >> 8, fu = u & 255;
+      int a = 0, b = 0;  // The two columns, mixed between the rows, times 256.
+      if (i >= 0) a = (upper ? level(i, j) * (256 - fv) : 0) + (lower ? level(i, j + 1) * fv : 0);
+      if (fu && i + 1 < width) b = (upper ? level(i + 1, j) * (256 - fv) : 0) + (lower ? level(i + 1, j + 1) * fv : 0);
+      const int32_t value = a * (256 - fu) + b * fu;  // 0..15 * 65536.
+      // Level 15 at full weight is 32 * 256.
+      if (!value) continue;
+      const int32_t sum = cover_[x] + value * weight / 30720;
+      cover_[x] = (uint16_t)(sum < 32 * 256 ? sum : 32 * 256);
+    }
   }
 
   // The order of the glyphs is set in tools/generate_fonts.py.
@@ -332,5 +466,6 @@ class Canvas {
   }
 
   uint16_t pixels_[kWidth * kBand];
+  uint16_t cover_[kWidth];  // One row of a stretched line: alpha 0..32, times 256.
   int top_ = 0, from_ = 0, to_ = kBand;
 };

@@ -237,6 +237,13 @@ class LevelsLook {
     c.rect(120, 57, fill, 7, kInk);
   }
 
+  // The three lyric lines stay close together, however tall the middle one is.
+  static LinePlaces places(const WrappedText &line) {
+    const int step = line.font->size + 2, tall = line.second[0] ? 2 * step : step;
+    const int previous = 120 - (tall + 36) / 2, current = previous + 18;
+    return {previous, current, current + step, current + tall + 5, 0, 0};
+  }
+
   static void lyrics(Canvas &c, const UiState &s) {
     const uint16_t color = ground(s);
     const bool large = s.stage == Stage::Cover;
@@ -252,23 +259,26 @@ class LevelsLook {
     // Between the track and the bars. Drawn first, so that lines on their way out stay whole.
     // A paler shade would hardly show on a pale cover colour, so a dot that is not lit is an outline.
     drawDots(c, s, 184, s.bars ? 81 : s.banner ? 128 : 152, s.bars ? 12 : 18, kInk, kInk, color, 2);
-    const float lag = s.linesLag();
-    if (lag < 1 && !large && s.currentPicture && c.touches(66, 104)) {
-      const ScriptStyle style = {56, 256, 56, 256, Align::Left, kArchivo13, kArchivo13, kArchivo13, 66, 170, 17, 2, 0, 0, 36};
+    const float lag = s.linesLag(), gone = s.linesGone();
+    static const ScriptStyle style = {56, 256, 56, 256, Align::Left, kArchivo13, kArchivo13, kArchivo13, 66, 170, 17, 2, 0, 0, 36};
+    if (!large && gone < 1 && LineGlide::possible(s)) {
+      const uint16_t ink = arriving(kInk, color, gone);
+      const GlideColors colors = {ink, ink, arriving(waiting(color), color, gone), ink};
+      if (c.touches(66, 104)) LineGlide(s, style, kArchivo26, kArchivo22, places).draw(c, colors);
+    } else if (lag < 1 && !large && s.currentPicture && c.touches(66, 104)) {
       const uint16_t ink = arriving(kInk, color, lag);
       scriptLines(c, s, style, ScriptLayout(s, style), ink, ink, ink);
     } else if (lag < 1 && !large && c.touches(66, 104)) {
       const WrappedText line(s.currentLine, 256, s.lyricsMessage ? kArchivo15 : kArchivo26, s.lyricsMessage ? kArchivo15 : kArchivo22);
-      // The three lines stay close together, however tall the middle one is.
-      const int step = line.font->size + 2, tall = line.second[0] ? 2 * step : step;
-      const int previous = 120 - (tall + 36) / 2, current = previous + 18, next = current + tall + 5;
+      const LinePlaces at = places(line);
+      const int previous = at.previous, current = at.current, next = at.next, tall = next - current - 5;
       const int lift = (int)(18 * s.lineLag);
       const uint16_t ink = arriving(kInk, color, lag);
       if (lift) c.clip(previous - 5, 22);
       sideLine(c, 56, previous + lift, 256, kArchivo13, ink, s.previousLine, s.previousPicture);
       if (lift) c.clip(current - 1, tall + 2);
       sungText(c, s, 56, current + 2 * lift, 256, *line.font, line.first, 0, kInk, waiting(color), color, lag);
-      if (line.second[0]) sungText(c, s, 56, current + step + 2 * lift, 256, *line.font, line.second, line.second - s.currentLine, kInk, waiting(color), color, lag);
+      if (line.second[0]) sungText(c, s, 56, at.second + 2 * lift, 256, *line.font, line.second, line.second - s.currentLine, kInk, waiting(color), color, lag);
       if (lift) c.clip(next - 4, 170 - next + 4);
       sideLine(c, 56, next + lift, 256, kArchivo13, ink, s.nextLine, s.nextPicture);
       c.unclip();
@@ -276,7 +286,7 @@ class LevelsLook {
     const int bottom = barsBottom(s), tallest = barsHeight(s);
     for (int i = 0; s.bars && i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255, x = kRail + i * 17 / 2;
-      c.rect(x, bottom - height, kRail + (i + 1) * 17 / 2 - x, height, kInk);
+      c.rect(x, bottom - height, kRail + (i + 1) * 17 / 2 - x, height, waiting(color));
     }
   }
 

@@ -594,7 +594,7 @@ static void checkLatePicture() {
 }
 
 static bool atRest(const UiState &s) {
-  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.stageLag + s.bannerLag + s.coverFade + s.press;
+  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.lineGlide + s.stageLag + s.bannerLag + s.coverFade + s.press;
   for (float lag : s.rowLag) sum += fabsf(lag);
   for (const Setting &setting : s.settings) sum += setting.lag;
   return sum == 0 && !s.leavingBanner;
@@ -626,7 +626,7 @@ static void checkMotion() {
       motion.apply(s, now, true);
       for (int i = 0; i < 32; i++) CHECK(s.spectrum[i] <= 255);
       CHECK(isnan(s.cpu) || (s.cpu >= 0 && s.cpu <= 100));
-      CHECK(s.empty >= 0 && s.empty <= 1 && s.lineLag <= 1 && s.stageLag >= 0 && s.stageLag <= 1 && s.bannerLag >= 0 && s.bannerLag <= 1);
+      CHECK(s.empty >= 0 && s.empty <= 1 && s.lineLag <= 1 && s.lineGlide >= 0 && s.lineGlide <= 1 && s.stageLag >= 0 && s.stageLag <= 1 && s.bannerLag >= 0 && s.bannerLag <= 1);
       paint(painter, s, panel);
       if (frame % 8 == 0) CHECK(panel == whole(s));
       if (!motion.moving()) {
@@ -1036,6 +1036,201 @@ static void checkBlink() {
   }
 }
 
+// The five lines of a short song. at is the current one.
+static const char *const kSong[] = {"We let it glide", "One for the cat", "Paper lanterns on the water, drifting slowly past the old stone bridge tonight",
+                                    "Softly now", "And home again"};
+static UiState songAt(Look look, int at) {
+  UiState s = live(look);
+  stageOf(s, Stage::None);
+  s.leavingLine = at > 1 ? kSong[at - 2] : "";
+  s.previousLine = at > 0 ? kSong[at - 1] : "";
+  s.currentLine = kSong[at];
+  s.nextLine = at < 4 ? kSong[at + 1] : "";
+  return s;
+}
+
+// The same song in its original script, with every picture that a moving line needs.
+static void scriptMoving(UiState &s, int rows, const char *romaji) {
+  scriptOf(s, rows, romaji);
+  const int side = s.look == Look::BigType ? 16 : 15;
+  s.previousPicture = drawn(150, side);
+  s.previousLargePicture = drawn(220, 30);
+  s.nextPicture = drawn(170, side);
+  s.currentSmallPicture = drawn(rows == 1 ? 110 : 140, side);
+  s.leavingPicture = drawn(100, side);
+  s.leavingLine = "mae";
+}
+
+// Motion sets the glide when the song moves on by one line, and for nothing else.
+static void checkGlideStarts() {
+  const auto started = [](std::function<void(UiState &)> before, std::function<void(UiState &)> after) {
+    Motion motion;
+    UiState s = songAt(Look::BigType, 1);
+    before(s);
+    motion.apply(s, 1000, true);
+    s = songAt(Look::BigType, 2);
+    after(s);
+    motion.apply(s, 1100, true);
+    return s.lineGlide;
+  };
+  const auto same = [](UiState &) {};
+  CHECK(started(same, same) == 1);
+  // A seek, another track, texts instead of lyrics, a break and the large cover.
+  CHECK(started(same, [](UiState &s) { s.previousLine = kSong[2]; s.currentLine = kSong[3]; s.nextLine = kSong[4]; }) == 0);
+  CHECK(started(same, [](UiState &s) { s.title = "Another song"; }) == 0);
+  CHECK(started(same, [](UiState &s) { s.lyricsMessage = true; }) == 0);
+  CHECK(started([](UiState &s) { s.lyricsMessage = true; }, same) == 0);
+  CHECK(started(same, [](UiState &s) { s.stage = Stage::Break; }) == 0);
+  CHECK(started([](UiState &s) { s.stage = Stage::Break; }, same) == 0);
+  CHECK(started(same, [](UiState &s) { s.stage = Stage::Cover; }) == 0);
+  CHECK(started([](UiState &s) { s.screen = Screen::Home; }, same) == 0);
+  CHECK(started([](UiState &s) { s.lyricsView = false; }, same) == 0);
+
+  Motion motion;
+  const auto at = [&](uint32_t now, int line, bool enabled = true) {
+    UiState s = songAt(Look::BigType, line);
+    motion.apply(s, now, enabled);
+    return s;
+  };
+  CHECK(at(1000, 0).lineGlide == 0 && at(1100, 1).lineGlide == 1);
+  CHECK(at(1300, 1).lineGlide > 0 && at(1300, 1).lineGlide < 0.3f);
+  CHECK(at(1560, 1).lineGlide == 0 && !motion.moving());
+  // Quick lines: each one starts its own movement.
+  CHECK(at(2000, 2).lineGlide == 1 && at(2200, 3).lineGlide == 1 && at(2400, 4).lineGlide == 1);
+  CHECK(at(2900, 4).lineGlide == 0 && !motion.moving());
+  // A seek in the middle of a movement ends it.
+  CHECK(at(3000, 0).lineGlide == 0 && at(3100, 1).lineGlide == 1 && at(3200, 4).lineGlide == 0);
+  // Animations off or reduced motion: nothing moves.
+  at(4000, 1, false);
+  CHECK(at(4100, 2, false).lineGlide == 0 && !motion.moving());
+}
+
+static int changed(const Panel &a, const Panel &b) {
+  int count = 0;
+  for (int i = 0; i < 320 * 240; i++) count += a[i] != b[i];
+  return count;
+}
+
+static int lyricsTop(Look look) { return look == Look::Gauges ? 62 : 66; }
+
+// A moving line keeps to the rows of the lyrics, whichever band draws it, and ends where it stands at rest.
+static void checkGlideFrames() {
+  for (Look look : looks) for (int variant = 0; variant < 10; variant++) {
+    UiState s = songAt(look, variant < 5 ? variant : 2);
+    if (variant == 5 || variant == 6) scriptMoving(s, variant - 4, "yoru no mado");
+    if (variant == 7) scriptMoving(s, 2, longRomaji);
+    // The new line has a picture and the old one none, or the other way round.
+    if (variant == 8) { scriptMoving(s, 1, "yoru no mado"); s.previousPicture = s.previousLargePicture = nullptr; }
+    if (variant == 9) { s.previousPicture = drawn(150, 16); s.previousLargePicture = drawn(220, 30); s.previousLine = "kimi"; }
+    UiState empty = s;
+    empty.previousPicture = empty.currentPicture = empty.nextPicture = empty.leavingPicture = nullptr;
+    empty.currentSmallPicture = empty.previousLargePicture = nullptr;
+    empty.previousLine = empty.currentLine = empty.nextLine = empty.leavingLine = "";
+    const Panel rest = whole(s);
+    for (float glide : {1.0f, 0.8f, 0.5f, 0.3f, 0.1f, 0.02f, 0.0001f}) {
+      s.lineGlide = empty.lineGlide = glide;
+      s.lineLag = empty.lineLag = glide;  // Motion sets both, and the glide wins.
+      const Panel with = whole(s), without = whole(empty);
+      const int top = lyricsTop(look), bottom = spectrumTop(s);
+      CHECK(!memcmp(with.data(), without.data(), top * 320 * 2));
+      CHECK(!memcmp(&with[bottom * 320], &without[bottom * 320], (240 - bottom) * 320 * 2));
+      CHECK(with != without);
+      // Bands drawn in any order give the same picture.
+      TilePainter painter;
+      Panel panel(320 * 240, 0);
+      for (int band = 210; band >= 0; band -= 30) {
+        painter.forget();
+        painter.paint(canvas, [&](Canvas &c) { drawScreen(c, s); },
+          [&](int x, int y, int width, int height, const uint16_t *pixels) {
+            for (int j = 0; j < height; j++) memcpy(&panel[(y + j) * 320 + x], pixels + j * 320, width * 2);
+          }, band, band + 30);
+      }
+      CHECK(panel == with);
+    }
+    // The last frame is all but the resting picture.
+    CHECK(changed(whole(s), rest) < 300);
+    // Nothing of a moving line stays behind.
+    s.lineGlide = s.lineLag = 0;
+    CHECK(whole(s) == rest);
+  }
+}
+
+// At the start the lines stand where they stood before, so nothing jumps.
+static void checkGlideStart() {
+  for (Look look : looks) for (int line = 1; line < 5; line++) {
+    UiState before = songAt(look, line - 1), after = songAt(look, line);
+    after.lineGlide = after.lineLag = 1;
+    const Panel old = whole(before), first = whole(after), now = whole(songAt(look, line));
+    // A line of two rows shows only its first row and what follows it in the small font.
+    CHECK(changed(old, first) < changed(old, now) / 2);
+  }
+  // The incoming line starts exactly as the next line stood.
+  for (Look look : looks) {
+    UiState before = songAt(look, 0);
+    before.previousLine = before.nextLine = "";
+    before.currentLine = "";
+    before.nextLine = "Paper lanterns";
+    UiState after = before;
+    after.currentLine = "Paper lanterns";
+    after.nextLine = "";
+    after.lineGlide = 1;
+    const Panel old = whole(before), first = whole(after);
+    CHECK(changed(old, first) < 40);
+  }
+}
+
+// The word highlight goes on while the line moves.
+static void checkGlideWords() {
+  for (Look look : looks) for (int line : {1, 2}) {
+    UiState s = songAt(look, line);
+    s.timedLine = true;
+    s.sung = 8; s.litBefore = 4; s.wordPart = 0.5f;
+    s.lineGlide = 0.2f;
+    UiState all = s;
+    all.timedLine = false;
+    const Panel half = whole(s);
+    CHECK(half != whole(all));
+    s.wordPart = 1;
+    CHECK(half != whole(s));
+    s.sung = strlen(s.currentLine); s.litBefore = 0;
+    CHECK(whole(s) == whole(all));
+  }
+}
+
+// A picture that is missing leaves the movement as it was before lines could glide.
+static void checkGlideMissing() {
+  for (Look look : looks) for (int missing = 0; missing < 2; missing++) {
+    UiState s = live(look);
+    scriptMoving(s, 1, "yoru no mado");
+    (missing ? s.previousLargePicture : s.currentSmallPicture) = nullptr;
+    s.lineLag = 0.4f;
+    const Panel lagging = whole(s);
+    s.lineGlide = 0.4f;
+    CHECK(whole(s) == lagging);
+  }
+}
+
+// Lines of the same text, stretched by hand: a stretched glyph at its own size is the glyph.
+static void checkStretched() {
+  static Canvas one, two;
+  for (const Font *font : {&kBarlow16, &kRubik21, &kArchivo26}) {
+    const char *text = "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 gAy!";
+    one.begin(30);
+    one.rect(0, 30, 320, 30, 0);
+    one.text(11, 31, 300, *font, 0xFFFF, text);
+    two.begin(30);
+    two.rect(0, 30, 320, 30, 0);
+    const Stretched source = {font, text, nullptr, strlen(text), strlen(text), false, 11 * 256, (31 + font->baseline) * 256, 256, 256, 256, 256, nullptr, 0, 0};
+    two.stretched(&source, 1, 0, 320, [](int) { return (uint16_t)0xFFFF; });
+    for (int y = 30; y < 60; y++) CHECK(!memcmp(one.row(y), two.row(y), 640));
+    // Far outside the screen and the band nothing is drawn or overrun.
+    for (int32_t x : {-400 * 256, -20 * 256, 310 * 256, 500 * 256}) for (int32_t y : {0, 35 * 256, 59 * 256 + 128, 200 * 256}) {
+      const Stretched far = {font, text, nullptr, strlen(text), 3, true, x, y, 113, 301, 256, 100, &kBarlow22, 190, 128};
+      two.stretched(&far, 1, -50, 500, [](int) { return (uint16_t)0x1234; });
+    }
+  }
+}
+
 int main(int count, char **arguments) {
   prepare();
   checkText();
@@ -1060,6 +1255,12 @@ int main(int count, char **arguments) {
   checkWordContrast();
   checkWordFlow();
   checkWordPlaces();
+  checkGlideStarts();
+  checkStretched();
+  checkGlideFrames();
+  checkGlideStart();
+  checkGlideWords();
+  checkGlideMissing();
   for (int look = 0; count > 1 && look < 3; look++) {
     for (const Shot &shot : shots) {
       UiState s = live(looks[look]);

@@ -40,7 +40,7 @@ class Motion {
   }
 
  private:
-  static constexpr uint32_t kPauseMs = 2500, kValueMs = 700, kSlideMs = 260, kStageMs = 400;
+  static constexpr uint32_t kPauseMs = 2500, kValueMs = 700, kSlideMs = 260, kStageMs = 400, kGlideMs = 450;
 
   // Runs from 1 down to 0, fast at first.
   struct Fade {
@@ -167,6 +167,20 @@ class Motion {
     if (!visible || s.stage != Stage::None) line_.on = false;
     else if (lyricsSeen_ && line != lineKey_) line_.start(now_);
     s.lineLag = left(line_, 380);
+    // The lines glide only when the song moves on by one line: the next line becomes the current one,
+    // and the current one the previous one. Everything else, such as a seek, moves as above.
+    const uint32_t previous = hash(s.previousLine), current = hash(s.currentLine), next = hash(s.nextLine);
+    const uint32_t song = hash(s.artist, hash(s.title));
+    const bool moved = previous != previous_ || current != current_;
+    if (!visible || s.stage != Stage::None || s.lyricsMessage) glide_.on = false;
+    else if (moved && lyricsSeen_ && stage_ == Stage::None && !message_ && song == song_ && current == next_ && previous == current_) glide_.start(now_);
+    else if (line != lineKey_) glide_.on = false;
+    s.lineGlide = left(glide_, kGlideMs);
+    previous_ = previous;
+    current_ = current;
+    next_ = next;
+    song_ = song;
+    message_ = s.lyricsMessage;
     if (!visible) stageFade_.on = false;
     else if (lyricsSeen_ && s.stage != stage_) {
       fromStage_ = stage_;
@@ -214,15 +228,16 @@ class Motion {
   }
 
   Glide readings_[10], tab_, section_, toggles_[UiState::kMaxSettings], rows_[PluginPage::kMaxRows];
-  Fade filling_, titles_, coverFade_, accentFade_, jump_, line_, stageFade_, banner_, pressed_;
+  Fade filling_, titles_, coverFade_, accentFade_, jump_, line_, glide_, stageFade_, banner_, pressed_;
   float levels_[32] = {};
   float part_ = 0, partJump_ = 0, partShift_ = 0;
   uint32_t now_ = 0, fillKey_ = 0, track_ = 0, coverVersion_ = 0, lineKey_ = 0;
+  uint32_t previous_ = 0, current_ = 0, next_ = 0, song_ = 0;
   uint16_t accent_ = 0, accentFrom_ = 0, accentShown_ = 0;
   int8_t settingsKey_ = -1;
   uint8_t button_ = 0;
   Screen bannerScreen_ = Screen::Home;
   Stage stage_ = Stage::None, fromStage_ = Stage::None;
-  bool started_ = false, moving_ = false, mediaSeen_ = false, coverSeen_ = false, lyricsSeen_ = false, bannerSeen_ = false;
+  bool started_ = false, moving_ = false, mediaSeen_ = false, coverSeen_ = false, lyricsSeen_ = false, bannerSeen_ = false, message_ = false;
   PluginAlert alert_{};
 };

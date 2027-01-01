@@ -183,6 +183,13 @@ class GaugesLook {
     if (s.cover) c.image(x, y, s.cover, UiState::kCoverSize, halved, radius, 32 - (uint32_t)(32 * s.coverFade));
   }
 
+  // A current line stands in the middle of the card, its neighbours outside it.
+  static LinePlaces places(const WrappedText &line) {
+    const int step = line.font->size + 3, middle = 115;
+    const bool two = line.second[0];
+    return {67, two ? middle + 1 - step : middle - line.font->size / 2, middle + 2, 151, 85, 60};
+  }
+
   static void track(Canvas &c, const UiState &s, int y, int albumWidth) {
     cover(c, s, 12, y, false, 12);
     c.text(136, y + 2, 108, kRubik13, s.link == Link::Live ? kMuted : kCoral, s.mediaNote());
@@ -235,9 +242,18 @@ class GaugesLook {
   static void lines(Canvas &c, const UiState &s) {
     const float lag = s.linesLag();
     const uint16_t card = arriving(kCard, kGround, s.linesGone()), dim = arriving(kMuted, kGround, lag);
+    static const ScriptStyle style = {18, 284, 12, 296, Align::Center, kRubik13, kRubik13, kRubik13, 62, 172, 17, 1, 4, 5, 36};
+    if (LineGlide::possible(s)) {
+      if (!c.touches(62, 110)) return;
+      const LineGlide glide(s, style, kRubik21, kRubik17, places);
+      const float gone = s.linesGone();
+      c.roundRect(8, glide.card(), 304, glide.cardHeight(), 14, card);
+      const GlideColors colors = {arriving(kMuted, card, gone), arriving(accent(s), card, gone), arriving(kCream, card, gone), arriving(kCream, card, gone)};
+      glide.draw(c, colors);
+      return;
+    }
     if (s.currentPicture) {
       if (!c.touches(62, 110)) return;
-      const ScriptStyle style = {18, 284, 12, 296, Align::Center, kRubik13, kRubik13, kRubik13, 62, 172, 17, 1, 4, 5, 36};
       const ScriptLayout at(s, style);
       c.roundRect(8, at.card, 304, at.cardHeight, 14, card);
       scriptLines(c, s, style, at, arriving(accent(s), card, lag), arriving(kCream, card, lag), dim);
@@ -251,11 +267,12 @@ class GaugesLook {
     if (c.touches(85, 60)) {
       const WrappedText line(s.currentLine, 284, s.lyricsMessage ? kRubik17 : kRubik21, kRubik17);
       const uint16_t lit = s.lyricsMessage ? kMuted : accent(s);
-      const int step = line.font->size + 3, y = 115 + (int)(36 * s.lineLag);
+      const LinePlaces at = places(line);
+      const int lift = (int)(36 * s.lineLag), y = at.current + lift;
       if (line.second[0]) {
-        sungText(c, s, 18, y + 1 - step, 284, *line.font, line.first, 0, lit, kCream, card, lag, Align::Center);
-        sungText(c, s, 18, y + 2, 284, *line.font, line.second, line.second - s.currentLine, lit, kCream, card, lag, Align::Center);
-      } else sungText(c, s, 18, y - line.font->size / 2, 284, *line.font, line.first, 0, lit, kCream, card, lag, Align::Center);
+        sungText(c, s, 18, y, 284, *line.font, line.first, 0, lit, kCream, card, lag, Align::Center);
+        sungText(c, s, 18, at.second + lift, 284, *line.font, line.second, line.second - s.currentLine, lit, kCream, card, lag, Align::Center);
+      } else sungText(c, s, 18, y, 284, *line.font, line.first, 0, lit, kCream, card, lag, Align::Center);
     }
     c.clip(145, 27);
     sideLine(c, 12, 151 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.nextLine, s.nextPicture, Align::Center);
@@ -279,7 +296,7 @@ class GaugesLook {
     for (int i = 0; s.bars && i < 16; i++) {
       const int level = s.spectrum[2 * i] > s.spectrum[2 * i + 1] ? s.spectrum[2 * i] : s.spectrum[2 * i + 1];
       const int height = (level * tallest + 127) / 255;
-      c.roundRect(15 + i * 37 / 2, bottom - height, 12, height, 4, kMint);
+      c.roundRect(15 + i * 37 / 2, bottom - height, 12, height, 4, accent(s));
     }
   }
 

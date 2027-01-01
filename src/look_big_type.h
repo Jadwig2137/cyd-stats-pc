@@ -266,22 +266,25 @@ class BigTypeLook {
     large ? track(c, s, s.bars ? kCoverTop : 40) : smallTrack(c, s);
     // Between the track and the bars. Drawn first, so that lines on their way out stay whole.
     drawDots(c, s, 160, s.bars ? 80 : 134, s.bars ? 12 : 18, accent(s), kLine, kBlack);
-    const float lag = s.linesLag();
-    if (lag < 1 && !large && s.currentPicture && c.touches(66, 114)) {
-      const ScriptStyle style = {12, 296, 12, 296, Align::Left, kBarlow16, kBarlow16, kBarlow13, 66, 180, 18, 3, 0, 0, 34};
+    const float lag = s.linesLag(), gone = s.linesGone();
+    static const ScriptStyle style = {12, 296, 12, 296, Align::Left, kBarlow16, kBarlow16, kBarlow13, 66, 180, 18, 3, 0, 0, 34};
+    if (!large && gone < 1 && LineGlide::possible(s)) {
+      const GlideColors colors = {arriving(kGrey, kBlack, gone), arriving(accent(s), kBlack, gone), arriving(kWhite, kBlack, gone), arriving(kWhite, kBlack, gone)};
+      if (c.touches(66, 114)) LineGlide(s, style, kBarlow30, kBarlow22, places).draw(c, colors);
+    } else if (lag < 1 && !large && s.currentPicture && c.touches(66, 114)) {
       scriptLines(c, s, style, ScriptLayout(s, style), arriving(accent(s), kBlack, lag), arriving(kWhite, kBlack, lag), arriving(kGrey, kBlack, lag));
     } else if (lag < 1 && !large && c.touches(66, 114)) {
       const WrappedText line(s.currentLine, 296, s.lyricsMessage ? kBarlow22 : kBarlow30, kBarlow22);
-      // The three lines stay close together, however tall the middle one is.
-      const int step = line.font->size, tall = line.second[0] ? 2 * step : step;
-      const int previous = 124 - (tall + 40) / 2, current = previous + 20, next = current + tall + 4;
+      const LinePlaces at = places(line);
+      const int previous = at.previous, next = at.next, tall = next - at.current - 4;
+      const int current = at.current;
       const int lift = (int)(18 * s.lineLag), middle = current + (int)(34 * s.lineLag);
       const uint16_t dim = arriving(kGrey, kBlack, lag), lit = s.lyricsMessage ? kGrey : accent(s);
       if (lift) c.clip(previous - 6, 24);
       sideLine(c, 12, previous + lift, 296, kBarlow16, dim, s.previousLine, s.previousPicture);
       if (lift) c.clip(current - 2, tall + 2);
       sungText(c, s, 12, middle, 296, *line.font, line.first, 0, lit, kWhite, kBlack, lag);
-      if (line.second[0]) sungText(c, s, 12, middle + step + 1, 296, *line.font, line.second, line.second - s.currentLine, lit, kWhite, kBlack, lag);
+      if (line.second[0]) sungText(c, s, 12, middle + at.second - current, 296, *line.font, line.second, line.second - s.currentLine, lit, kWhite, kBlack, lag);
       if (lift) c.clip(next - 4, 180 - next + 4);
       sideLine(c, 12, next + lift, 296, kBarlow16, dim, s.nextLine, s.nextPicture);
       c.unclip();
@@ -289,8 +292,15 @@ class BigTypeLook {
     const int bottom = barsBottom(s), tallest = barsHeight(s);
     for (int i = 0; s.bars && i < 32; i++) {
       const int height = (s.spectrum[i] * tallest + 127) / 255;
-      c.rect(12 + i * 298 / 32, bottom - height, 7, height, kWhite);
+      c.rect(12 + i * 298 / 32, bottom - height, 7, height, accent(s));
     }
+  }
+
+  // The three lyric lines stay close together, however tall the middle one is.
+  static LinePlaces places(const WrappedText &line) {
+    const int step = line.font->size, tall = line.second[0] ? 2 * step : step;
+    const int previous = 124 - (tall + 40) / 2, current = previous + 20;
+    return {previous, current, current + step + 1, current + tall + 4, 0, 0};
   }
 
   static uint16_t role(PluginColor color) {

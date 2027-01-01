@@ -85,10 +85,10 @@ static void checkStore() {
   // The next packet repeats the window.
   store.want(window({11, 12, 13, 14}), 1);
   CHECK(store.find(12, 0));
-  // One line further it is the previous line and only needed small.
+  // One line further it is the previous line. Its large picture stays for the way up, but is not ordered.
   CHECK(give(store, message(12, 1)));
   store.want(window({12, 13, 14, 15}), 1);
-  CHECK(!store.find(12, 0) && store.find(12, 1));
+  CHECK(store.find(12, 0) && store.find(12, 1) && need(store).find("[12,0]") == std::string::npos);
 
   // Too late, but not wrong.
   CHECK(give(store, message(11, 1)) && !store.find(11, 1));
@@ -114,6 +114,18 @@ static void checkStore() {
   store.want(window({12, 13, 14, 15}), 1);
   CHECK(order(store).find("\"set\":3,\"width\":256,\"size\":28,\"height\":50,\"small\":15,\"center\":false") != std::string::npos);
   CHECK(!give(store, message(13, 0, 3, 257, 10)) && give(store, message(13, 0, 3, 256, 50)) && store.find(13, 0));
+}
+
+// The large picture of the line that has just passed is there while the three lines ahead arrive, and goes a line later.
+static void checkPassed() {
+  static LyricPictures store;
+  store.want(window({11, 12, 13, 14}), 1);
+  CHECK(give(store, message(12, 0)));
+  store.want(window({12, 13, 14, 15}), 1);
+  CHECK(give(store, message(13, 0)) && give(store, message(14, 0)) && give(store, message(15, 0)));
+  CHECK(store.find(12, 0) && store.find(13, 0) && store.find(14, 0) && store.find(15, 0));
+  store.want(window({13, 14, 15, 16}), 1);
+  CHECK(!store.find(12, 0) && store.find(13, 0));
 }
 
 // Every ordered picture finds a place, however the song moves.
@@ -233,6 +245,7 @@ static void checkHttp() {
 int main() {
   checkOrders();
   checkStore();
+  checkPassed();
   checkWalk();
   checkDrawing();
   checkHttp();
