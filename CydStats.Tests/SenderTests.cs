@@ -49,6 +49,61 @@ public class SenderTests
     }
 
     [Fact]
+    public async Task AnEmptyResultIsAskedAgainAfterTenMinutes()
+    {
+        int calls = 0;
+        var feed = new LyricsFeed((q, _) => { calls++; return Task.FromResult<IReadOnlyList<LyricLine>>(calls < 3 ? [] : Lines("late")); }, _ => { });
+        feed.Update(first, 0, default);
+        feed.Update(first, 599999, default);
+        Assert.Equal(1, calls);
+        feed.Update(first, 600000, default);
+        // From then on the client, which answers from memory, decides when to ask LRCLIB.
+        feed.Update(first, 629999, default);
+        Assert.Equal(2, calls);
+        feed.Update(first, 630000, default);
+        feed.Update(first, 3600000, default);
+        Assert.Equal(3, calls);
+        Assert.Single(feed.For(first));
+        await feed.Stop();
+    }
+
+    sealed class SlowServer(Func<System.Net.Http.HttpResponseMessage> reply) : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(reply());
+    }
+
+    // The client counts from the answer and the feed from the question, so the first try after ten minutes is too early.
+    [Fact]
+    public async Task AMissThatTookAWhileIsStillAskedAgainSoon()
+    {
+        long now = 0;
+        int requests = 0;
+        using var http = new System.Net.Http.HttpClient(new SlowServer(() =>
+        {
+            requests++;
+            now += 2000;
+            return new(System.Net.HttpStatusCode.NotFound);
+        }));
+        var client = new LyricsClient(http, () => now) { Delay = (_, _) => Task.CompletedTask };
+        var feed = new LyricsFeed(client.Find, _ => { });
+        var track = first with { Album = "" };
+        for (long poll = 0; poll <= 660000; poll += 1000)
+        {
+            now = Math.Max(now, poll);
+            feed.Update(track, poll, default);
+            if (poll == 599000) Assert.Equal(3, requests);
+        }
+        Assert.Equal(6, requests);
+        await feed.Stop();
+    }
+
+    // The search path makes several requests.
+    [Fact]
+    public void ALookupHasFifteenSeconds() =>
+        Assert.Equal(15000, Assert.Single(typeof(LyricsFeed).GetConstructors()).GetParameters()[2].DefaultValue);
+
+    [Fact]
     public async Task FailedLookupsAreRetriedSlowlyAndLoggedOnceWithoutTheTitle()
     {
         int calls = 0;
@@ -202,11 +257,32 @@ public class SenderTests
         public void Dispose() { }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SavedLyricsGoWhenTheSenderStartsWithLyricsOff(bool lyrics)
+    {
+        var folder = Directory.CreateTempSubdirectory("cyd-lyrics-").FullName;
+        try
+        {
+            var store = new LyricsStore(folder);
+            store.Write(first, new("[00:01.00]saved", null, false));
+            // Lyrics that are too old go as soon as the sender starts, without a new song.
+            var old = Path.Combine(folder, new string('a', 64) + ".json");
+            File.WriteAllText(old, "{}");
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-31));
+            await Run("", new() { Lyrics = lyrics }, packets: 3, store: store);
+            Assert.False(File.Exists(old));
+            Assert.Equal(lyrics, store.Read(first) != null);
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
     // Runs the real loop against a fake board until it has received the given number of packets.
     // Seconds are simulated unless real is set, so a busy machine does not change the times.
     static async Task<(Board Board, int Levels, List<string> Log)> Run(string capabilities, Music music, string state = "playing",
         int packets = 3, Action<Sender>? started = null, bool real = false, Track? playing = null,
-        Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? find = null, string answer = "")
+        Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>>? find = null, string answer = "", LyricsStore? store = null)
     {
         long now = 0;
         var settings = new Settings { Music = music, Connection = { Mode = "usb_only" }, Sensors = { LhmEnabled = false } };
@@ -221,6 +297,7 @@ public class SenderTests
             Connect = command => new Transport(settings, command, factory: _ => board),
             FindLyrics = find ?? ((_, _) => Task.FromResult(Lines("line"))),
             Levels = _ => { levels++; return new byte[32]; },
+            LyricsStore = store,
             Pace = real ? null : new(() => now, async (ms, ct) => { now += ms; await Task.Delay(1, ct); })
         };
         using var stop = new CancellationTokenSource();

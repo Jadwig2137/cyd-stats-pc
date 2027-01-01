@@ -261,12 +261,29 @@ public class TelemetryTests
     }
 
     [Fact]
+    public void SendsAtMostSixtyFourWordsStartingWithTheCurrentLine()
+    {
+        static string Words(int count) => string.Join(',', Enumerable.Range(0, count).Select(i => $"{2 * i}:{i}"));
+        LyricLine[] lines = [new(1, "previous", Words: Words(20)), new(9, "current", Words: Words(32)), new(20, "next", Words: Words(32)),
+            new(30, "after", Words: Words(3)), new(40, "none"), new(50, "last", Words: Words(29))];
+        string?[] Sent() => [.. Sender.Outgoing(Playing(10), lines, 0, 10000, (all, _) => all).Lyrics!.Select(x => x.Words)];
+        Assert.Equal(6, Sent().Length);
+        Assert.Equal(new[] { null, lines[1].Words, lines[2].Words, null, null, null }, Sent());
+        // With fewer words ahead, the previous line keeps its own.
+        lines[2] = lines[2] with { Words = Words(3) };
+        Assert.Equal(new[] { lines[0].Words, lines[1].Words, lines[2].Words, lines[3].Words, null, null }, Sent());
+        lines[5] = lines[5] with { Words = Words(26) };
+        Assert.Equal(new[] { null, lines[1].Words, lines[2].Words, lines[3].Words, null, lines[5].Words }, Sent());
+    }
+
+    [Fact]
     public void LongestPacketStaysBelowTheFirmwareDocument()
     {
         // Every character is escaped as six bytes.
         var text = new string('ź', 180);
         var track = new Track(new Song(text, text, text, text, "playing", 604799.123456, 604800, new string('f', 20), 65535), MeasuredAt: 0);
-        var lines = Enumerable.Range(0, 9).Select(i => new LyricLine(604000.123 + i, new string('ź', 400), "夜" + i)).ToArray();
+        var words = string.Join(',', Enumerable.Range(0, 32).Select(i => $"{148 + i}:{65504 + i}"));
+        var lines = Enumerable.Range(0, 9).Select(i => new LyricLine(604000.123 + i, new string('ź', 400), "夜" + i, words)).ToArray();
         var song = Sender.Outgoing(track, lines, 5000, 333, (all, _) => all, "original");
         Assert.Equal(3, song.Lyrics!.Count);
         Assert.All(song.Lyrics, x => Assert.Equal(180, x.Text.Length));
@@ -276,7 +293,8 @@ public class TelemetryTests
         const long bytes = 999999999999999;
         var sample = new Sample(new(x, x, x, bytes, bytes, x * 1e9, x * 1e9, x * 1e9, x * 1e9), new(x, x, bytes, bytes, x, x));
         var packet = Sender.Payload(sample, song, weather, 123456789.123, 65535);
-        Assert.InRange(packet.Length, 8000, 10240);
+        // The board's document of 12288 bytes keeps the text decoded, two bytes for each six sent here.
+        Assert.InRange(packet.Length, 8000, 11264);
 
         var normal = Sender.Outgoing(track, lines.Select(l => l with { Text = new string('a', 60) }).ToArray(), 0, 333, (all, _) => all);
         Assert.Equal(6, normal.Lyrics!.Count);

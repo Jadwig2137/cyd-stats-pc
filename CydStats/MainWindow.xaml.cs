@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string StartupName = "CYD Stats v3";
     readonly string preference = Path.Combine(Store.Folder, "show-on-taskbar");
+    readonly LyricsStore lyricsStore;
 
     public MainWindow() : this(false) { }
 
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
         this.agents = agents ?? (plugins == null ? CreateAgents() : null);
         this.plugins = plugins ?? new(Path.Combine(Store.Folder, "plugins")) { Agents = this.agents!.Tracker, Programs = programs.Read };
         this.settingsFile = settingsFile ?? Store.FileName;
+        lyricsStore = new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(this.settingsFile))!, "lyrics"));
         temperatures = new CpuSource(Log);
         Ask = ShowPrompt;
         InitializeComponent();
@@ -107,7 +109,8 @@ public partial class MainWindow : Window
         logBox.ScrollToEnd();
     }
     internal Sender CreateSender(Action<Live> update) =>
-        new(saved.Copy(), update, Log, () => temperatures.Temperature) { Plugins = plugins, Session = session };
+        new(saved.Copy(), update, Log, () => temperatures.Temperature)
+        { Plugins = plugins, Session = session, LyricsStore = lyricsStore };
     void Start()
     {
         if (active != null || quitting) return;
@@ -188,6 +191,8 @@ public partial class MainWindow : Window
         else Store.Save(next, settingsFile);
         settingsNotBackedUp = false;
         saved = next;
+        // Who turns lyrics off does not expect a record of the songs to stay.
+        if (!next.Music.Lyrics) lyricsStore.Clear();
         plugins.RotationSeconds = next.Plugins.RotationSeconds;
     }
     async void ToggleSender(object? sender, RoutedEventArgs e)

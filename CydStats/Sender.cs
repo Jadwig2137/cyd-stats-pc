@@ -78,10 +78,10 @@ public sealed class DeviceRequests
 
 // Keeps the lyrics of the playing track. Its problems are logged and never reach telemetry.
 public sealed class LyricsFeed(Func<TrackQuery, CancellationToken, Task<IReadOnlyList<LyricLine>>> find,
-    Action<string> log, int timeout = 8000)
+    Action<string> log, int timeout = 15000)
 {
     const int Retry = 30000;
-    record Result(TrackQuery Query, IReadOnlyList<LyricLine> Lines);
+    record Result(TrackQuery Query, IReadOnlyList<LyricLine> Lines, long At);
     readonly Lock gate = new();
     readonly List<Task> replaced = [];
     volatile Result? found;
@@ -117,16 +117,18 @@ public sealed class LyricsFeed(Func<TrackQuery, CancellationToken, Task<IReadOnl
                 replaced.Add(lookup);
                 lookup = Task.CompletedTask;
             }
-            if (found is { } result && Same(result.Query, query) || !lookup.IsCompleted || now < next) return;
+            // Lyrics may be added while the song plays, so an empty result does not stay for ever.
+            if (found is { } result && Same(result.Query, query) && (result.Lines.Count > 0 || now - result.At < LyricsClient.FirstMiss)
+                || !lookup.IsCompleted || now < next) return;
             next = now + Retry;
             request?.Dispose();
             request = CancellationTokenSource.CreateLinkedTokenSource(ct);
             request.CancelAfter(timeout);
-            lookup = Lookup(query, request.Token, ct);
+            lookup = Lookup(query, now, request.Token, ct);
         }
     }
 
-    async Task Lookup(TrackQuery query, CancellationToken limited, CancellationToken ct)
+    async Task Lookup(TrackQuery query, long asked, CancellationToken limited, CancellationToken ct)
     {
         try
         {
@@ -134,7 +136,9 @@ public sealed class LyricsFeed(Func<TrackQuery, CancellationToken, Task<IReadOnl
             lock (gate)
             {
                 if (!Same(query, wanted)) return;
-                found = new(query, lines);
+                // The time of the first empty answer stays. From ten minutes on the feed then keeps asking, and the client,
+                // which answers from memory until then, decides when LRCLIB is asked again.
+                found = new(query, lines, found is { Lines.Count: 0 } before && Same(before.Query, query) ? before.At : asked);
                 failed = false;
             }
         }
@@ -238,6 +242,8 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
 
     // Belongs to the app and outlives the sender. Without it the display gets no plugin messages.
     public PluginService? Plugins { get; init; }
+    // Lyrics kept on disk, in the app's folder. Without it they are only kept in memory.
+    public LyricsStore? LyricsStore { get; init; }
     // Belongs to the app too. Without it the PC counts as unlocked.
     public SessionLock? Session { get; init; }
     public Nudge PlayerChanged => media.Changed;
@@ -252,6 +258,7 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         song = song with { Follow = !MusicSource.IsBrowser(song.Source) || lines is { Count: > 0 } };
         if (lines == null) return song;
         var lyrics = new List<LyricLine>();
+        int current = 0;
         double offset = offsetMs / 1000d;
         // The previous, current and next line always fit. The display gets the rest a second later.
         int room = 3 * 180;
@@ -265,11 +272,22 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
                     // The display drops a line that is not later than the one before it.
                     var t = Math.Round(line.T + offset, 2);
                     if (lyrics.Count > 0 && t <= lyrics[^1].T) t = Math.Round(lyrics[^1].T + 0.01, 2);
-                    lyrics.Add(new(t, text, japanese == "romaji" ? null : line.Original));
+                    if (line.T <= position - offset) current = lyrics.Count;
+                    lyrics.Add(new(t, text, japanese == "romaji" ? null : line.Original, line.Words));
                 }
         }
         // Telemetry goes out even if the lyrics cannot be used.
         catch (Exception) { lyrics.Clear(); }
+        // The display's memory for one message holds this many word times. The current line counts most, then those ahead.
+        int words = 64;
+        for (int n = 0; n < lyrics.Count; n++)
+        {
+            int i = (current + n) % lyrics.Count;
+            if (lyrics[i].Words is not { } times) continue;
+            int count = times.AsSpan().Count(',') + 1;
+            if (count <= words) words -= count;
+            else lyrics[i] = lyrics[i] with { Words = null };
+        }
         return song with { Lyrics = lyrics, Romaji = japanese == "original" ? false : null };
     }
 
@@ -342,8 +360,13 @@ public sealed class Sender(Settings settings, Action<Live> update, Action<string
         WebApplication? remote = null;
         var endpoint = settings.Media ?? new CommandEndpoint();
         var jobs = new List<Task>();
-        var lyrics = settings.Music.Lyrics ? new LyricsFeed(FindLyrics ?? new LyricsClient(lyricsHttp).Find, log) : null;
+        if (!settings.Music.Lyrics) LyricsStore?.Clear();
+        var lyrics = settings.Music.Lyrics
+            ? new LyricsFeed(FindLyrics ?? new LyricsClient(lyricsHttp, store: LyricsStore).Find, log) : null;
         var levels = Levels;
+        // Old lyrics leave the disk even if no new song comes along.
+        if (lyrics != null && LyricsStore is { } kept)
+            jobs.Add(Background("Lyrics", _ => { kept.Prune(); return Task.CompletedTask; }, log, ct));
         var jump = new Nudge();
         if (Session != null) Session.Changed += jump.Set;
         try

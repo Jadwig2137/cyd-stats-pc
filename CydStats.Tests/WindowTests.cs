@@ -32,6 +32,35 @@ public class WindowTests
     }
 
     [Fact]
+    public void SavingWithSyncedLyricsOffDeletesTheSavedLyrics()
+    {
+        Exception? error = null;
+        var root = Directory.CreateTempSubdirectory("cyd-lyrics-").FullName;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var window = new MainWindow(true, settingsFile: Path.Combine(root, "settings.json"));
+                var store = window.CreateSender(_ => { }).LyricsStore!; // Not started.
+                var track = new TrackQuery("Title", "Artist", "", 200);
+                store.Write(track, new("[00:01.00]saved", null, false));
+                Assert.True(Directory.Exists(Path.Combine(root, "lyrics")));
+                window.Persist(new Settings { Music = { Lyrics = true } });
+                Assert.NotNull(store.Read(track));
+                window.Persist(new Settings { Music = { Lyrics = false } });
+                Assert.False(Directory.Exists(Path.Combine(root, "lyrics")));
+                ((IDisposable)window.FindName("Tray")).Dispose();
+            }
+            catch (Exception ex) { error = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
+        Directory.Delete(root, true);
+        Assert.Null(error);
+    }
+
+    [Fact]
     public void RenderAllPagesAndReadDefaultsWithoutConnecting()
     {
         Exception? error = null;

@@ -214,7 +214,7 @@ public partial class MainWindow
                 Field("weather.units","Temperature","celsius","fahrenheit"),Field("weather.refresh_minutes","Refresh interval (minutes)")),
             PanelFor(new StackPanel { Children = {
                 Label("Music", 16, bold:true),
-                Note("Synced lyrics sends the title, artist, album and duration of whatever Windows reports as playing, including browser videos, to lrclib.net. The spectrum works over USB only."),
+                Note("Synced lyrics sends the title, artist, album and duration of whatever Windows reports as playing, including browser videos, to lrclib.net. Answers are also saved on this PC for up to 30 days, so that known songs need no request; turning Synced lyrics off and saving deletes them. The spectrum works over USB only."),
                 FieldGrid(Field("music.lyrics","Synced lyrics"),Field("music.lyrics_offset_ms","Lyrics offset (±5000 ms, positive = later)"),
                     Field("music.japanese_lyrics","Japanese lyrics",[..scripts.Values]),
                     Field("music.spectrum","Audio spectrum"),Field("music.spectrum_device","Spectrum sound"),
