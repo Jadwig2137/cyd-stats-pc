@@ -2,7 +2,7 @@
 
 ## 5.5.1 (2027-01-01)
 
-The colour flows through a word instead of changing it at once. The user had tried 5.5.0 on the board: the highlight was right, but the words jumped. Not flashed yet.
+The colour flows through a word instead of changing it at once. The user had tried 5.5.0 on the board: the highlight was right, but the words jumped.
 
 More songs have a highlight. 5.5.0 threw away word times whose line started more than 0.02 s apart in the two texts of one LRCLIB entry. In nine songs of the user's queue, LRCLIB alone had word times for 2 songs before and for 5 after, for example 70 of 70 lines instead of 3.
 
@@ -14,7 +14,14 @@ More songs have a highlight. 5.5.0 threw away word times whose line started more
 
 **PENDING on the board**
 
-- [ ] The flow and the spectrum are smooth while someone sings. Compare `average_render_ms` and `max_loop_gap_ms` with 5.5.0: 23 and 814 ms after 14 minutes of music.
+- [ ] The flow and the spectrum look smooth to the user while someone sings.
+
+**On the board** (2027-01-01): app 5.5.1 was built from `062b540`, and firmware 5.5.1 was flashed over USB with the app's own flashing code.
+
+- Two songs with word times, measured while they were sung: **24 to 25** and **22 to 24 frames per second**, the spectrum included.
+- Average render 24 ms, longest 46 ms. 5.5.0 had 22 and 52 ms after 36 minutes of music.
+- No CRC errors and no rejected frames. Lowest free memory 109 KB after 4 minutes.
+- `max_loop_gap_ms` was 1,121 from the first seconds after the start and did not grow. 5.5.0 had 855 ms.
 
 ## 5.5.0 (2027-01-01)
 
@@ -34,7 +41,7 @@ The current lyric line is coloured word by word, breaks are also found from the 
 
 **PENDING on the board**
 
-- [ ] Lowest free memory after an hour with music. It was still 89 KB after 14 minutes. That is less than in earlier versions (114 KB just before this flash).
+- [ ] Lowest free memory after an hour with music. With 5.5.0 it was still 89 KB after 36 minutes. That is less than in earlier versions (114 KB just before this flash).
 - [x] A song with word times: the highlight fits the singing (said by the user).
 - [ ] The same in the other two looks.
 - [ ] A song with many short words: `last_render_ms` and `max_loop_gap_ms` in `/status`, touch and spectrum stay as before.
