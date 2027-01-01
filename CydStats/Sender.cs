@@ -27,8 +27,8 @@ public static class Weather
         var place = locations.FirstOrDefault(x => string.Equals((string?)x?["country"], country, StringComparison.OrdinalIgnoreCase)) ?? locations[0]!;
         string url = $"https://api.open-meteo.com/v1/forecast?latitude={place["latitude"]}&longitude={place["longitude"]}" +
             "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&temperature_unit=" + f.Units +
-            // Enough to look an hour ahead until the next refresh.
-            $"&minutely_15=precipitation,snowfall&forecast_minutely_15={Math.Clamp((f.RefreshMinutes + 75 + 14) / 15, 8, 96)}&timeformat=unixtime";
+            // Enough to look an hour ahead until the next refresh. The first value is about the past, and its time up to 15 minutes old.
+            $"&minutely_15=precipitation,snowfall&forecast_minutely_15={Math.Clamp((f.RefreshMinutes + 105 + 14) / 15, 8, 96)}&timeformat=unixtime";
         var answer = JsonNode.Parse(await http.GetStringAsync(url, ct))!;
         var current = answer["current"]!;
         int code = (int)current["weather_code"]!;

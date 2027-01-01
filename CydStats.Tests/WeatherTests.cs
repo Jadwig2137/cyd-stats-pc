@@ -39,10 +39,10 @@ public class WeatherTests
     [Theory]
     [InlineData(1, 8)]
     [InlineData(10, 8)]
-    [InlineData(45, 8)]
-    [InlineData(46, 9)]
-    [InlineData(60, 9)]
-    [InlineData(180, 17)]
+    [InlineData(15, 8)]
+    [InlineData(16, 9)]
+    [InlineData(60, 11)]
+    [InlineData(180, 19)]
     [InlineData(1440, 96)]
     public async Task AsksForEnoughStepsToLastUntilTheNextRefresh(int refresh, int steps)
     {

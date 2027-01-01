@@ -225,7 +225,7 @@ Some displays show medium tones too bright. Firmware 5.6 corrects that for the w
 
 ## Rain and snow
 
-With **Sources → Weather** on, the display says when rain or snow starts within the next hour, for example `Rain in 25 min`. The text stands next to the weather, on Home and on the clock of a locked PC. From 15 minutes before the start, a banner also appears once for 10 seconds, over the lyrics too. Tap it to hide it. It never wakes a dark display.
+With **Sources → Weather** on, the display says when rain or snow starts within the next hour, for example `Rain in 25 min`. The text stands next to the weather, on the clock of a locked PC and where the chosen look and layout of Home show the weather. From 15 minutes before the start, a banner also appears once for 10 seconds, over the lyrics too. Tap it to hide it. It never wakes a dark display.
 
 The forecast comes from Open-Meteo in steps of 15 minutes, so the minutes are rounded to 5. In Central Europe and North America the steps are real, elsewhere Open-Meteo derives them from hourly values. Nothing is announced while it already rains. It needs the 5.6.0 app and firmware.
 
