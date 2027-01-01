@@ -2,7 +2,7 @@
 
 ## 5.5.0 (2027-01-01)
 
-The current lyric line is coloured word by word, breaks are also found from the end of sung lines, and lyrics are kept on the PC. Not flashed yet.
+The current lyric line is coloured word by word, breaks are also found from the end of sung lines, and lyrics are kept on the PC.
 
 - Full C# suite: **989 passed**, 121 of them new.
 - Firmware host tests: **15 of 15 passed**, and `display.h` compiles with the board's language version. All 171 earlier pictures of `looks_test` are the same, byte for byte.
@@ -12,10 +12,13 @@ The current lyric line is coloured word by word, breaks are also found from the 
 - Waiting words in Levels have a contrast of at least 3.15:1 on every cover colour the app can send.
 - The largest telemetry message was read with the board's JSON library on the PC: 5.2 KB of its 12 KB.
 - A separate review found ten points. Nine were fixed with tests. The tenth is intended: on a pause the exact position counts, so the last word can turn back.
-- The real LRCLIB answered one exact request and one new search in the expected form. The finished app has not asked it yet.
+- The finished code asked the real LRCLIB for three well-known songs, each in under 0.8 s. One had word times for all 37 lines and three breaks that its plain lyrics do not mark. The other two had lyrics without word times. From disk each took under 0.02 s.
+
+**On the board** (2027-01-01): app 5.5.0 was built from `d0ad3e5`, and firmware 5.5.0 was flashed over USB from `COM3` with the app's own flashing code. The board reported 5.5.0 and received data over USB. In the first two minutes, with no lyrics on the screen, a frame took 25 ms on average and 52 ms at most, free memory was about 113 KB with a minimum of 89 KB, and there were no CRC errors. The app asked LRCLIB for the current song, which has no lyrics there, and saved that.
 
 **PENDING on the board**
 
+- [ ] Lowest free memory after an hour with music. 89 KB is less than in earlier versions (114 KB just before this flash).
 - [ ] A song with word times in all three looks: the highlight fits the singing. If not, try **Lyrics offset (ms)**.
 - [ ] A song with many short words: `last_render_ms` and `max_loop_gap_ms` in `/status`, touch and spectrum stay as before.
 - [ ] A break that the lyrics do not mark shows the spectrum and the dots.
