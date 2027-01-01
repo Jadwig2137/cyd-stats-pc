@@ -1,5 +1,17 @@
 # Verification snapshot
 
+## 5.5.1 (2027-01-01)
+
+The colour flows through a word instead of changing it at once. The user had tried 5.5.0 on the board: the highlight was right, but the words jumped. Not flashed yet.
+
+- Firmware host tests: **15 of 15 passed**, firmware source tests passed. Firmware build: **SUCCESS**, RAM 104,276 bytes (31.8%), application flash 1,601,781 bytes (81.5%).
+- All 171 pictures without word times and 1,248 sung lines at rest are the same as in 5.5.0, byte for byte.
+- Looked at as an animation in all three looks, from the real drawing code.
+
+**PENDING on the board**
+
+- [ ] The flow and the spectrum are smooth while someone sings. Compare `average_render_ms` and `max_loop_gap_ms` with 5.5.0: 23 and 814 ms after 14 minutes of music.
+
 ## 5.5.0 (2027-01-01)
 
 The current lyric line is coloured word by word, breaks are also found from the end of sung lines, and lyrics are kept on the PC.
@@ -18,8 +30,9 @@ The current lyric line is coloured word by word, breaks are also found from the 
 
 **PENDING on the board**
 
-- [ ] Lowest free memory after an hour with music. 89 KB is less than in earlier versions (114 KB just before this flash).
-- [ ] A song with word times in all three looks: the highlight fits the singing. If not, try **Lyrics offset (ms)**.
+- [ ] Lowest free memory after an hour with music. It was still 89 KB after 14 minutes. That is less than in earlier versions (114 KB just before this flash).
+- [x] A song with word times: the highlight fits the singing (said by the user).
+- [ ] The same in the other two looks.
 - [ ] A song with many short words: `last_render_ms` and `max_loop_gap_ms` in `/status`, touch and spectrum stay as before.
 - [ ] A break that the lyrics do not mark shows the spectrum and the dots.
 - [ ] A song heard before shows its lyrics at once, also without internet.

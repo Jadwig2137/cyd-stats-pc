@@ -203,6 +203,33 @@ int main() {
     // Leading spaces are dropped from the text, so the characters would no longer fit.
     CHECK(w.add(4, " ab cd ef", 0, "0:0,4:1,7:2") && !w.timed(3));
   }
+  {
+    // How much of the newest word is sung: from its start to the next one, 0.7 s at most.
+    const auto near = [](float a, float b) { return fabsf(a - b) < 0.005f; };
+    LyricsWindow w;
+    CHECK(w.add(10, "aa bb cc dd", 0, "0:0,3:40,6:240,9:300"));
+    CHECK(w.wordPart(0, 9) == 0 && w.wordPart(0, NAN) == 0 && w.wordStart(0, 9) == 0);
+    CHECK(w.wordPart(0, 10) < 0.01f && w.wordStart(0, 10) == 0);
+    CHECK(near(w.wordPart(0, 10.2f), 0.5f) && w.wordStart(0, 10.2f) == 0);  // 0.4 s long.
+    CHECK(w.wordStart(0, 10.4f) == 3 && w.sung(0, 10.4f) == 6 && w.wordPart(0, 10.4f) < 0.01f);
+    CHECK(near(w.wordPart(0, 10.75f), 0.5f));  // 2 s to the next word, but 0.7 s at most.
+    CHECK(w.wordPart(0, 11.1f) == 1 && w.wordPart(0, 12) == 1 && w.wordStart(0, 12) == 3);
+    CHECK(near(w.wordPart(0, 12.7f), 0.5f) && w.wordStart(0, 12.7f) == 6);
+    // The last word without a next line takes 0.7 s.
+    CHECK(w.wordStart(0, 13.35f) == 9 && near(w.wordPart(0, 13.35f), 0.5f) && w.wordPart(0, 13.7f) == 1 && w.wordPart(0, 99) == 1);
+    CHECK(near(w.wordPart(0, 10.2f), 0.5f));  // A seek back takes the part back.
+    // With a next line it ends there at the latest.
+    CHECK(w.add(13.4f, "ee ff gg", 0, "0:0,3:50,6:50"));
+    CHECK(near(w.wordPart(0, 13.2f), 0.5f) && w.wordPart(0, 13.4f) == 1);
+    // Words that start together: no time in between, and what has started is sung.
+    CHECK(w.wordStart(1, 13.9f) == 6 && w.sung(1, 13.9f) == 8 && w.wordPart(1, 13.9f) < 0.01f);
+    CHECK(near(w.wordPart(1, 14.25f), 0.5f));
+    CHECK(w.add(20, "hh ii", 0, "0:0,3:0") && w.wordStart(2, 20) == 3 && w.sung(2, 20) == 5 && w.wordPart(2, 20) < 0.01f);
+    // A next line before the last word ends it at once.
+    CHECK(w.add(20.1f, "jj kk", 0, "0:0,3:900") && w.wordPart(2, 20.1f) == 1);
+    CHECK(w.add(40, "plain line"));
+    CHECK(w.wordPart(4, 0) == 1 && w.wordPart(4, NAN) == 1 && w.wordPart(-1, 5) == 1 && w.wordPart(5, 5) == 1 && w.wordStart(4, 50) == 0);
+  }
   puts("lyrics_window_test: OK");
   return 0;
 }

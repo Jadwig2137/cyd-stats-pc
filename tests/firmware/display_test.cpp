@@ -1121,7 +1121,7 @@ static void openWords(Rig &r) {
 }
 
 static void wordsLightUp() {
-  // Without the spectrum: the word comes between the repaints of the seconds.
+  // Without the spectrum: the word comes between the repaints of the seconds and then flows.
   for (Look look : looks) for (int mode = 0; mode < 3; mode++) {
     Rig r;
     r.d.config.look = look;
@@ -1131,26 +1131,33 @@ static void wordsLightUp() {
     openWords(r);
     const uint32_t start = r.board.now;
     r.run(2900);
-    CHECK(r.d.ui.timedLine && r.d.ui.sung == 4 && r.d.ui.wordLag == 0);
+    CHECK(r.d.ui.timedLine && r.d.ui.sung == 4 && r.d.ui.wordPart == 1);
     while (r.d.ui.sung == 4 && r.board.now - start < 3500) r.pass();
-    CHECK(r.d.ui.sung == 8 && r.d.ui.position >= 3 && r.d.ui.position < 3.09f);
+    CHECK(r.d.ui.sung == 8 && r.d.ui.litBefore == 4 && r.d.ui.position >= 3 && r.d.ui.position < 3.09f);
     // Animations off or reduced motion: the first frame is final.
-    CHECK((r.d.ui.wordLag > 0) == (mode == 0));
+    CHECK((r.d.ui.wordPart < 1) == (mode == 0));
     CHECK(r.board.panel == whole(r.d.ui));
-    const int paints = r.board.paints();
-    r.run(200);
-    CHECK(r.d.ui.wordLag == 0 && r.board.panel == whole(r.d.ui));
-    CHECK(mode ? r.board.paints() <= paints + 1 : r.board.paints() >= paints + 3);
-    r.packet.position = 6.5f;
-    r.send();
-    r.run(200);
-    CHECK(r.d.ui.sung == 11);
     r.board.paintedAt.clear();
-    r.run(1500);
-    CHECK(r.board.paints() <= 2);  // Nothing more to light.
+    float last = r.d.ui.wordPart;
+    for (int i = 0; i < 160; i++) {
+      r.pass();
+      CHECK(r.d.ui.wordPart >= last && r.board.panel == whole(r.d.ui));
+      last = r.d.ui.wordPart;
+    }
+    CHECK(r.d.ui.wordPart == 1);
+    // 0.7 s of frames as in any movement.
+    CHECK(mode ? r.board.paints() <= 2 : r.board.paints() >= 12);
+    for (int i = 1; i < r.board.paints(); i++) CHECK(r.board.paintedAt[i] - r.board.paintedAt[i - 1] >= 33);
+    r.board.paintedAt.clear();
+    r.run(1000);
+    CHECK(r.board.paints() <= 2);  // At rest between the words.
+    r.packet.position = 6.9f;
+    r.send();
+    r.run(900);
+    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart == 1 && r.board.panel == whole(r.d.ui));
   }
 
-  // A word that starts during a step of the spectrum is drawn.
+  // A word that starts during a step of the spectrum is drawn, and no step leaves it half done.
   for (bool animations : {true, false}) {
     Rig r;
     r.d.config.animations = animations;
@@ -1168,13 +1175,49 @@ static void wordsLightUp() {
     CHECK(r.board.paintedAt.back() - repainted < 75);
     CHECK(r.board.firstRow < spectrumTop(r.d.ui));
     CHECK(r.board.panel == whole(r.d.ui));
-    playSound(r, 300);
+    for (int i = 0; i < 180; i++) {
+      playSound(r, 5);
+      // The rows of the lyric lines. The time above them may wait for the next full paint.
+      const Panel due = whole(r.d.ui);
+      CHECK(std::equal(due.begin() + 66 * 320, due.begin() + 170 * 320, r.board.panel.begin() + 66 * 320));
+    }
+    CHECK(r.d.ui.wordPart == 1);
+    // Afterwards the spectrum goes on in the bottom of the screen alone.
     r.d.scheduler.request();
     playSound(r, 100);
-    CHECK(r.d.ui.wordLag == 0 && r.board.panel == whole(r.d.ui));
+    r.board.firstRow = 240;
+    const uint32_t full = r.d.scheduler.renderPasses;
+    playSound(r, 300);
+    CHECK(r.d.scheduler.renderPasses == full && r.board.firstRow >= spectrumTop(r.d.ui) / 10 * 10);
   }
 
-  // A packet slightly behind does not darken a word.
+  // Paused inside a word the picture stands still, and so does a word when the data or the track ends in it.
+  for (int how = 0; how < 3; how++) for (bool sound : {false, true}) {
+    Rig r;
+    r.packet.overUsb = sound;
+    openWords(r);
+    r.words = {"0:0,4:480,8:600"};
+    if (how == 2) r.packet.media.duration = 5;
+    r.send();
+    r.run(1000);
+    if (how != 1) {  // 1: the packets stop. 0: paused. 2: the track ends while they come.
+      if (how == 0) r.packet.media.state = "paused";
+      r.packet.position = how == 0 ? 5 : 5.5f;
+      r.connected = true;
+      r.send();
+    }
+    r.run(6000);
+    CHECK(r.d.ui.timedLine && r.d.ui.sung == 8 && r.d.ui.wordPart > 0.1f && r.d.ui.wordPart < 0.5f);
+    const float part = r.d.ui.wordPart;
+    r.board.paintedAt.clear();
+    const uint32_t passes = r.d.scheduler.renderPasses;
+    if (sound && how == 0) playSound(r, 2000);
+    else r.run(2000);
+    CHECK(r.d.scheduler.renderPasses - passes <= 5);  // The repaints of the seconds and packets.
+    CHECK(r.d.ui.wordPart == part && r.board.panel == whole(r.d.ui));
+  }
+
+  // A packet slightly behind does not darken a word, a real seek takes the flow back.
   {
     Rig r;
     openWords(r);
@@ -1182,14 +1225,24 @@ static void wordsLightUp() {
     CHECK(r.d.ui.sung == 8);
     r.packet.position = 2.6f;
     r.send();
+    float last = r.d.ui.wordPart;
     for (int i = 0; i < 100; i++) {
       r.pass();
-      CHECK(r.d.ui.sung == 8);
+      CHECK(r.d.ui.sung == 8 && r.d.ui.wordPart >= last);
+      last = r.d.ui.wordPart;
     }
+    r.packet.position = 6.2f;
+    r.send();
+    r.run(100);
+    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart > 0.3f && r.d.ui.wordPart < 0.6f);
+    r.packet.position = 6.05f;  // A packet behind the last one is a seek back, also within the word.
+    r.send();
+    r.run(50);
+    CHECK(r.d.ui.sung == 11 && r.d.ui.wordPart < 0.3f && r.board.panel == whole(r.d.ui));
     r.packet.position = 0.5f;  // A real seek does.
     r.send();
     r.run(100);
-    CHECK(r.d.ui.sung == 4 && r.d.ui.wordLag == 0);
+    CHECK(r.d.ui.sung == 4 && r.d.ui.litBefore == 0 && r.d.ui.wordPart > 0.5f && r.board.panel == whole(r.d.ui));
   }
 
   // Lines without word times, messages and lines with a picture stay as they were.
@@ -1199,13 +1252,13 @@ static void wordsLightUp() {
     r.words.clear();
     r.send();
     r.run(200);
-    CHECK(!r.d.ui.timedLine && r.d.ui.sung == 0 && r.d.ui.wordLag == 0);
+    CHECK(!r.d.ui.timedLine && r.d.ui.sung == 0 && r.d.ui.wordPart == 1);
     r.words = {"0:0,4:300,8:600"};
     r.ids = {12, 13};
     r.send();
     CHECK(has(ordered(r), "[12,") && give(r, lyricPicture(12, 1, 0, 200, 28)));
     r.run(200);
-    CHECK(r.d.ui.currentPicture && !r.d.ui.timedLine);
+    CHECK(r.d.ui.currentPicture && !r.d.ui.timedLine && r.d.ui.wordPart == 1);
     r.lines.clear();
     r.send();
     r.run(200);

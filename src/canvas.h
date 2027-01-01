@@ -107,22 +107,47 @@ class Canvas {
   template <typename ColorAt>
   void shadedText(int x, int y, int width, const Font &font, ColorAt colorAt, const char *text, Align align = Align::Left) {
     if (!touches(y - font.size / 4, font.size + font.size / 2)) return;
-    size_t length = strlen(text);
-    int used = textWidth(font, text);
-    bool cut = used > width && !font.digitsOnly;
-    if (cut) {
-      const int dots = textWidth(font, "...");
-      length = fitPrefix(text, length, width, [&](size_t bytes) { return textWidth(font, text, bytes) + dots; });
-      used = textWidth(font, text, length) + dots;
-    }
-    int pen = align == Align::Left ? x : align == Align::Right ? x + width - used : x + (width - used) / 2;
-    const char *const start = text, *const end = text + length;
+    const Placed placed = place(x, width, font, text, align);
+    int pen = placed.pen;
+    const char *const start = text, *const end = text + placed.length;
     size_t last = 0;
     while (text < end) {
       last = (size_t)(text - start);
       pen = put(font, next(text), pen, y + font.baseline, colorAt(last));
     }
-    for (int i = 0; cut && i < 3; i++) pen = put(font, '.', pen, y + font.baseline, colorAt(last));
+    for (int i = 0; placed.cut && i < 3; i++) pen = put(font, '.', pen, y + font.baseline, colorAt(last));
+  }
+
+  static constexpr int kSoftEdge = 14;
+
+  // Like text() with three colours: the bytes before `from` are lit, those from `to` on are waiting, and
+  // those between light up column by column behind a soft edge. span is the width of that stretch and
+  // edge how far the edge has come from its left end, in sixteenths of a pixel: 0 leaves all of it
+  // waiting, (span + kSoftEdge) * 16 lights all of it. "..." goes with the last character before it.
+  void flowingText(int x, int y, int width, const Font &font, const char *text, Align align, size_t from, size_t to,
+                   int span, int edge, uint16_t lit, uint16_t waiting) {
+    if (!touches(y - font.size / 4, font.size + font.size / 2)) return;
+    const Placed placed = place(x, width, font, text, align);
+    const int left = placed.pen + textWidth(font, text, from < placed.length ? from : placed.length);
+    // Columns outside the stretch take the share of its nearest end, so that overhanging pixels of
+    // its letters are all waiting at the start and all lit at the end.
+    const auto column = [&](int at) {
+      const int inside = at < left ? left : at > left + span ? left + span : at;
+      const int share = (left * 16 + edge - inside * 16) * 2 / kSoftEdge;  // Of 32.
+      return share <= 0 ? waiting : share >= 32 ? lit : mix(waiting, lit, (uint32_t)share);
+    };
+    int pen = placed.pen;
+    const char *const start = text, *const end = text + placed.length;
+    size_t last = 0;
+    const auto draw = [&](uint32_t code) {
+      if (last >= from && last < to) pen = putColumns(font, code, pen, y + font.baseline, column);
+      else pen = put(font, code, pen, y + font.baseline, last < from ? lit : waiting);
+    };
+    while (text < end) {
+      last = (size_t)(text - start);
+      draw(next(text));
+    }
+    for (int i = 0; placed.cut && i < 3; i++) draw('.');
   }
 
   // Coloured like text and moved like text: at any height and within clip().
@@ -247,6 +272,40 @@ class Canvas {
     const Glyph &shape = glyph(font, code);
     if (shape.width) mask(font.bits + shape.offset, pen + shape.left, baseline - shape.top, shape.width, shape.height, color);
     return pen + shape.advance;
+  }
+
+  // put() with a colour for each column.
+  template <typename ColumnColor>
+  int putColumns(const Font &font, uint32_t code, int pen, int baseline, const ColumnColor &colorAt) {
+    const Glyph &shape = glyph(font, code);
+    const int stride = (shape.width + 1) / 2, x = pen + shape.left, y = baseline - shape.top;
+    for (int i = 0; i < shape.width; i++) {
+      const uint16_t color = colorAt(x + i);
+      for (int j = 0; j < shape.height; j++) {
+        const uint8_t pair = font.bits[shape.offset + j * stride + i / 2];
+        const uint32_t level = i & 1 ? pair & 15 : pair >> 4;
+        if (level) blend(x + i, y + j, color, (level * 34 + 8) >> 4);
+      }
+    }
+    return pen + shape.advance;
+  }
+
+  // Where a line of text goes: how many of its bytes are shown, the left end and whether "..." follows.
+  struct Placed {
+    size_t length;
+    int pen;
+    bool cut;
+  };
+  static Placed place(int x, int width, const Font &font, const char *text, Align align) {
+    size_t length = strlen(text);
+    int used = textWidth(font, text);
+    const bool cut = used > width && !font.digitsOnly;
+    if (cut) {
+      const int dots = textWidth(font, "...");
+      length = fitPrefix(text, length, width, [&](size_t bytes) { return textWidth(font, text, bytes) + dots; });
+      used = textWidth(font, text, length) + dots;
+    }
+    return {length, align == Align::Left ? x : align == Align::Right ? x + width - used : x + (width - used) / 2, cut};
   }
 
   // The order of the glyphs is set in tools/generate_fonts.py.

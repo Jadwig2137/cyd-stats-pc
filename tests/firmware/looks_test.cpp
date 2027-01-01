@@ -594,7 +594,7 @@ static void checkLatePicture() {
 }
 
 static bool atRest(const UiState &s) {
-  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.stageLag + s.bannerLag + s.coverFade + s.press + s.wordLag;
+  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.stageLag + s.bannerLag + s.coverFade + s.press;
   for (float lag : s.rowLag) sum += fabsf(lag);
   for (const Setting &setting : s.settings) sum += setting.lag;
   return sum == 0 && !s.leavingBanner;
@@ -795,12 +795,14 @@ static void checkText() {
 
 // A critical tile blinks, its label does not.
 // A current line that is sung word by word, with this many of its bytes lit.
-static UiState singing(Look look, const char *line, size_t sung) {
+static UiState singing(Look look, const char *line, size_t sung, size_t word = 0, float part = 1) {
   UiState s = live(look);
   stageOf(s, Stage::None);
   s.currentLine = line;
   s.timedLine = true;
   s.sung = sung;
+  s.litBefore = word;
+  s.wordPart = part;
   return s;
 }
 
@@ -846,23 +848,10 @@ static void checkWordColors() {
     CHECK(half != full && half != none);
     CHECK(has(difference(half, full), waitingColor(look, s.accent)));
     CHECK(has(difference(half, none), look == Look::Levels ? rgb(0x14161B) : s.accent));
-    // The part of a word that turns lies between the two colours, and at its end it is lit.
-    s.sung = 12;
-    s.litBefore = 6;
-    s.wordLag = 0.5f;
-    const Panel turning = whole(s);
-    CHECK(turning != half && turning != full);
-    s.wordLag = 1;
-    s.sung = 12;
-    const Panel started = whole(s);
-    s.wordLag = 0;
-    s.litBefore = 0;
-    s.sung = 6;
-    CHECK(started == whole(s));
     // Untimed lines ignore the rest.
     untimed.sung = 6;
     untimed.litBefore = 3;
-    untimed.wordLag = 0.5f;
+    untimed.wordPart = 0.5f;
     CHECK(whole(untimed) == full);
   }
 }
@@ -926,44 +915,100 @@ static void checkWordContrast() {
   }
 }
 
-// A word changes its colour within 0.15 s, and only forwards.
-static void checkWordMotion() {
-  Motion motion;
-  const auto at = [&](uint32_t now, const char *line, size_t sung, bool timed = true, bool enabled = true) {
-    UiState s = singing(Look::Gauges, line, sung);
-    s.timedLine = timed;
-    motion.apply(s, now, enabled);
-    return s;
-  };
-  const char *const line = "Paper boats go home", *const next = "Lantern glow now";
-  UiState s = at(1000, line, 6);
-  CHECK(s.wordLag == 0 && !motion.moving());  // A line starts at rest.
-  s = at(1100, line, 12);
-  CHECK(s.wordLag == 1 && s.litBefore == 6 && motion.moving());
-  s = at(1170, line, 12);
-  CHECK(s.wordLag > 0 && s.wordLag < 1 && s.litBefore == 6);
-  s = at(1250, line, 12);
-  CHECK(s.wordLag == 0 && !motion.moving() && atRest(s) && whole(s) == whole(singing(Look::Gauges, line, 12)));
-  // The next word starts before this one is done: what turned is lit.
-  at(1300, line, 15);
-  s = at(1350, line, 19);
-  CHECK(s.wordLag == 1 && s.litBefore == 15);
-  // A seek back within the line darkens the words at once.
-  s = at(1370, line, 6);
-  CHECK(s.wordLag == 0 && !motion.moving() && whole(s) == whole(singing(Look::Gauges, line, 6)));
-  // Another line starts at rest, also with words already sung.
-  s = at(1400, next, 13);
-  CHECK(s.wordLag == 0 && s.lineLag == 1);
-  s = at(1420, next, 16);
-  CHECK(s.wordLag == 1 && s.litBefore == 13);
-  // A line that only now has word times does not light up again.
-  at(2000, line, 0, false);
-  s = at(2500, line, 12);
-  CHECK(s.wordLag == 0);
-  // Without animations the first frame is final.
-  at(2600, line, 12, true, false);
-  s = at(2700, line, 15, true, false);
-  CHECK(s.wordLag == 0 && !motion.moving() && whole(s) == whole(singing(Look::Gauges, line, 15)));
+// Where a channel stands between two pictures: it must never move away from the final one.
+static bool nearer(uint16_t before, uint16_t now, uint16_t after) {
+  const int shift[] = {11, 5, 0}, mask[] = {31, 63, 31};
+  for (int i = 0; i < 3; i++) {
+    const int a = before >> shift[i] & mask[i], b = now >> shift[i] & mask[i], c = after >> shift[i] & mask[i];
+    if (abs(b - c) > abs(a - c)) return false;
+  }
+  return true;
+}
+
+// The columns of the pixels that differ.
+struct Columns { int left = 320, right = -1; };
+static Columns columns(const Panel &a, const Panel &b) {
+  Columns found;
+  for (int i = 0; i < 320 * 240; i++) {
+    if (a[i] == b[i]) continue;
+    found.left = std::min(found.left, i % 320);
+    found.right = std::max(found.right, i % 320);
+  }
+  return found;
+}
+
+// The word in bytes word..sung lights up from the left, frame by frame.
+static void checkFlow(Look look, const char *line, size_t word, size_t sung) {
+  const Panel before = whole(singing(look, line, word, word)), after = whole(singing(look, line, sung, word));
+  CHECK(before != after);
+  // The ends of the movement are the pictures at rest, also through the code that draws the columns.
+  CHECK(whole(singing(look, line, sung, word, 0)) == before);
+  CHECK(whole(singing(look, line, sung, word, 0.999999f)) == after);
+  Panel last = before;
+  bool between = false;
+  for (int step = 0; step <= 40; step++) {
+    const Panel now = whole(singing(look, line, sung, word, step / 40.0f));
+    for (int i = 0; i < 320 * 240; i++) {
+      if (before[i] == after[i]) CHECK(now[i] == before[i]);  // Nothing else changes: no letter of another word.
+      else CHECK(nearer(last[i], now[i], after[i]));
+    }
+    between |= now != before && now != after;
+    last = now;
+  }
+  CHECK(last == after && between);
+}
+
+static void checkWordFlow() {
+  const char *const line = "Paper boats go home";
+  for (Look look : looks) {
+    checkFlow(look, line, 0, 6);
+    checkFlow(look, line, 6, 12);
+    checkFlow(look, line, 15, 19);
+    // From the left: early on only the left part has changed, later only the right part is missing.
+    const Panel before = whole(singing(look, line, 6, 6)), after = whole(singing(look, line, 12, 6));
+    const Columns word = columns(before, after);
+    const Columns early = columns(before, whole(singing(look, line, 12, 6, 0.25f)));
+    const Columns late = columns(after, whole(singing(look, line, 12, 6, 0.75f)));
+    CHECK(early.left <= word.left + 1 && early.right < word.left + (word.right - word.left) / 2);
+    CHECK(late.right >= word.right - 1 && late.left > word.left + (word.right - word.left) / 3);
+    // The hand-over to the next word changes nothing.
+    CHECK(whole(singing(look, line, 12, 6, 1)) == whole(singing(look, line, 15, 12, 0)));
+  }
+}
+
+// Two rows, a word split between them, and a line that is cut with "...".
+static void checkWordPlaces() {
+  const char *const two = "One for the cat who is still on the wall";
+  const char *const split = "Loooooooooooooooooooooooooooooong";
+  const char *const cut = "And this is a line of lyrics that is long enough to need two whole lines, or even more than two of them can hold";
+  const struct { Look look; int width; const Font &large, &small; } rooms[] = {
+    {Look::BigType, 296, kBarlow30, kBarlow22}, {Look::Gauges, 284, kRubik21, kRubik17}, {Look::Levels, 256, kArchivo26, kArchivo22}};
+  for (const auto &room : rooms) {
+    const WrappedText wrapped(two, room.width, room.large, room.small);
+    CHECK(wrapped.second[0]);
+    const size_t second = wrapped.second - two;
+    checkFlow(room.look, two, 0, 4);
+    checkFlow(room.look, two, second, strlen(two));
+
+    const WrappedText halves(split, room.width, room.large, room.small);
+    CHECK(halves.second[0] && halves.second == split + strlen(halves.first));
+    checkFlow(room.look, split, 0, strlen(split));
+    // First the first row, then the second.
+    const Panel before = whole(singing(room.look, split, 0)), after = whole(singing(room.look, split, strlen(split)));
+    const Difference all = difference(before, after);
+    const Difference early = difference(before, whole(singing(room.look, split, strlen(split), 0, 0.2f)));
+    const Difference late = difference(after, whole(singing(room.look, split, strlen(split), 0, 0.95f)));
+    CHECK(early.count && early.bottom < all.bottom - room.small.size / 2);
+    CHECK(late.count && late.top > all.top + room.small.size / 2);
+
+    // A word that starts in sight and ends behind "...", and one that is wholly behind it.
+    size_t word = strlen(cut);
+    const size_t start = WrappedText(cut, room.width, room.large, room.small).second - cut;
+    for (size_t i = start; i < strlen(cut); i++) if (cut[i - 1] == ' ' && whole(singing(room.look, cut, i)) != whole(singing(room.look, cut, strlen(cut)))) word = i;
+    CHECK(word < strlen(cut));
+    checkFlow(room.look, cut, word, strlen(cut));
+    CHECK(whole(singing(room.look, cut, strlen(cut), strlen(cut) - 4, 0.5f)) == whole(singing(room.look, cut, strlen(cut))));
+  }
 }
 
 static void checkBlink() {
@@ -1013,7 +1058,8 @@ int main(int count, char **arguments) {
   checkWordColors();
   checkWordRows();
   checkWordContrast();
-  checkWordMotion();
+  checkWordFlow();
+  checkWordPlaces();
   for (int look = 0; count > 1 && look < 3; look++) {
     for (const Shot &shot : shots) {
       UiState s = live(looks[look]);

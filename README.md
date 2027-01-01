@@ -82,7 +82,7 @@ V5 replaces v3 and v4 in place. The data folder `%LOCALAPPDATA%\CydStats\v3`, th
 
 The Plugins page needs the 5.0.0 firmware, following the music and the music stage need 5.2.0, Japanese script needs 5.3.0, the clock while locked needs 5.4.0, and lyrics word by word need 5.5.0. [Flash it](#storage-and-firmware) from the app of the same release, because older apps do not stage the new source files. There is no 5.2.1 release: its changes, a rearrangement of the display code, are part of 5.3.0. Mixed versions still work, but may lack the new features:
 
-5.4.1 and 5.4.2 change only the [dots in a break](#lyrics), and 5.4.3 only makes a critical GPU temperature or RAM use blink on Home. Each needs its firmware.
+5.5.1 only makes the colour flow through the words instead of changing them at once. 5.4.1 and 5.4.2 change only the [dots in a break](#lyrics), and 5.4.3 only makes a critical GPU temperature or RAM use blink on Home. Each needs its firmware.
 
 | App | Firmware | Result |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ The large spectrum needs USB and **Audio spectrum** on. With **Audio spectrum** 
 
 ### Word by word
 
-Words that are not sung yet are white, or cream in Gauges. A word takes the cover colour when it starts. In Levels, whose background is the cover colour, waiting words are paler. **Reduced motion** and **Animations** off only remove the short transition.
+Words that are not sung yet are white, or cream in Gauges. When a word is sung, the cover colour flows through it from left to right. In Levels, whose background is the cover colour, waiting words are paler. With **Reduced motion** or **Animations** off, a word changes its colour at once.
 
 The whole line has one colour, as before 5.5, when LRCLIB has no word times for it, when it has fewer than 3 words or more than 32, and in Japanese script. How exact the highlight is depends on LRCLIB and on the position that the player reports. **Lyrics offset (ms)** moves the words too.
 

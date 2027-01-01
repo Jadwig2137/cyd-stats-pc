@@ -291,7 +291,7 @@ static void wordsAreSung() {
   CHECK(!wordTimes("aa bb", 4, words, sizeof(words)));
 
   Page page(Scene::Music);
-  bool partly = false, fully = false, plain = false;
+  bool partly = false, fully = false, plain = false, flowing = false;
   for (int step = 0; step < 750; step++) {
     page.run(100);
     const UiState &ui = page.ui();
@@ -299,8 +299,9 @@ static void wordsAreSung() {
     if (!ui.timedLine) plain |= !strcmp(ui.currentLine, "Paper lanterns");
     else if (ui.sung < strlen(ui.currentLine)) partly = true;
     else fully = true;
+    flowing |= ui.timedLine && ui.wordPart > 0 && ui.wordPart < 1;
   }
-  CHECK(partly && fully && plain);
+  CHECK(partly && fully && plain && flowing);
 }
 
 static void everySceneHasAPluginPage() {

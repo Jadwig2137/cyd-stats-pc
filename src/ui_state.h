@@ -66,6 +66,8 @@ struct UiState {
   const Picture *previousPicture = nullptr, *currentPicture = nullptr, *nextPicture = nullptr;
   bool timedLine = false;     // The current line is sung word by word,
   size_t sung = 0;            // and so many of its bytes are sung.
+  size_t litBefore = 0;       // The newest of these words starts here, and so much of it is lit
+  float wordPart = 1;         // from the left, 0..1. It follows the song, not Motion.
   bool romaji = true;         // The text stands under the picture of the current line.
   uint8_t spectrum[32] = {};  // 0..255
   bool bars = false;          // The spectrum can be shown: it needs USB and no reduced motion.
@@ -84,8 +86,6 @@ struct UiState {
   float vramLag = 0, screenLag = 0, sectionLag = 0, partLag = 0, rowLag[PluginPage::kMaxRows] = {};
   float empty = 0;      // 1 = bars and rings are still empty.
   float titleLag = 0, lineLag = 0, bannerLag = 0;  // 1 = just changed.
-  float wordLag = 0;    // 1 = a word has just started. Its bytes from litBefore to sung
-  size_t litBefore = 0;  // are still on their way to the lit colour.
   float stageLag = 0;   // 1 = still looks like fromStage.
   Stage fromStage = Stage::None;
   float coverFade = 0;  // 1 = the cover is still invisible.
@@ -345,14 +345,20 @@ struct ScriptLayout {
 };
 
 // A row of the current line, which begins at byte start of it. Words that are not sung yet wait in
-// their own colour. A line without word times is all lit. All colours come out of the ground by lag.
+// their own colour, and the lit one flows through the newest word, over both rows if it is split.
+// A line without word times is all lit. All colours come out of the ground by lag.
 inline void sungText(Canvas &c, const UiState &s, int x, int y, int width, const Font &font, const char *row, size_t start,
                      uint16_t lit, uint16_t waiting, uint16_t ground, float lag, Align align = Align::Left) {
   if (!s.timedLine) return c.text(x, y, width, font, arriving(lit, ground, lag), row, align);
-  const uint16_t colors[] = {arriving(lit, ground, lag), arriving(mix(lit, waiting, (uint32_t)(s.wordLag * 32)), ground, lag),
-                             arriving(waiting, ground, lag)};
-  const size_t done = s.wordLag > 0 ? s.litBefore : s.sung, sung = s.sung;
-  c.shadedText(x, y, width, font, [&](size_t byte) { return colors[start + byte < done ? 0 : start + byte < sung ? 1 : 2]; }, row, align);
+  const uint16_t on = arriving(lit, ground, lag), off = arriving(waiting, ground, lag);
+  const size_t sung = s.sung, word = s.litBefore;
+  if (s.wordPart < 1 && word < sung && word < start + strlen(row) && sung > start) {
+    const char *const from = s.currentLine + word;
+    const int whole = Canvas::textWidth(font, from, sung - word);
+    const int before = word < start ? Canvas::textWidth(font, from, start - word) : 0;  // On the row above.
+    const int edge = (int)lroundf(s.wordPart * (whole + Canvas::kSoftEdge) * 16) - before * 16;
+    c.flowingText(x, y, width, font, row, align, word > start ? word - start : 0, sung - start, whole - before, edge, on, off);
+  } else c.shadedText(x, y, width, font, [&](size_t byte) { return start + byte < sung ? on : off; }, row, align);
 }
 
 // A line above or below the current one, as a picture if there is one. y is where its text would start.

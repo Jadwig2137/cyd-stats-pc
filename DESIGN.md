@@ -112,7 +112,8 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 | Gauges | Cream | Cover colour |
 | Levels | Ink mixed with the ground, at least 3:1 on every cover colour | Ink |
 
-- A word changes as a whole. Nothing flows through it, because LRCLIB has only the start of each word.
+- The lit colour flows through a word with a soft edge of 14 px. LRCLIB has only the start of each word, so the flow lasts until the next one starts, at most 0.7 s.
+- The flow depends on the position in the song and not on `Motion`. A seek or a pause is therefore right by itself.
 - A line without word times looks as before, all in the lit colour.
 - `sungText()` in `src/ui_state.h` holds the rule, each look only its colours.
 
@@ -124,7 +125,7 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 | Home or a plugin page opens | Bars and rings fill up. The numbers are right from the start. | 0.7 s |
 | Tab, settings section, toggle | The mark slides over | 0.26 s |
 | Next lyric line, or a picture that arrives late | All three lines rise into place, a picture together with its romaji | 0.38 s |
-| A word of the current line starts | The whole word turns to the lit colour. The highlight itself is a reading: it stays with **Animations** off and **Reduced motion**, which only remove the transition. | 0.15 s |
+| A word of the current line is sung | The lit colour flows through it from left to right. The highlight itself is a reading: with **Animations** off or **Reduced motion** it stays, and words change at once. | until the next word, at most 0.7 s |
 | New track | Title and artist rise, the cover fades in, the cover colour blends over, the progress bar runs back | 0.35 to 0.5 s |
 | Alert | The banner slides in and out | 0.26 s |
 | Playback button | It lights up and fades | 0.35 s |
@@ -165,6 +166,8 @@ Spectrum frames of the lyrics view and the [music stage](docs/device.md#music-st
 | Lyrics | 5% | 5% | 9% |
 | Break | 12% | 8% | 13% |
 | Large cover | 9% | 8% | 12% |
+
+While a word is sung, the whole screen is drawn in memory for each frame, and about 1% of its pixels are sent without the spectrum, 5 to 8% with it.
 
 A break also draws more in memory: 6 of the 8 bands per frame, against 2 or 3 with the lyric lines. The time this takes on the board has not been measured; `/status` reports it as `last_spectrum_render_ms`. Spectrum frames keep the same pace as movements.
 

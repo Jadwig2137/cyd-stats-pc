@@ -31,6 +31,8 @@ class LyricsWindow {
   static constexpr uint8_t kMaxLines = 6;
   static constexpr uint8_t kMaxCharacters = 180;
   static constexpr uint8_t kMaxWords = 32;  // With word times. A line with more has none.
+  // The colour flows through a word until the next one starts, but not longer than this.
+  static constexpr float kWordFlow = 0.7f;
   // The fonts and the desktop app stop at U+017F: at most two bytes per character.
   static constexpr size_t kMaxBytes = kMaxCharacters * 2;
 
@@ -52,11 +54,36 @@ class LyricsWindow {
   size_t sung(int index, float position) const {
     if (index < 0 || index >= count_) return 0;
     const Line &line = lines_[index];
-    const float passed = position - line.seconds + 0.001f;  // A millisecond covers the rounding of floats.
-    for (int i = 0; i < line.words; i++) {
-      if (!(passed >= line.at[i] / 100.0f)) return line.byte[i];  // Also true for NAN.
+    const int next = newest(line, position) + 1;
+    return next < line.words ? line.byte[next] : strlen(line.text);
+  }
+
+  // The byte where the newest started word begins, 0 before the first one and without word times.
+  size_t wordStart(int index, float position) const {
+    if (!timed(index)) return 0;
+    const int word = newest(lines_[index], position);
+    return word < 0 ? 0 : lines_[index].byte[word];
+  }
+
+  // How much of the newest started word is sung, 0..1. It follows the position from the start of the word to
+  // the start of the next one, for the last word to the next line. 0 before the first word, 1 without word times.
+  float wordPart(int index, float position) const {
+    if (!timed(index)) return 1;
+    const Line &line = lines_[index];
+    const int word = newest(line, position);
+    if (word < 0) return 0;
+    const float start = line.at[word] / 100.0f, since = position - line.seconds - start;
+    float length = kWordFlow;
+    // Of the words that start together this is the last one, so the next one is later.
+    if (word + 1 < line.words) {
+      const float gap = line.at[word + 1] / 100.0f - start;
+      if (gap < length) length = gap;
+    } else if (index + 1 < count_) {
+      const float gap = lines_[index + 1].seconds - line.seconds - start;
+      if (gap < length) length = gap;
     }
-    return strlen(line.text);
+    if (!(since + 0.001f < length)) return 1;  // Also when the next line is there before the word.
+    return since > 0 ? since / length : 0;
   }
 
   // words: "character:hundredths" for each word, joined by commas. The character is the one of text where
@@ -119,6 +146,14 @@ class LyricsWindow {
     uint8_t words;  // 0 = no word times.
     uint16_t byte[kMaxWords], at[kMaxWords];  // Where each word starts in the text, and hundredths after the line.
   };
+
+  // The last word that has started, -1 before the first one and for NAN.
+  static int newest(const Line &line, float position) {
+    const float passed = position - line.seconds + 0.001f;  // A millisecond covers the rounding of floats.
+    int word = -1;
+    while (word + 1 < line.words && passed >= line.at[word + 1] / 100.0f) word++;
+    return word;
+  }
 
   // Digits up to 65535. False for anything else.
   static bool number(const char *&from, uint32_t &value) {

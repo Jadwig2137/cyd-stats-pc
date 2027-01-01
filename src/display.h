@@ -26,7 +26,7 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.5.0";
+static const char *const FIRMWARE_VERSION = "5.5.1";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // After the last tap while the PC is locked.
 static const uint32_t LYRICS_SEARCH_MS = 9000;  // Lyrics that take longer still replace the cover when they arrive.
@@ -390,6 +390,12 @@ class Display {
     return lyrics.timed(current) ? lyrics.sung(current, position) : 0;
   }
 
+  // The colour is moving through a word. It stands still with the song, so a pause repaints nothing.
+  bool wordFlows() const {
+    return ui.wordPart < 1 && ui.screen == Screen::Media && ui.lyricsView && !ui.lockClock && ui.playing &&
+           ui.link == Link::Live && !(ui.duration > 0 && ui.position >= ui.duration);
+  }
+
   static const char *pluginEmptyMessage(PluginView view) {
     switch (view) {
       case PluginView::Waiting: return "Waiting for the PC";
@@ -498,6 +504,9 @@ class Display {
     // A line with a picture keeps one colour.
     ui.timedLine = lyrics.timed(lines.current) && !ui.currentPicture;
     ui.sung = sungAt(ui.position);
+    ui.litBefore = lyrics.wordStart(lines.current, ui.position);
+    // Without animations or with reduced motion a word changes at once.
+    if (ui.timedLine && config.animations && !config.reducedMotion) ui.wordPart = lyrics.wordPart(lines.current, ui.position);
     ui.romaji = media.romaji;
     if (isLive && !config.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
     ui.bars = mediaOverUsb && !config.reducedMotion;
@@ -523,17 +532,19 @@ class Display {
     const Stage before = ui.stage;
     const int8_t dotsBefore = ui.dots;
     const size_t sungBefore = ui.sung;
+    const float partBefore = ui.wordPart;
     const bool clockBefore = ui.lockClock;
     updateUi();
     // The bottom rows alone cannot show a new stage, dot or word, nor a clock that comes or goes.
-    if (ui.stage != before || ui.dots != dotsBefore || ui.sung != sungBefore || ui.lockClock != clockBefore) top = 0;
+    if (ui.stage != before || ui.dots != dotsBefore || ui.sung != sungBefore || ui.wordPart != partBefore ||
+        ui.lockClock != clockBefore) top = 0;
     board.startPixels();
     uint32_t sent = painter.paint(canvas, [this](Canvas &c) { drawScreen(c, ui); },
       [this](int x, int y, int width, int height, const uint16_t *pixels) { board.pixels(x, y, width, height, pixels); }, top);
     board.endPixels();
     // A partial paint leaves the lyric lines above as they were, and their movement unfinished.
     if (top) { inMotion |= motion.moving(); scheduler.recordSpectrum(millis() - startedAt); return; }
-    inMotion = motion.moving();
+    inMotion = motion.moving() || wordFlows();
     shownLyric = lyrics.select(ui.position).current;
     scheduler.record(millis() - startedAt, sent == Canvas::kWidth * Canvas::kHeight);
   }
