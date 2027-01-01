@@ -44,6 +44,9 @@ const char *mediaControlToken = "";
 #ifndef MINBRIGHT
 #define MINBRIGHT 10
 #endif
+#ifndef AUTO_MINBRIGHT
+#define AUTO_MINBRIGHT 102  // 40%: automatic brightness never goes below this.
+#endif
 #ifndef TFT_BRIGHT_CHANNEL
 #define TFT_BRIGHT_CHANNEL 0
 #endif
@@ -158,7 +161,7 @@ void updateBacklight(bool force = false) {
   lastBrightnessUpdate = now;
   if (display.config.autoBrightness) {
     lastLdrRaw = analogRead(LDR_PIN);
-    lastTargetBrightness = constrain(map(lastLdrRaw, LDR_RAW_BRIGHT, LDR_RAW_DARK, 255, MINBRIGHT), MINBRIGHT, 255);
+    lastTargetBrightness = constrain(map(lastLdrRaw, LDR_RAW_BRIGHT, LDR_RAW_DARK, 255, MINBRIGHT), AUTO_MINBRIGHT, 255);
   } else {
     lastTargetBrightness = constrain((int)round(display.config.manualBrightness * 255.0f / 100.0f), MINBRIGHT, 255);
   }

@@ -104,7 +104,7 @@ The PC draws these lines. A line whose picture is not there yet appears in romaj
 
 Settings are split into three tabs so every option fits on the screen:
 
-- **Display:** look, home layout, animations, reduced motion, brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`) and follow music
+- **Display:** look, home layout, animations, reduced motion, brightness (`Auto`, `20%`, `40%`, `60%`, `80%` or `100%`; `Auto` never goes below 40%) and follow music
 - **Alerts:** CPU, GPU, GPU-temperature, and memory thresholds, plus threshold reset
 - **Device:** scheduled sleep, start/end times, active connection (`USB`, IP and Wi-Fi signal, or `Reconnecting`), firmware version, and free memory with the OTA state (`OTA on`, or `OTA off` in `usb_only` mode or when no telemetry token is configured)
 
