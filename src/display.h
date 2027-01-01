@@ -26,10 +26,10 @@
 // Everything that decides what the display shows. The board and the web page both
 // use it, so nothing here may depend on Arduino.
 
-static const char *const FIRMWARE_VERSION = "5.4.3";
+static const char *const FIRMWARE_VERSION = "5.5.0";
 static const uint32_t AUTO_BACKLIGHT_OFF_AFTER_MS = 30000;
 static const uint32_t CLOCK_BACK_AFTER_MS = 30000;  // After the last tap while the PC is locked.
-static const uint32_t LYRICS_SEARCH_MS = 9000;  // The app gives up on a lyrics request after 8 s.
+static const uint32_t LYRICS_SEARCH_MS = 9000;  // Lyrics that take longer still replace the cover when they arrive.
 
 struct BoardTexts { char wifi[48], usb[32], connection[48], memory[32]; };
 struct LocalTime { int hour, minute, second, weekday, day, month; };  // Weekday 0 = Sunday, month 1 to 12.
@@ -187,6 +187,8 @@ class Display {
     const bool clock = clockDue() && board.localTime(time);
     if (clock != ui.lockClock || (clock && time.second != ui.second)) scheduler.request();
     if (lyricsViewActive() && lyrics.select(liveMediaPosition()).current != shownLyric) scheduler.request();
+    // A word starts between two lines.
+    if (lyricsViewActive() && sungAt(liveMediaPosition()) != ui.sung) scheduler.request();
     // A break ends shortly before its line, so no new line announces that. Neither does one announce a dot.
     if (lyricsViewActive()) {
       const StageView view = currentStage();
@@ -382,6 +384,12 @@ class Display {
     return livePosition;
   }
 
+  // Bytes of the current line that are sung, 0 without word times.
+  size_t sungAt(float position) {
+    const int current = lyrics.select(position).current;
+    return lyrics.timed(current) ? lyrics.sung(current, position) : 0;
+  }
+
   static const char *pluginEmptyMessage(PluginView view) {
     switch (view) {
       case PluginView::Waiting: return "Waiting for the PC";
@@ -487,6 +495,9 @@ class Display {
     ui.previousPicture = lyricPictures.find(lyrics.id(lines.previous), LyricPictures::kNeighbour);
     ui.currentPicture = lyricPictures.find(lyrics.id(lines.current), LyricPictures::kCurrent);
     ui.nextPicture = lyricPictures.find(lyrics.id(lines.next), LyricPictures::kNeighbour);
+    // A line with a picture keeps one colour.
+    ui.timedLine = lyrics.timed(lines.current) && !ui.currentPicture;
+    ui.sung = sungAt(ui.position);
     ui.romaji = media.romaji;
     if (isLive && !config.reducedMotion) for (int i = 0; i < SpectrumBars::kBars; i++) ui.spectrum[i] = spectrum.level(i);
     ui.bars = mediaOverUsb && !config.reducedMotion;
@@ -511,10 +522,11 @@ class Display {
     uint32_t startedAt = millis();
     const Stage before = ui.stage;
     const int8_t dotsBefore = ui.dots;
+    const size_t sungBefore = ui.sung;
     const bool clockBefore = ui.lockClock;
     updateUi();
-    // The bottom rows alone cannot show a new stage or dot, nor a clock that comes or goes.
-    if (ui.stage != before || ui.dots != dotsBefore || ui.lockClock != clockBefore) top = 0;
+    // The bottom rows alone cannot show a new stage, dot or word, nor a clock that comes or goes.
+    if (ui.stage != before || ui.dots != dotsBefore || ui.sung != sungBefore || ui.lockClock != clockBefore) top = 0;
     board.startPixels();
     uint32_t sent = painter.paint(canvas, [this](Canvas &c) { drawScreen(c, ui); },
       [this](int x, int y, int width, int height, const uint16_t *pixels) { board.pixels(x, y, width, height, pixels); }, top);

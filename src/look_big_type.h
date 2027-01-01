@@ -276,12 +276,12 @@ class BigTypeLook {
       const int step = line.font->size, tall = line.second[0] ? 2 * step : step;
       const int previous = 124 - (tall + 40) / 2, current = previous + 20, next = current + tall + 4;
       const int lift = (int)(18 * s.lineLag), middle = current + (int)(34 * s.lineLag);
-      const uint16_t dim = arriving(kGrey, kBlack, lag), color = arriving(s.lyricsMessage ? kGrey : accent(s), kBlack, lag);
+      const uint16_t dim = arriving(kGrey, kBlack, lag), lit = s.lyricsMessage ? kGrey : accent(s);
       if (lift) c.clip(previous - 6, 24);
       sideLine(c, 12, previous + lift, 296, kBarlow16, dim, s.previousLine, s.previousPicture);
       if (lift) c.clip(current - 2, tall + 2);
-      c.text(12, middle, 296, *line.font, color, line.first);
-      if (line.second[0]) c.text(12, middle + step + 1, 296, *line.font, color, line.second);
+      sungText(c, s, 12, middle, 296, *line.font, line.first, 0, lit, kWhite, kBlack, lag);
+      if (line.second[0]) sungText(c, s, 12, middle + step + 1, 296, *line.font, line.second, line.second - s.currentLine, lit, kWhite, kBlack, lag);
       if (lift) c.clip(next - 4, 180 - next + 4);
       sideLine(c, 12, next + lift, 296, kBarlow16, dim, s.nextLine, s.nextPicture);
       c.unclip();

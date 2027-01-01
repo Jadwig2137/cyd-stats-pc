@@ -47,6 +47,35 @@ static const SongLine kPaperLanterns[] = {
   {68.5f, ""},
 };
 
+// Made-up word times, as the app sends them. The words share three quarters of the gap to the next line
+// by their length, none for more than 0.45 s. Null for fewer than three words.
+inline const char *wordTimes(const char *text, float gap, char *out, size_t size) {
+  int letters = 0, words = 0;
+  for (const char *from = text; *from; from++) {
+    if (*from == ' ' || (*from & 0xC0) == 0x80) continue;
+    letters++;
+    words += from == text || from[-1] == ' ';
+  }
+  if (words < 3) return nullptr;
+  float at = 0;
+  size_t used = 0;
+  for (int character = 0; *text;) {
+    if (*text == ' ') {
+      text++;
+      character++;
+      continue;
+    }
+    const int start = character;
+    int length = 0;
+    for (; *text && *text != ' '; text++) if ((*text & 0xC0) != 0x80) length++;
+    character += length;
+    used += snprintf(out + used, size - used, "%s%d:%ld", used ? "," : "", start, lroundf(at * 100));
+    if (used >= size) return nullptr;
+    at += fminf(0.45f, 0.75f * gap * length / letters);
+  }
+  return out;
+}
+
 // They follow each other in a loop. The link counts them from 1.
 static const int kSongCount = 2;
 static const Song kSongs[kSongCount] = {

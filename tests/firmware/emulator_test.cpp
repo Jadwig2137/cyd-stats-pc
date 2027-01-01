@@ -267,6 +267,42 @@ static void linesFit() {
   }
 }
 
+// The made-up songs light up word by word.
+static void wordsAreSung() {
+  // Every line of three words or more gets times that the display accepts, done before the next line.
+  for (int i = 0; i < kSongs[0].lineCount; i++) {
+    const SongLine &line = kPaperLanterns[i];
+    const float gap = i + 1 < kSongs[0].lineCount ? kPaperLanterns[i + 1].at - line.at : 4;
+    char words[LyricsWindow::kMaxWords * 12];
+    const char *made = wordTimes(line.text, gap, words, sizeof(words));
+    const std::string text = line.text;
+    const int count = text.empty() ? 0 : 1 + (int)std::count(text.begin(), text.end(), ' ');
+    CHECK((made != nullptr) == (count >= 3));
+    if (!made) continue;
+    LyricsWindow window;
+    CHECK(window.add(line.at, line.text, 0, made) && window.timed(0));
+    CHECK(window.sung(0, line.at) > 0 && window.sung(0, line.at) < text.size());
+    CHECK(window.sung(0, line.at + 0.75f * gap) == text.size());
+  }
+  // Long pauses do not stretch a word beyond 0.45 s.
+  char words[64];
+  CHECK(!strcmp(wordTimes("aa bb cc", 60, words, sizeof(words)), "0:0,3:45,6:90"));
+  CHECK(!strcmp(wordTimes("aaaa bb cc", 1.6f, words, sizeof(words)), "0:0,5:45,8:75"));
+  CHECK(!wordTimes("aa bb", 4, words, sizeof(words)));
+
+  Page page(Scene::Music);
+  bool partly = false, fully = false, plain = false;
+  for (int step = 0; step < 750; step++) {
+    page.run(100);
+    const UiState &ui = page.ui();
+    if (ui.stage != Stage::None || !ui.currentLine[0]) continue;
+    if (!ui.timedLine) plain |= !strcmp(ui.currentLine, "Paper lanterns");
+    else if (ui.sung < strlen(ui.currentLine)) partly = true;
+    else fully = true;
+  }
+  CHECK(partly && fully && plain);
+}
+
 static void everySceneHasAPluginPage() {
   for (Scene scene : scenes) {
     Page page(scene);
@@ -794,6 +830,7 @@ int main(int count, char **arguments) {
   lockedPcShowsTheClock();
   theCalendarRunsOn();
   linesFit();
+  wordsAreSung();
   everySceneHasAPluginPage();
   slidersHold();
   lookAgrees();

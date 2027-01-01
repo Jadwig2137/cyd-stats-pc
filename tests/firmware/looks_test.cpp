@@ -594,7 +594,7 @@ static void checkLatePicture() {
 }
 
 static bool atRest(const UiState &s) {
-  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.stageLag + s.bannerLag + s.coverFade + s.press;
+  float sum = fabsf(s.vramLag) + fabsf(s.screenLag) + fabsf(s.sectionLag) + fabsf(s.partLag) + s.empty + s.titleLag + s.lineLag + s.stageLag + s.bannerLag + s.coverFade + s.press + s.wordLag;
   for (float lag : s.rowLag) sum += fabsf(lag);
   for (const Setting &setting : s.settings) sum += setting.lag;
   return sum == 0 && !s.leavingBanner;
@@ -794,6 +794,178 @@ static void checkText() {
 }
 
 // A critical tile blinks, its label does not.
+// A current line that is sung word by word, with this many of its bytes lit.
+static UiState singing(Look look, const char *line, size_t sung) {
+  UiState s = live(look);
+  stageOf(s, Stage::None);
+  s.currentLine = line;
+  s.timedLine = true;
+  s.sung = sung;
+  return s;
+}
+
+// The rows and the colours of the pixels that differ.
+struct Difference {
+  int top = 240, bottom = -1, count = 0;
+  std::vector<uint16_t> first;  // Their colours in the first picture.
+};
+static Difference difference(const Panel &a, const Panel &b) {
+  Difference d;
+  for (int i = 0; i < 320 * 240; i++) {
+    if (a[i] == b[i]) continue;
+    const int y = i / 320;
+    if (y < d.top) d.top = y;
+    if (y > d.bottom) d.bottom = y;
+    d.count++;
+    d.first.push_back(a[i]);
+  }
+  return d;
+}
+static bool has(const Difference &d, uint16_t color) { return std::find(d.first.begin(), d.first.end(), color) != d.first.end(); }
+
+static uint16_t waitingColor(Look look, uint16_t accent) {
+  return look == Look::BigType ? rgb(0xFFFFFF) : look == Look::Gauges ? rgb(0xFBF3DF) : LevelsLook::waiting(accent);
+}
+
+static void checkWordColors() {
+  const char *const line = "Paper boats go home";
+  for (Look look : looks) for (bool banner : {false, true}) {
+    UiState untimed = live(look);
+    stageOf(untimed, Stage::None);
+    untimed.currentLine = line;
+    if (banner) untimed.banner = &needsYou;
+    UiState s = untimed;
+    s.timedLine = true;
+    s.sung = strlen(line);
+    const Panel full = whole(s);
+    CHECK(full == whole(untimed));  // All sung: as before there were words.
+    s.sung = 12;
+    const Panel half = whole(s);
+    s.sung = 0;
+    const Panel none = whole(s);
+    CHECK(half != full && half != none);
+    CHECK(has(difference(half, full), waitingColor(look, s.accent)));
+    CHECK(has(difference(half, none), look == Look::Levels ? rgb(0x14161B) : s.accent));
+    // The part of a word that turns lies between the two colours, and at its end it is lit.
+    s.sung = 12;
+    s.litBefore = 6;
+    s.wordLag = 0.5f;
+    const Panel turning = whole(s);
+    CHECK(turning != half && turning != full);
+    s.wordLag = 1;
+    s.sung = 12;
+    const Panel started = whole(s);
+    s.wordLag = 0;
+    s.litBefore = 0;
+    s.sung = 6;
+    CHECK(started == whole(s));
+    // Untimed lines ignore the rest.
+    untimed.sung = 6;
+    untimed.litBefore = 3;
+    untimed.wordLag = 0.5f;
+    CHECK(whole(untimed) == full);
+  }
+}
+
+// The second row counts from its place in the line, also when it ends in "...".
+static void checkWordRows() {
+  const char *const lines[] = {
+    "One for the cat who is still on the wall",
+    "And this is a line of lyrics that is long enough to need two whole lines, or even more than two of them can hold",
+  };
+  const struct { Look look; int width; const Font &large, &small; } rooms[] = {
+    {Look::BigType, 296, kBarlow30, kBarlow22}, {Look::Gauges, 284, kRubik21, kRubik17}, {Look::Levels, 256, kArchivo26, kArchivo22}};
+  for (const auto &room : rooms) for (const char *line : lines) {
+    const WrappedText wrapped(line, room.width, room.large, room.small);
+    CHECK(wrapped.second[0]);
+    const size_t second = wrapped.second - line;
+    const Panel full = whole(singing(room.look, line, strlen(line)));
+    UiState untimed = singing(room.look, line, 0);
+    untimed.timedLine = false;
+    CHECK(full == whole(untimed));
+    const Panel none = whole(singing(room.look, line, 0)), first = whole(singing(room.look, line, second));
+    const Difference all = difference(none, full), rest = difference(first, full), start = difference(none, first);
+    CHECK(rest.count && start.count);
+    // The first row is lit, the second one waits, with its "..." if it has one.
+    CHECK(start.top == all.top && rest.bottom == all.bottom && rest.top > start.top + room.small.size / 2 && start.bottom < rest.bottom);
+  }
+}
+
+// Words that are not sung yet are paler in Levels, and still readable on every cover colour.
+static void checkWordContrast() {
+  const auto luminance = [](uint16_t color) {
+    const int r = color >> 11, g = color >> 5 & 63, b = color & 31;
+    const auto linear = [](int c) { return c / 255.0 <= 0.04045 ? c / 255.0 / 12.92 : pow((c / 255.0 + 0.055) / 1.055, 2.4); };
+    return 0.2126 * linear(r << 3 | r >> 2) + 0.7152 * linear(g << 2 | g >> 4) + 0.0722 * linear(b << 3 | b >> 2);
+  };
+  const auto contrast = [&](uint16_t a, uint16_t b) {
+    const double x = luminance(a) + 0.05, y = luminance(b) + 0.05;
+    return x > y ? x / y : y / x;
+  };
+  double lowest = 21;
+  uint16_t darkest = 0xFFFF;
+  int covers = 0;
+  for (uint32_t color = 0; color <= 0xFFFF; color++) {
+    // As CoverColor.cs picks them: 4.5:1 on every surface of the looks.
+    bool sent = true;
+    for (uint16_t surface : {0x0000, 0x0924, 0x19C6, 0x10A3}) sent &= (luminance(color) + 0.05) / (luminance(surface) + 0.05) >= 4.5;
+    if (!sent) continue;
+    covers++;
+    if (luminance(color) < luminance(darkest)) darkest = color;
+    lowest = std::min(lowest, contrast(LevelsLook::waiting(color), color));
+    CHECK(contrast(LevelsLook::waiting(color), rgb(0x14161B)) > 1.5);  // And it differs from the ink.
+  }
+  CHECK(covers > 1000 && lowest >= 3);
+  printf("Levels, words not sung yet: lowest contrast %.2f:1 on %d cover colours\n", lowest, covers);
+  for (uint16_t accent : {(uint16_t)0xFFFF, darkest, rgb(0xFFC64F)}) {
+    UiState s = singing(Look::Levels, "Paper boats go home", 0);
+    s.accent = accent;
+    UiState lit = s;
+    lit.sung = strlen(lit.currentLine);
+    CHECK(has(difference(whole(s), whole(lit)), LevelsLook::waiting(accent)));
+  }
+}
+
+// A word changes its colour within 0.15 s, and only forwards.
+static void checkWordMotion() {
+  Motion motion;
+  const auto at = [&](uint32_t now, const char *line, size_t sung, bool timed = true, bool enabled = true) {
+    UiState s = singing(Look::Gauges, line, sung);
+    s.timedLine = timed;
+    motion.apply(s, now, enabled);
+    return s;
+  };
+  const char *const line = "Paper boats go home", *const next = "Lantern glow now";
+  UiState s = at(1000, line, 6);
+  CHECK(s.wordLag == 0 && !motion.moving());  // A line starts at rest.
+  s = at(1100, line, 12);
+  CHECK(s.wordLag == 1 && s.litBefore == 6 && motion.moving());
+  s = at(1170, line, 12);
+  CHECK(s.wordLag > 0 && s.wordLag < 1 && s.litBefore == 6);
+  s = at(1250, line, 12);
+  CHECK(s.wordLag == 0 && !motion.moving() && atRest(s) && whole(s) == whole(singing(Look::Gauges, line, 12)));
+  // The next word starts before this one is done: what turned is lit.
+  at(1300, line, 15);
+  s = at(1350, line, 19);
+  CHECK(s.wordLag == 1 && s.litBefore == 15);
+  // A seek back within the line darkens the words at once.
+  s = at(1370, line, 6);
+  CHECK(s.wordLag == 0 && !motion.moving() && whole(s) == whole(singing(Look::Gauges, line, 6)));
+  // Another line starts at rest, also with words already sung.
+  s = at(1400, next, 13);
+  CHECK(s.wordLag == 0 && s.lineLag == 1);
+  s = at(1420, next, 16);
+  CHECK(s.wordLag == 1 && s.litBefore == 13);
+  // A line that only now has word times does not light up again.
+  at(2000, line, 0, false);
+  s = at(2500, line, 12);
+  CHECK(s.wordLag == 0);
+  // Without animations the first frame is final.
+  at(2600, line, 12, true, false);
+  s = at(2700, line, 15, true, false);
+  CHECK(s.wordLag == 0 && !motion.moving() && whole(s) == whole(singing(Look::Gauges, line, 15)));
+}
+
 static void checkBlink() {
   for (Look look : looks) for (Layout layout : {Layout::Balanced, Layout::Performance, Layout::Media}) {
     UiState lit = live(look), dark = live(look);
@@ -838,6 +1010,10 @@ int main(int count, char **arguments) {
   checkGlide();
   checkTouch();
   checkBlink();
+  checkWordColors();
+  checkWordRows();
+  checkWordContrast();
+  checkWordMotion();
   for (int look = 0; count > 1 && look < 3; look++) {
     for (const Shot &shot : shots) {
       UiState s = live(looks[look]);

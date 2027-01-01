@@ -151,6 +151,58 @@ int main() {
     CHECK(rest == 10);
     CHECK(calls == 12);
   }
+  {
+    // Word times: the character where a word starts and the hundredths after the line.
+    LyricsWindow w;
+    CHECK(w.add(10, "Paper boats sail", 0, "0:0,6:32,12:61"));
+    CHECK(w.timed(0));
+    CHECK(w.sung(0, 9.9f) == 0 && w.sung(0, NAN) == 0);
+    CHECK(w.sung(0, 10.0f) == 6 && w.sung(0, 10.31f) == 6);
+    CHECK(w.sung(0, 10.32f) == 12);
+    CHECK(w.sung(0, 10.61f) == 16 && w.sung(0, 500) == 16);
+    // Characters become bytes: two Polish letters stand before the second word.
+    CHECK(w.add(20, "\xC5\xBC\xC3\xB3\xC5\x82w idzie dalej", 0, "0:0,5:40,11:90"));
+    CHECK(w.timed(1) && w.sung(1, 20) == 8 && w.sung(1, 20.4f) == 14 && w.sung(1, 21) == 19);
+    // Words may start together.
+    CHECK(w.add(30, "one two six", 0, "0:0,4:0,8:50"));
+    CHECK(w.timed(2) && w.sung(2, 30) == 8);
+    // Without word times the whole line counts, at any position.
+    CHECK(w.add(40, "plain line"));
+    CHECK(!w.timed(3) && w.sung(3, 0) == 10 && w.sung(3, NAN) == 10);
+    CHECK(!w.timed(-1) && !w.timed(4) && w.sung(-1, 50) == 0 && w.sung(4, 50) == 0);
+    w.clear();
+    CHECK(!w.timed(0) && w.sung(0, 50) == 0);
+    CHECK(w.add(10, "Paper boats sail"));
+    CHECK(!w.timed(0) && w.sung(0, 0) == 16);
+  }
+  {
+    // Damaged word times leave the line, only without them.
+    const char *const damaged[] = {
+      "", "x", "0", "0:", ":0", "0:0,", "0:0,6", "0:0,6:x", "0:0;6:32", "0:0 ,6:32", "0:-1", "-1:0",
+      "1:0,6:32",            // The first word starts the line.
+      "0:0,6:32,6:61",       // Characters go up.
+      "0:0,12:32,6:61",
+      "0:0,6:61,12:32",      // Times do not go down.
+      "0:0,16:32",           // Beyond the text.
+      "0:0,99999999999:32", "0:0,6:65536",
+    };
+    for (const char *words : damaged) {
+      LyricsWindow w;
+      CHECK(w.add(10, "Paper boats sail", 0, words));
+      CHECK(!strcmp(w.text(0), "Paper boats sail"));
+      CHECK(!w.timed(0) && w.sung(0, 10) == 16);
+    }
+    // 32 words are the most.
+    std::string text(80, 'a'), words = "0:0";
+    for (int i = 1; i < 32; i++) words += "," + std::to_string(i) + ":" + std::to_string(i);
+    LyricsWindow w;
+    CHECK(w.add(1, text.c_str(), 0, words.c_str()) && w.timed(0) && w.sung(0, 1.305f) == 31);
+    CHECK(w.add(2, text.c_str(), 0, (words + ",32:32").c_str()) && !w.timed(1));
+    // A word in the part of a line that was cut off.
+    CHECK(w.add(3, std::string(200, 'x').c_str(), 0, "0:0,180:5") && !w.timed(2));
+    // Leading spaces are dropped from the text, so the characters would no longer fit.
+    CHECK(w.add(4, " ab cd ef", 0, "0:0,4:1,7:2") && !w.timed(3));
+  }
   puts("lyrics_window_test: OK");
   return 0;
 }

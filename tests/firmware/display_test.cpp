@@ -84,6 +84,7 @@ struct Rig {
   Packet packet;
   std::vector<std::pair<float, std::string>> lines;
   std::vector<uint32_t> ids;  // The pictures of the lines, 0 or missing = none.
+  std::vector<std::string> words;  // Their word times, missing = none.
   bool lyricsOn = false;
   bool connected = true;  // Sends packet every second.
   uint32_t lastPacket = 0;
@@ -105,7 +106,7 @@ struct Rig {
     sent_ = true;
     lastPacket = board.now;
     d.receive(packet, lyricsOn, [&](LyricsWindow &window) {
-      for (size_t i = 0; i < lines.size(); i++) window.add(lines[i].first, lines[i].second.c_str(), i < ids.size() ? ids[i] : 0);
+      for (size_t i = 0; i < lines.size(); i++) window.add(lines[i].first, lines[i].second.c_str(), i < ids.size() ? ids[i] : 0, i < words.size() ? words[i].c_str() : nullptr);
     });
   }
   // One pass of the loop with 5 ms after it.
@@ -1108,6 +1109,110 @@ static void openScript(Rig &r) {
   CHECK(r.d.ui.stage == Stage::None && !strcmp(r.d.ui.currentLine, "Futatsu"));
 }
 
+// The rig with a playing track whose first line has three words, at 0, 3 and 6 s.
+static void openWords(Rig &r) {
+  r.playMusic();
+  r.packet.position = 0;
+  r.lines = {{0, "aaa bbb ccc"}, {100, "Two"}};
+  r.words = {"0:0,4:300,8:600"};
+  openLyrics(r);
+  r.connected = false;
+  r.send();
+}
+
+static void wordsLightUp() {
+  // Without the spectrum: the word comes between the repaints of the seconds.
+  for (Look look : looks) for (int mode = 0; mode < 3; mode++) {
+    Rig r;
+    r.d.config.look = look;
+    r.d.config.animations = mode != 1;
+    r.d.config.reducedMotion = mode == 2;
+    r.packet.overUsb = false;
+    openWords(r);
+    const uint32_t start = r.board.now;
+    r.run(2900);
+    CHECK(r.d.ui.timedLine && r.d.ui.sung == 4 && r.d.ui.wordLag == 0);
+    while (r.d.ui.sung == 4 && r.board.now - start < 3500) r.pass();
+    CHECK(r.d.ui.sung == 8 && r.d.ui.position >= 3 && r.d.ui.position < 3.09f);
+    // Animations off or reduced motion: the first frame is final.
+    CHECK((r.d.ui.wordLag > 0) == (mode == 0));
+    CHECK(r.board.panel == whole(r.d.ui));
+    const int paints = r.board.paints();
+    r.run(200);
+    CHECK(r.d.ui.wordLag == 0 && r.board.panel == whole(r.d.ui));
+    CHECK(mode ? r.board.paints() <= paints + 1 : r.board.paints() >= paints + 3);
+    r.packet.position = 6.5f;
+    r.send();
+    r.run(200);
+    CHECK(r.d.ui.sung == 11);
+    r.board.paintedAt.clear();
+    r.run(1500);
+    CHECK(r.board.paints() <= 2);  // Nothing more to light.
+  }
+
+  // A word that starts during a step of the spectrum is drawn.
+  for (bool animations : {true, false}) {
+    Rig r;
+    r.d.config.animations = animations;
+    openWords(r);
+    const uint32_t start = r.board.now;
+    while (r.board.now - start < 2960) playSound(r, 5);
+    r.d.scheduler.request();
+    const uint32_t passes = r.d.scheduler.renderPasses;
+    while (r.d.scheduler.renderPasses == passes) playSound(r, 5);
+    const uint32_t repainted = r.board.now;
+    CHECK(r.d.ui.bars && r.d.ui.sung == 4);
+    r.board.firstRow = 240;
+    while (r.d.ui.sung == 4) playSound(r, 5);
+    // Too early for the next normal repaint, so this was a step of the spectrum, and it sent the line.
+    CHECK(r.board.paintedAt.back() - repainted < 75);
+    CHECK(r.board.firstRow < spectrumTop(r.d.ui));
+    CHECK(r.board.panel == whole(r.d.ui));
+    playSound(r, 300);
+    r.d.scheduler.request();
+    playSound(r, 100);
+    CHECK(r.d.ui.wordLag == 0 && r.board.panel == whole(r.d.ui));
+  }
+
+  // A packet slightly behind does not darken a word.
+  {
+    Rig r;
+    openWords(r);
+    r.run(3100);
+    CHECK(r.d.ui.sung == 8);
+    r.packet.position = 2.6f;
+    r.send();
+    for (int i = 0; i < 100; i++) {
+      r.pass();
+      CHECK(r.d.ui.sung == 8);
+    }
+    r.packet.position = 0.5f;  // A real seek does.
+    r.send();
+    r.run(100);
+    CHECK(r.d.ui.sung == 4 && r.d.ui.wordLag == 0);
+  }
+
+  // Lines without word times, messages and lines with a picture stay as they were.
+  {
+    Rig r;
+    openWords(r);
+    r.words.clear();
+    r.send();
+    r.run(200);
+    CHECK(!r.d.ui.timedLine && r.d.ui.sung == 0 && r.d.ui.wordLag == 0);
+    r.words = {"0:0,4:300,8:600"};
+    r.ids = {12, 13};
+    r.send();
+    CHECK(has(ordered(r), "[12,") && give(r, lyricPicture(12, 1, 0, 200, 28)));
+    r.run(200);
+    CHECK(r.d.ui.currentPicture && !r.d.ui.timedLine);
+    r.lines.clear();
+    r.send();
+    r.run(200);
+    CHECK(r.d.ui.lyricsMessage && !r.d.ui.timedLine);
+  }
+}
+
 static void picturesAreOrderedAndShown() {
   Rig r;
   CHECK(ordered(r).empty());
@@ -1851,6 +1956,7 @@ int main() {
   dotsComeAtOnce();
   stageChangeRepaintsAll();
   usbIsReadAfterPaint();
+  wordsLightUp();
   picturesAreOrderedAndShown();
   everyPictureRepaints();
   picturesFollowTheSong();

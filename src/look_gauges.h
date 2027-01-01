@@ -250,12 +250,12 @@ class GaugesLook {
     c.clip(85, 60);
     if (c.touches(85, 60)) {
       const WrappedText line(s.currentLine, 284, s.lyricsMessage ? kRubik17 : kRubik21, kRubik17);
-      const uint16_t color = arriving(s.lyricsMessage ? kMuted : accent(s), card, lag);
+      const uint16_t lit = s.lyricsMessage ? kMuted : accent(s);
       const int step = line.font->size + 3, y = 115 + (int)(36 * s.lineLag);
       if (line.second[0]) {
-        c.text(18, y + 1 - step, 284, *line.font, color, line.first, Align::Center);
-        c.text(18, y + 2, 284, *line.font, color, line.second, Align::Center);
-      } else c.text(18, y - line.font->size / 2, 284, *line.font, color, line.first, Align::Center);
+        sungText(c, s, 18, y + 1 - step, 284, *line.font, line.first, 0, lit, kCream, card, lag, Align::Center);
+        sungText(c, s, 18, y + 2, 284, *line.font, line.second, line.second - s.currentLine, lit, kCream, card, lag, Align::Center);
+      } else sungText(c, s, 18, y - line.font->size / 2, 284, *line.font, line.first, 0, lit, kCream, card, lag, Align::Center);
     }
     c.clip(145, 27);
     sideLine(c, 12, 151 + (int)(18 * s.lineLag), 296, kRubik13, dim, s.nextLine, s.nextPicture, Align::Center);

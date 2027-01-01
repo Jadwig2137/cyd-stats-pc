@@ -30,6 +30,7 @@ class LyricsWindow {
  public:
   static constexpr uint8_t kMaxLines = 6;
   static constexpr uint8_t kMaxCharacters = 180;
+  static constexpr uint8_t kMaxWords = 32;  // With word times. A line with more has none.
   // The fonts and the desktop app stop at U+017F: at most two bytes per character.
   static constexpr size_t kMaxBytes = kMaxCharacters * 2;
 
@@ -44,14 +45,32 @@ class LyricsWindow {
   // The number of the line's picture in its original script, 0 = none.
   uint32_t id(int index) const { return index >= 0 && index < count_ ? lines_[index].id : 0; }
 
+  // The line has word times.
+  bool timed(int index) const { return index >= 0 && index < count_ && lines_[index].words; }
+
+  // Bytes of the text up to the first word that has not started, so all of a line without word times.
+  size_t sung(int index, float position) const {
+    if (index < 0 || index >= count_) return 0;
+    const Line &line = lines_[index];
+    const float passed = position - line.seconds + 0.001f;  // A millisecond covers the rounding of floats.
+    for (int i = 0; i < line.words; i++) {
+      if (!(passed >= line.at[i] / 100.0f)) return line.byte[i];  // Also true for NAN.
+    }
+    return strlen(line.text);
+  }
+
+  // words: "character:hundredths" for each word, joined by commas. The character is the one of text where
+  // the word starts, the hundredths of a second count from the line. Damaged ones leave only the text.
   // False when the line is skipped and the window stays as it was.
-  bool add(float seconds, const char *text, uint32_t id = 0) {
+  bool add(float seconds, const char *text, uint32_t id = 0, const char *words = nullptr) {
     if (!text || count_ >= kMaxLines) return false;
     if (!(seconds >= -10.0f && seconds <= 604800.0f)) return false;  // Also false for NAN.
     if (count_ && seconds <= lines_[count_ - 1].seconds) return false;
     lines_[count_].seconds = seconds;
     lines_[count_].id = id;
     copy(lines_[count_].text, text);
+    // Leading spaces are dropped from the text, so the characters would no longer fit.
+    lines_[count_].words = words && *text != ' ' ? readWords(lines_[count_], words) : 0;
     count_++;
     return true;
   }
@@ -97,7 +116,37 @@ class LyricsWindow {
     float seconds;
     uint32_t id;
     char text[kMaxBytes + 1];
+    uint8_t words;  // 0 = no word times.
+    uint16_t byte[kMaxWords], at[kMaxWords];  // Where each word starts in the text, and hundredths after the line.
   };
+
+  // Digits up to 65535. False for anything else.
+  static bool number(const char *&from, uint32_t &value) {
+    if (*from < '0' || *from > '9') return false;
+    for (value = 0; *from >= '0' && *from <= '9'; from++) {
+      value = value * 10 + (uint32_t)(*from - '0');
+      if (value > 65535) return false;
+    }
+    return true;
+  }
+
+  // The number of words, 0 for damaged word times.
+  static uint8_t readWords(Line &line, const char *from) {
+    size_t byte = 0;
+    uint32_t character = 0;
+    for (uint8_t count = 0; count < kMaxWords;) {
+      uint32_t next, at;
+      if (!number(from, next) || *from++ != ':' || !number(from, at)) return 0;
+      if (count ? next <= character || at < line.at[count - 1] : next != 0) return 0;
+      for (; character < next; character++) byte = nextCharacter(line.text, byte);
+      if (!line.text[byte]) return 0;
+      line.byte[count] = (uint16_t)byte;
+      line.at[count++] = (uint16_t)at;
+      if (!*from) return count;
+      if (*from++ != ',') return 0;
+    }
+    return 0;
+  }
 
   static void copy(char *target, const char *source) {
     size_t length = 0;

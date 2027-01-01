@@ -29,6 +29,9 @@ class LevelsLook {
     return s.barsWithin(barsBottom(s) - kBarsTop, s.banner ? s.stageSize(20, 94, 192 - kBarsTop) : s.stageSize(66, 142, 240 - kBarsTop));
   }
 
+  // Words that are not sung yet: a paler ink, at least 3:1 on every cover colour.
+  static uint16_t waiting(uint16_t ground) { return mix(kInk, ground, 13); }
+
  private:
   static constexpr uint16_t kInk = rgb(0x14161B), kPaper = rgb(0xFFFDF7), kStone = rgb(0xECE8DC), kLine = rgb(0xCFCABB);
   static constexpr uint16_t kGrey = rgb(0x565A66), kWhite = rgb(0xFFFFFF), kYellow = rgb(0xFFD84A), kRed = rgb(0xD9230F);
@@ -264,8 +267,8 @@ class LevelsLook {
       if (lift) c.clip(previous - 5, 22);
       sideLine(c, 56, previous + lift, 256, kArchivo13, ink, s.previousLine, s.previousPicture);
       if (lift) c.clip(current - 1, tall + 2);
-      c.text(56, current + 2 * lift, 256, *line.font, ink, line.first);
-      if (line.second[0]) c.text(56, current + step + 2 * lift, 256, *line.font, ink, line.second);
+      sungText(c, s, 56, current + 2 * lift, 256, *line.font, line.first, 0, kInk, waiting(color), color, lag);
+      if (line.second[0]) sungText(c, s, 56, current + step + 2 * lift, 256, *line.font, line.second, line.second - s.currentLine, kInk, waiting(color), color, lag);
       if (lift) c.clip(next - 4, 170 - next + 4);
       sideLine(c, 56, next + lift, 256, kArchivo13, ink, s.nextLine, s.nextPicture);
       c.unclip();

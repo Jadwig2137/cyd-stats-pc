@@ -344,7 +344,12 @@ class Emulator : public Board {
       if (!data().music) return;
       int next = 0;
       while (next < song.lineCount && song.lines[next].at <= packet.position) next++;
-      for (int i = std::max(0, next - 2); i < song.lineCount && window.add(song.lines[i].at, song.lines[i].text); i++) {}
+      for (int i = std::max(0, next - 2); i < song.lineCount; i++) {
+        const SongLine &line = song.lines[i];
+        char words[LyricsWindow::kMaxWords * 12];
+        const float gap = i + 1 < song.lineCount ? song.lines[i + 1].at - line.at : 4;
+        if (!window.add(line.at, line.text, 0, wordTimes(line.text, gap, words, sizeof(words)))) break;
+      }
     });
     if (data().music && display_->coverId != song.coverId) {
       if (coverSong_ != song_) paintCover(song_, cover_);

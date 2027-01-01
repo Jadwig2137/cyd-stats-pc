@@ -99,6 +99,13 @@ class Canvas {
 
   // y is the top of a line as high as the font size. Text that is too wide ends in "...".
   void text(int x, int y, int width, const Font &font, uint16_t color, const char *text, Align align = Align::Left) {
+    shadedText(x, y, width, font, [color](size_t) { return color; }, text, align);
+  }
+
+  // Like text(), but colorAt(byte) gives the colour of the character that starts at that byte.
+  // "..." has the colour of the last character before it.
+  template <typename ColorAt>
+  void shadedText(int x, int y, int width, const Font &font, ColorAt colorAt, const char *text, Align align = Align::Left) {
     if (!touches(y - font.size / 4, font.size + font.size / 2)) return;
     size_t length = strlen(text);
     int used = textWidth(font, text);
@@ -109,9 +116,13 @@ class Canvas {
       used = textWidth(font, text, length) + dots;
     }
     int pen = align == Align::Left ? x : align == Align::Right ? x + width - used : x + (width - used) / 2;
-    const char *end = text + length;
-    while (text < end) pen = put(font, next(text), pen, y + font.baseline, color);
-    for (int i = 0; cut && i < 3; i++) pen = put(font, '.', pen, y + font.baseline, color);
+    const char *const start = text, *const end = text + length;
+    size_t last = 0;
+    while (text < end) {
+      last = (size_t)(text - start);
+      pen = put(font, next(text), pen, y + font.baseline, colorAt(last));
+    }
+    for (int i = 0; cut && i < 3; i++) pen = put(font, '.', pen, y + font.baseline, colorAt(last));
   }
 
   // Coloured like text and moved like text: at any height and within clip().

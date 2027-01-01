@@ -341,7 +341,7 @@ bool validTelemetry(JsonDocument &doc) {
 // Lines that cannot be used are skipped; they never reject the packet.
 void addLyrics(JsonVariantConst incoming, LyricsWindow &lyrics) {
   for (JsonVariantConst line : incoming.as<JsonArrayConst>()) {
-    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>(), line["id"] | (uint32_t)0);
+    if (validNumber(line["t"], -10, 604800, false)) lyrics.add(line["t"].as<float>(), line["text"].as<const char *>(), line["id"] | (uint32_t)0, line["words"].as<const char *>());
   }
 }
 
