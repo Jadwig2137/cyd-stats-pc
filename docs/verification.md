@@ -4,6 +4,10 @@
 
 The colour flows through a word instead of changing it at once. The user had tried 5.5.0 on the board: the highlight was right, but the words jumped. Not flashed yet.
 
+More songs have a highlight. 5.5.0 threw away word times whose line started more than 0.02 s apart in the two texts of one LRCLIB entry. In nine songs of the user's queue, LRCLIB alone had word times for 2 songs before and for 5 after, for example 70 of 70 lines instead of 3.
+
+- App tests: **1,079 of 1,079 passed**.
+
 - Firmware host tests: **15 of 15 passed**, firmware source tests passed. Firmware build: **SUCCESS**, RAM 104,276 bytes (31.8%), application flash 1,601,781 bytes (81.5%).
 - All 171 pictures without word times and 1,248 sung lines at rest are the same as in 5.5.0, byte for byte.
 - Looked at as an animation in all three looks, from the real drawing code.

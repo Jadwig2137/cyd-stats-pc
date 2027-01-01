@@ -11,7 +11,8 @@ public static class WordTimes
     const int MaxBytes = 1 << 20, MaxLines = 1000, MaxLineWords = 200;
     // What the display takes: its limits per line, a break worth showing and the range of a word's time.
     const int MinWords = 3, MaxWords = 32, MinBreak = 5000, MinSung = 500, MaxAfter = 65535;
-    const long SameTime = 20, MaxTime = 1_000_000_000;
+    // The two texts of one entry often have line times up to half a second apart.
+    const long MaxApart = 1000, MaxTime = 1_000_000_000;
     // A real file goes five deep. The parser slows down with the square of the depth.
     const int MaxDepth = 8;
 
@@ -36,13 +37,13 @@ public static class WordTimes
         {
             var line = lines[i];
             long at = Milliseconds(line.T);
-            var sung = line.Text.Length == 0 ? null : file.FirstOrDefault(x => x.Start is { } start
-                && Math.Abs(start - at) <= SameTime && x.Text != null && show(x.Text) == line.Text);
+            var sung = line.Text.Length == 0 ? null : file.Where(x => x.Start is { } start
+                && Math.Abs(start - at) <= MaxApart && x.Text != null && show(x.Text) == line.Text).MinBy(x => Math.Abs(x.Start!.Value - at));
             result.Add(sung == null || line.Original != null ? line : line with { Words = Times(sung, line.Text, at, show) });
             if (sung?.End == null || i + 1 == lines.Count || lines[i + 1].Text.Length == 0) continue;
             long next = Milliseconds(lines[i + 1].T);
             // Another voice may still be singing.
-            long end = Math.Max(End(sung), file.Where(x => x.Start < next - SameTime).Select(End).DefaultIfEmpty().Max());
+            long end = Math.Max(End(sung), file.Where(x => x.Start < next - MaxApart).Select(End).DefaultIfEmpty().Max());
             if (next - end >= MinBreak && end - at >= MinSung) result.Add(new(end / 1000d, ""));
         }
         return result;

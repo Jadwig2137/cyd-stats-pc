@@ -69,10 +69,23 @@ public class WordTimesTests
     [Fact]
     public void A_line_at_another_time_gets_no_words()
     {
-        var yaml = File(Line("one two six", 1021, null, "one |1021", "two |1500", "six|2000"));
+        var yaml = File(Line("one two six", 2001, null, "one |2001", "two |2500", "six|3000"));
         Assert.Null(Assert.Single(Lrc.Parse("[00:01.00]one two six", yaml)).Words);
-        Assert.NotNull(Assert.Single(Lrc.Parse("[00:01.01]one two six", yaml)).Words);
+        Assert.Equal("0:99,4:149,8:199", Assert.Single(Lrc.Parse("[00:01.01]one two six", yaml)).Words);
     }
+
+    // The two texts of one real entry were up to half a second apart, in both directions.
+    [Fact]
+    public void A_repeated_line_takes_the_words_of_the_nearest_one() => Assert.Equal(["0:30,3:60,6:90", "0:0,3:30,6:60"],
+        Lrc.Parse("[00:01.00]la la la\n[00:02.20]la la la", File(
+            Line("la la la", 1300, null, "la |1300", "la |1600", "la|1900"),
+            Line("la la la", 2000, null, "la |2000", "la |2500", "la|2800"))).Select(x => x.Words));
+
+    [Fact]
+    public void A_next_line_that_starts_early_keeps_the_break() => Assert.Equal([10, 13, 30],
+        Lrc.Parse("[00:10.00]one two six\n[00:30.00]home again now", File(
+            Line("one two six", 10000, 13000, "one |10000", "two |11000", "six|12000"),
+            Line("home again now", 29600, 32000, "home |29600", "again |30500", "now|31000"))).Select(x => x.T));
 
     [Fact]
     public void Two_words_are_too_few() => Assert.Null(Assert.Single(Lrc.Parse("[00:01.00]one two",
