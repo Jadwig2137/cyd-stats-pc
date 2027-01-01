@@ -80,13 +80,15 @@ The spectrum appears only over USB. Its area stays empty over Wi-Fi, when **Audi
 
 With **Synced lyrics** on, the lyrics view fills the moments without words.
 
-- **Break:** an intro or an empty lyric line of at least 5 seconds. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. Three dots above the bars count up: none is lit at the start and one more after each quarter of the break. Before 5.4.1 they were below the bars and went out one by one. The lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that is not lit is an outline.
+- **Break:** an intro or an empty lyric line of at least 5 seconds. Since 5.5.0 the app also adds an empty line where a sung line ends long before the next one. A large spectrum takes the place of the three lines, while the cover, title, and progress stay. Three dots above the bars count up: none is lit at the start and one more after each quarter of the break. Before 5.4.1 they were below the bars and went out one by one. The lines return 1 second before the next one. An empty line after the last words shows the spectrum without dots. In Levels, a dot that is not lit is an outline.
 - **Song without lyrics:** the cover at its full 112×112 pixels, with title and artist next to it and the progress and spectrum below.
 - **Searching:** for up to about 9 seconds after a track change or a restart of the app, the break layout without dots. The cover layout also follows after those 9 seconds when the player reports no position, even if the song has lyrics.
 
 The large bars need USB and **Audio spectrum** on. With **Audio spectrum** off, their space stays empty. Over Wi-Fi and with reduced motion there are no bars: a break shows only the dots, in the middle, and a song without lyrics shows the cover and texts, centred in height. Growing and shrinking takes about 0.4 seconds, or happens at once with **Animations** off. While paused, the layout stays and the bars sink to zero.
 
 With a colourful cover, Big type and Gauges use a colour taken from the cover for the progress and the current line. Levels fills the whole page with it.
+
+Since 5.5.0, a line with word times fills with this colour word by word. Words that are not sung yet are white in Big type, cream in Gauges and a paler ink in Levels.
 
 Japanese hiragana, katakana, and kanji in media metadata are romanized on the PC before transmission. For example, `夜に駆ける` is displayed using Latin letters. The same goes for the romaji of lyrics. This is pronunciation-oriented romanization, not translation.
 
@@ -192,6 +194,16 @@ It is at the top level of the telemetry message, not inside `media`. The protoco
 
 A change is sent at once, not with the next regular message.
 
+### Field added in 5.5.0
+
+It is optional. The protocol version is still 2.
+
+| Field | Value |
+| --- | --- |
+| `media.lyrics[].words` | Text such as `"0:0,5:32,8:61"`: for each word the character of `text` where it starts, counted from 0, and the hundredths of a second after `t` when it starts. The first word starts at character 0, characters ascend and times never descend. At most 32 words. Missing: the whole line has one colour. |
+
+The app sends at most 64 words per message, the current line first. The firmware ignores damaged `words` and keeps the line. The largest message takes about 5.2 KB of the 12 KB for its JSON document.
+
 ### Lyric pictures (USB type 14 and HTTP)
 
 The display orders pictures in its answer to telemetry, over USB and Wi-Fi:
@@ -237,6 +249,8 @@ While the display has no plugin content for the current connection, its replies 
 ### Capabilities and compatibility
 
 Firmware 5.1.0 replaces the three themes with three looks. The `theme` field keeps its values: `cyberpunk` is Big type, `dark_neon` is Gauges and `monochrome` is Levels. The new capability `cover_rgb565` is described under [API](#api). Any mix of 5.0.0 and 5.1.0 works, but the older side shows the old names.
+
+Firmware 5.5.0 adds lyrics word by word, with no new capability. Older firmware ignores the word times, and an older app does not send them. In both cases the current line has one colour.
 
 Firmware 5.4.0 adds the clock while the PC is locked, with no new capability. A 5.4.0 app with older firmware, or an older app with 5.4.0 firmware, works like the older of the two, without the clock.
 

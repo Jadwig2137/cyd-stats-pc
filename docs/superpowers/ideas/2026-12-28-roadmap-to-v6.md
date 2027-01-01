@@ -8,7 +8,8 @@ Written on 2026-12-28. 5.2, the web emulator, 5.3 and 5.4 are built, the rest is
 | Web emulator | The display in a browser, for friends and ideas | Built on 2026-12-28 and [online](https://jadwig2137.github.io/cyd-stats-pc/): [design](../specs/2026-12-28-web-emulator-design.md). It is not a firmware version. |
 | 5.3 | Japanese lyrics in the original script | Built as 5.3.0, merged and pushed to `main` on 2026-12-28, with some checks on the board open: [v5.3 design](../specs/2026-12-28-v5.3-japanese-lyrics-design.md) |
 | 5.4 | Clock while the PC is locked | Built as 5.4.0 on 2026-12-28, locking tried on the board: [v5.4 design](../specs/2026-12-28-v5.4-lock-clock-design.md) |
-| 5.5 | Smooth lyrics | Optional polish, to be decided after some days of use |
+| 5.5 | Lyrics word by word, better breaks, lyrics kept on disk | Built as 5.5.0 on 2027-01-01, not tried on the board yet: [v5.5 design](../specs/2026-12-28-v5.5-word-highlight-design.md) |
+| Later | Smooth lyrics | Optional polish, to be decided after some days of use |
 | v6 | Plugins with touch and pictures | Outline only |
 
 The display stands under the monitor. It is mostly watched, not touched.
@@ -81,7 +82,9 @@ Lines appear in the original script, with small romaji under the current line.
 
 **Decided with the design:** each look has its own clock, and a tap shows the open page for 30 s. See the [design](../specs/2026-12-28-v5.4-lock-clock-design.md). Open checks are in [the verification snapshot](../../verification.md).
 
-## 5.5: smooth lyrics
+## Later: smooth lyrics
+
+This was planned as 5.5. The number went to the word highlight.
 
 The lines still jump from one to the next. They should move and change smoothly.
 
@@ -98,7 +101,7 @@ The lines still jump from one to the next. They should move and change smoothly.
 **Open:**
 
 - The fonts have fixed sizes, so a line cannot simply grow. Either the size changes during a short fade, or all lines have the same size and only the colour changes.
-- Highlighting word by word needs lyrics with a time for every word. Whether the source has them is not checked.
+- Highlighting word by word came with 5.5.0. LRCLIB has the times for some songs.
 - The time a frame takes. All frames together averaged 21 ms with firmware 5.1.0, and a scroll redraws more of the screen. First measure it on the board.
 - The Japanese lines of 5.3 are pictures and have to move the same way.
 

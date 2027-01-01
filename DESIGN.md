@@ -102,6 +102,20 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 - Long romaji takes two rows and the place of the previous line. It is never dropped to save space.
 - `ScriptLayout` in `src/ui_state.h` holds the rules, each look only its numbers.
 
+## Lyrics word by word
+
+![A line half sung in the three looks](docs/word-highlight.png)
+
+| Look | Waiting words | Sung words and the current one |
+| :--- | :--- | :--- |
+| Big type | White | Cover colour |
+| Gauges | Cream | Cover colour |
+| Levels | Ink mixed with the ground, at least 3:1 on every cover colour | Ink |
+
+- A word changes as a whole. Nothing flows through it, because LRCLIB has only the start of each word.
+- A line without word times looks as before, all in the lit colour.
+- `sungText()` in `src/ui_state.h` holds the rule, each look only its colours.
+
 ## Movement
 
 | What changes | What moves | Time |
@@ -110,6 +124,7 @@ The PC draws these lines as pictures with 4 shades of coverage, bold for the cur
 | Home or a plugin page opens | Bars and rings fill up. The numbers are right from the start. | 0.7 s |
 | Tab, settings section, toggle | The mark slides over | 0.26 s |
 | Next lyric line, or a picture that arrives late | All three lines rise into place, a picture together with its romaji | 0.38 s |
+| A word of the current line starts | The whole word turns to the lit colour. The highlight itself is a reading: it stays with **Animations** off and **Reduced motion**, which only remove the transition. | 0.15 s |
 | New track | Title and artist rise, the cover fades in, the cover colour blends over, the progress bar runs back | 0.35 to 0.5 s |
 | Alert | The banner slides in and out | 0.26 s |
 | Playback button | It lights up and fades | 0.35 s |

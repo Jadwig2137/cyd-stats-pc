@@ -1,5 +1,29 @@
 # Verification snapshot
 
+## 5.5.0 (2027-01-01)
+
+The current lyric line is coloured word by word, breaks are also found from the end of sung lines, and lyrics are kept on the PC. Not flashed yet.
+
+- Full C# suite: **989 passed**, 121 of them new.
+- Firmware host tests: **15 of 15 passed**, and `display.h` compiles with the board's language version. All 171 earlier pictures of `looks_test` are the same, byte for byte.
+- Firmware source tests passed.
+- Firmware build: **SUCCESS**, RAM 104,292 bytes (31.8%), application flash 1,600,977 bytes (81.4%).
+- The lyrics view was looked at in pictures of all three looks, with a line on one row and on two.
+- Waiting words in Levels have a contrast of at least 3.15:1 on every cover colour the app can send.
+- The largest telemetry message was read with the board's JSON library on the PC: 5.2 KB of its 12 KB.
+- A separate review found ten points. Nine were fixed with tests. The tenth is intended: on a pause the exact position counts, so the last word can turn back.
+- The real LRCLIB answered one exact request and one new search in the expected form. The finished app has not asked it yet.
+
+**PENDING on the board**
+
+- [ ] A song with word times in all three looks: the highlight fits the singing. If not, try **Lyrics offset (ms)**.
+- [ ] A song with many short words: `last_render_ms` and `max_loop_gap_ms` in `/status`, touch and spectrum stay as before.
+- [ ] A break that the lyrics do not mark shows the spectrum and the dots.
+- [ ] A song heard before shows its lyrics at once, also without internet.
+- [ ] Skip songs quickly and come back: lyrics and highlight are right.
+- [ ] Turn **Synced lyrics** off and save: the folder `lyrics` is gone.
+- [ ] GitHub builds the web page, and the scene **Music** shows the highlight.
+
 ## 5.4.3 (2026-12-28)
 
 A critical GPU temperature (10 degrees above its limit) or RAM use (5 points above) makes its red tile on Home blink twice a second. Nothing else changed.
